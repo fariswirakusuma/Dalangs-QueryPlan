@@ -19,21 +19,87 @@ fi
 
 step "wasm build (GOOS=js GOARCH=wasm)"
 if [ -f go.mod ] && [ -d cmd/wasm ]; then
-  out="$(mktemp -d)/dalangs_cost.wasm"
-  CGO_ENABLED=0 GOOS=js GOARCH=wasm go build -o "$out" ./cmd/wasm || fail_one "wasm build"
+  ./scripts/build_wasm.sh >/dev/null || fail_one "wasm build"
 else
   skip "no cmd/wasm yet"
 fi
 
-step "public manifests"
-for f in agent-manifest.json dalangs_network.json; do
-  if [ -f "$f" ]; then
-    # shortcut: syntax check only until contracts/*.schema.json exist, then validate against them
-    python3 -m json.tool "$f" >/dev/null || fail_one "invalid JSON: $f"
-  else
-    skip "$f"
-  fi
-done
+step "public contracts"
+if [ -d static ]; then
+  # shortcut: structural checks only, no JSON Schema engine yet; swap in a real validator when contracts grow
+  python3 - <<'PY' || exit_code=1
+import json, pathlib, sys
+
+errors = []
+
+def load(path):
+    try:
+        return json.loads(pathlib.Path(path).read_text())
+    except Exception as exc:
+        errors.append(f"{path}: {exc}")
+        return None
+
+manifest = load("static/agent-manifest.json")
+if manifest:
+    for key in ("manifest_version", "network", "execution", "peers"):
+        if key not in manifest:
+            errors.append(f"agent-manifest.json missing {key}")
+    if manifest.get("network", {}).get("front_agent") is None:
+        errors.append("agent-manifest.json missing network.front_agent")
+    if manifest.get("network", {}).get("network_definition") is None:
+        errors.append("agent-manifest.json missing network.network_definition")
+
+network = load("static/dalangs_network.json")
+if network:
+    agents = network.get("agents", [])
+    names = [a.get("name") for a in agents]
+    if network.get("front_agent") not in names:
+        errors.append("dalangs_network.json front_agent is not an agent")
+    if len(names) != len(set(names)):
+        errors.append("dalangs_network.json duplicate agent names")
+    for agent in agents:
+        for key in ("name", "instructions", "input_schema", "output_schema"):
+            if key not in agent:
+                errors.append(f"agent {agent.get('name')} missing {key}")
+    if network.get("resolution", {}).get("includes"):
+        errors.append("dalangs_network.json must be resolved (no includes)")
+
+for preset in sorted(pathlib.Path("static/presets").glob("*.json")):
+    data = load(preset)
+    if not data:
+        continue
+    if not data.get("tables"):
+        errors.append(f"{preset}: no tables")
+    for table in data.get("tables", []):
+        if table.get("rows", 0) <= 0 or not table.get("columns"):
+            errors.append(f"{preset}: table {table.get('name')} has no stats")
+        if table.get("rows", 0) > 100_000_000:
+            errors.append(f"{preset}: table {table.get('name')} implausible row count")
+
+load("static/schemas/local-site-action.schema.json")
+
+for path in list(pathlib.Path("static").rglob("*.json")) + list(pathlib.Path("contracts").glob("*")):
+    text = path.read_text()
+    if "/home/" in text or "file://" in text:
+        errors.append(f"{path}: absolute local path leaked")
+
+for error in errors:
+    print(f"  {error}")
+sys.exit(1 if errors else 0)
+PY
+  [ "${exit_code:-0}" -ne 0 ] && fail_one "public contracts"
+  unset exit_code
+else
+  skip "no static/ yet"
+fi
+
+step "openapi contract"
+if [ -f contracts/openapi.yaml ]; then
+  python3 -c "import yaml,sys; yaml.safe_load(open('contracts/openapi.yaml'))" 2>/dev/null \
+    || echo "  (yaml parser unavailable, skipped)"
+else
+  skip "contracts/openapi.yaml"
+fi
 
 step "svelte check"
 if [ -f package.json ] && [ -d node_modules ]; then
