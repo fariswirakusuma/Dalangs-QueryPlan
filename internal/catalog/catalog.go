@@ -1,0 +1,97 @@
+package catalog
+
+import "math"
+
+// MaxInputBytes caps every .sql/.csv payload before it reaches the parser.
+const MaxInputBytes = 512 * 1024
+
+// DefaultRows is the row estimate used when DDL carries no statistics.
+const DefaultRows = 10000
+
+type Column struct {
+	Name     string `json:"name"`
+	Distinct int    `json:"distinct"`
+	Indexed  bool   `json:"indexed"`
+}
+
+type Index struct {
+	Name    string   `json:"name"`
+	Columns []string `json:"columns"`
+	Unique  bool     `json:"unique"`
+}
+
+type Table struct {
+	Name     string   `json:"name"`
+	Rows     int      `json:"rows"`
+	PageSize int      `json:"pageSize"`
+	Columns  []Column `json:"columns"`
+	Indexes  []Index  `json:"indexes"`
+}
+
+type Catalog struct {
+	Tables []Table `json:"tables"`
+}
+
+func (c Catalog) Table(name string) (Table, bool) {
+	for _, t := range c.Tables {
+		if t.Name == name {
+			return t, true
+		}
+	}
+	return Table{}, false
+}
+
+// RowBytes is the deterministic row-width estimate used for page counts.
+func (t Table) RowBytes() int { return 32 + 8*len(t.Columns) }
+
+// Pages is the number of 8 KiB pages a sequential scan has to read.
+func (t Table) Pages() float64 {
+	pageSize := t.PageSize
+	if pageSize <= 0 {
+		pageSize = 8192
+	}
+	pages := float64(t.Rows) * float64(t.RowBytes()) / float64(pageSize)
+	return math.Max(math.Ceil(pages), 1)
+}
+
+func (t Table) Column(name string) (Column, bool) {
+	for _, c := range t.Columns {
+		if c.Name == name {
+			return c, true
+		}
+	}
+	return Column{}, false
+}
+
+// EnsureIndex adds idx to a copy of the table and flags its first column.
+func (t Table) EnsureIndex(idx Index) Table {
+	for _, existing := range t.Indexes {
+		if existing.Name == idx.Name {
+			return t
+		}
+	}
+	out := t
+	out.Indexes = append(append([]Index{}, t.Indexes...), idx)
+	if len(idx.Columns) > 0 {
+		cols := append([]Column{}, t.Columns...)
+		for i := range cols {
+			if cols[i].Name == idx.Columns[0] {
+				cols[i].Indexed = true
+			}
+		}
+		out.Columns = cols
+	}
+	return out
+}
+
+// WithTable replaces one table in a copy of the catalog.
+func (c Catalog) WithTable(t Table) Catalog {
+	out := Catalog{Tables: append([]Table{}, c.Tables...)}
+	for i := range out.Tables {
+		if out.Tables[i].Name == t.Name {
+			out.Tables[i] = t
+			return out
+		}
+	}
+	return out
+}
