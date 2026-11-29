@@ -1,0 +1,11 @@
+# The Docker build only needs the Go module; keep the context small and secret-free.
+.git
+.github
+.opencode
+assets
+contracts
+deploy
+scripts
+static
+*.md
+**/*_test.go

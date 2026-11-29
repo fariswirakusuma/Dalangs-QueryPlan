@@ -1,0 +1,25 @@
+# Local development proxy, capped like the AWS Lambda function it stands in for:
+# 256 MB, 0.25 vCPU, read-only root filesystem. Run from the repo root:
+#   docker compose -f deploy/docker-compose.yml up --build
+services:
+  proxy:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.backend
+    image: dalangs-proxy:dev
+    ports:
+      - "${PORT:-8080}:8080"
+    read_only: true
+    tmpfs:
+      - /tmp
+    mem_limit: 256m
+    memswap_limit: 256m
+    cpus: 0.25
+    environment:
+      PORT: "8080"
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost:5173,http://localhost:5174}
+      UPSTREAM_URL: ${UPSTREAM_URL:-https://api.openai.com/v1/chat/completions}
+      UPSTREAM_MODEL: ${UPSTREAM_MODEL:-gpt-4o-mini}
+      UPSTREAM_KEY: ${UPSTREAM_KEY:-}
+      RATE_LIMIT_RPM: ${RATE_LIMIT_RPM:-30}
+    restart: "no"

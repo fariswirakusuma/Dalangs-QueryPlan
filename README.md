@@ -13,7 +13,7 @@ Source: [`assets/drawio/Architecture.drawio`](assets/drawio/Architecture.drawio)
 ```bash
 ./scripts/verify.sh          # full gate: go vet/test, wasm build, contracts, npm check
 ./scripts/build_wasm.sh      # static/dalangs_cost.wasm + wasm_exec.js
-./scripts/run_local_proxy.sh # Docker: :8080 with Lambda caps (256 MB, 0.25 vCPU, read-only)
+./scripts/run_local_proxy.sh # compose: :8080 with Lambda caps (256 MB, 0.25 vCPU, read-only)
 (cd backend && go test ./internal/...)
 ```
 

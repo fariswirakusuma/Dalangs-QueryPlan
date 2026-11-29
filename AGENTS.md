@@ -102,4 +102,4 @@ Go commands run from `backend/`; everything else (scripts, contracts, wasm outpu
 
 ## 7. Dockerfile Placement and Local Limits
 
-All Dockerfiles live in `deploy/`. Until the Lambda image exists, local development uses `deploy/Dockerfile.backend`, started through `scripts/run_local_proxy.sh` with the Lambda-equivalent caps (`--memory=256m --memory-swap=256m --cpus=0.25 --read-only`) on `localhost:8080`, so OOM and write-to-disk bugs surface on day one.
+All Dockerfiles live in `deploy/`. Until the Lambda image exists, local development uses `deploy/Dockerfile.backend`, declared in `deploy/docker-compose.yml` and started through `scripts/run_local_proxy.sh` with the Lambda-equivalent caps (`--memory=256m --memory-swap=256m --cpus=0.25 --read-only`) on `localhost:8080`, so OOM and write-to-disk bugs surface on day one.
