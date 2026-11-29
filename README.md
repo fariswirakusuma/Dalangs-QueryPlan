@@ -12,9 +12,9 @@ Source: [`assets/drawio/Architecture.drawio`](assets/drawio/Architecture.drawio)
 
 ```bash
 ./scripts/verify.sh          # full gate: go vet/test, wasm build, contracts, npm check
-./scripts/build_wasm.sh      # static/dalangs_cost.wasm + static/wasm_exec.js
+./scripts/build_wasm.sh      # static/dalangs_cost.wasm + wasm_exec.js
 ./scripts/run_local_proxy.sh # Docker: :8080 with Lambda caps (256 MB, 0.25 vCPU, read-only)
-go test ./internal/...
+(cd backend && go test ./internal/...)
 ```
 
 The proxy is stateless: without `UPSTREAM_KEY` it answers `503` on `/api/chat` so the browser BYOK path stays the only way to inference.

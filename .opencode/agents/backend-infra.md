@@ -3,7 +3,7 @@ description: Maintains the stateless Go Fiber Lambda proxy, CORS and origin allo
 mode: subagent
 ---
 
-Scope: `cmd/proxy/`, `Dockerfile.lambda`, deployment and CORS configuration.
+Scope: `backend/cmd/server/`, `deploy/`, `contracts/openapi.yaml`, CORS and origin allowlist.
 
 Rules:
 

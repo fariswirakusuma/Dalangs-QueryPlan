@@ -85,15 +85,20 @@ The development agent is split into four subagents under `.opencode/agents/`. Ea
 ## 6. Repository Layout
 
 ```text
-cmd/server        stateless Go Fiber proxy (no DB, no session, no cost engine)
-cmd/wasm          JSON-RPC bridge over the cost engine -> static/dalangs_cost.wasm
-internal/catalog  .sql/.csv parsing, 512 KiB input cap, statistics model
-internal/cost     deterministic plan costs, what-if projection, DDL export
-static/           published contracts, presets, schemas, wasm artifacts
-contracts/        OpenAPI contract for the proxy
+backend/          Go module (go.mod lives here, not at the repo root)
+  cmd/server      stateless Go Fiber proxy (no DB, no session, no cost engine)
+  cmd/wasm        JSON-RPC bridge over the cost engine
+  internal/catalog .sql/.csv parsing, 512 KiB input cap, statistics model
+  internal/cost    deterministic plan costs, what-if projection, DDL export
+static/           served at the origin root: public contracts, presets, schemas,
+                  dalangs_cost.wasm, wasm_exec.js (SvelteKit mounts this later)
+contracts/        static contract shared by both sides (OpenAPI for the proxy)
 deploy/           Dockerfile.backend (dev) and Dockerfile.lambda (prod)
 scripts/          build_wasm.sh, run_local_proxy.sh, verify.sh
+assets/           diagrams and figures used in docs
 ```
+
+Go commands run from `backend/`; everything else (scripts, contracts, wasm output) is repo-root relative. The wasm artifact is a build product of `backend/` published from `static/`. No frontend module exists yet; when the SvelteKit app lands it mounts `static/` as its asset root instead of introducing a second copy.
 
 ## 7. Dockerfile Placement and Local Limits
 

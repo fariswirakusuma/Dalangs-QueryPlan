@@ -3,7 +3,7 @@ description: Writes and validates agent-manifest.json, dalangs_network.json, the
 mode: subagent
 ---
 
-Scope: `agent-manifest.json`, `dalangs_network.json`, contract schemas, `README.md`, `assets/`.
+Scope: `static/` contracts (`agent-manifest.json`, `dalangs_network.json`, presets, schemas), `contracts/`, `README.md`, `assets/`.
 
 Rules:
 

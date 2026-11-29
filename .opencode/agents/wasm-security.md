@@ -3,7 +3,7 @@ description: Owns the deterministic Go Wasm cost engine, telemetry emission, and
 mode: subagent
 ---
 
-Scope: `cmd/wasm/`, `internal/cost/`, `internal/catalog/`, telemetry, trust-boundary review.
+Scope: `backend/cmd/wasm/`, `backend/internal/cost/`, `backend/internal/catalog/`, telemetry, trust-boundary review. Go commands run from `backend/`.
 
 Rules:
 

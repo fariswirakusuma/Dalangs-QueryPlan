@@ -1,11 +1,14 @@
 #!/usr/bin/env bash
 # Builds the deterministic cost engine for the browser and refreshes the Go
 # wasm_exec.js shim that must match the Go version used here.
+# Output lands in static/, the directory served at the origin root.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+out="static/dalangs_cost.wasm"
 mkdir -p static
-CGO_ENABLED=0 GOOS=js GOARCH=wasm go build -trimpath -ldflags="-s -w" -o static/dalangs_cost.wasm ./cmd/wasm
+
+(cd backend && CGO_ENABLED=0 GOOS=js GOARCH=wasm go build -trimpath -ldflags="-s -w" -o "../$out" ./cmd/wasm)
 
 exec_js=""
 for candidate in "$(go env GOROOT)/lib/wasm/wasm_exec.js" "$(go env GOROOT)/misc/wasm/wasm_exec.js"; do
@@ -17,4 +20,4 @@ if [ -z "$exec_js" ]; then
 fi
 cp "$exec_js" static/wasm_exec.js
 
-ls -lh static/dalangs_cost.wasm static/wasm_exec.js
+ls -lh "$out" static/wasm_exec.js

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Verification gate for the OpenCode development agents.
 # Every check is skipped until its inputs exist, so the loop is usable from day one.
+# Backend checks run inside backend/; published contracts are checked from the repo root.
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
 
@@ -9,23 +10,22 @@ step() { printf '\n== %s\n' "$1"; }
 skip() { printf 'skip: %s\n' "$1"; }
 fail_one() { printf 'FAIL: %s\n' "$1"; fail=1; }
 
-step "go vet / test"
-if [ -f go.mod ]; then
-  go vet ./... || fail_one "go vet"
-  go test ./... || fail_one "go test"
+step "backend: go vet / test"
+if [ -f backend/go.mod ]; then
+  (cd backend && go vet ./... && go test ./...) || fail_one "go vet / go test"
 else
-  skip "no go.mod yet"
+  skip "no backend/go.mod yet"
 fi
 
-step "wasm build (GOOS=js GOARCH=wasm)"
-if [ -f go.mod ] && [ -d cmd/wasm ]; then
+step "backend: wasm build (GOOS=js GOARCH=wasm)"
+if [ -f backend/go.mod ] && [ -d backend/cmd/wasm ]; then
   ./scripts/build_wasm.sh >/dev/null || fail_one "wasm build"
 else
-  skip "no cmd/wasm yet"
+  skip "no backend/cmd/wasm yet"
 fi
 
 step "public contracts"
-if [ -d static ]; then
+if [ -d frontend/static ]; then
   # shortcut: structural checks only, no JSON Schema engine yet; swap in a real validator when contracts grow
   python3 - <<'PY' || exit_code=1
 import json, pathlib, sys
@@ -78,7 +78,7 @@ for preset in sorted(pathlib.Path("static/presets").glob("*.json")):
 
 load("static/schemas/local-site-action.schema.json")
 
-for path in list(pathlib.Path("static").rglob("*.json")) + list(pathlib.Path("contracts").glob("*")):
+for path in list(pathlib.Path("frontend/static").rglob("*.json")) + list(pathlib.Path("contracts").glob("*")):
     text = path.read_text()
     if "/home/" in text or "file://" in text:
         errors.append(f"{path}: absolute local path leaked")
