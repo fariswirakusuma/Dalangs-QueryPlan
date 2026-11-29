@@ -1,6 +1,6 @@
 <mxfile host="Electron">
   <diagram name="Architecture" id="ZPQO6QSA-xeAU83CaVy8">
-    <mxGraphModel dx="2000" dy="1200" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="2000" pageHeight="1300" math="0" shadow="0" adaptiveColors="auto">
+    <mxGraphModel dx="2000" dy="1200" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="2000" pageHeight="1420" math="0" shadow="0" adaptiveColors="auto">
       <root>
         <mxCell id="0" />
         <mxCell id="1" parent="0" />
@@ -13,16 +13,16 @@
           <mxGeometry x="20" y="60" width="430" height="880" as="geometry" />
         </mxCell>
         <mxCell id="agentsMd" value="&lt;b&gt;AGENTS.md&lt;/b&gt;&lt;br&gt;Working contract: spec conformance, stack constraints, definition of done" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#FFF9DB;strokeColor=#E9D58A;align=left;spacing=8;fontSize=11;" vertex="1" parent="z1">
-          <mxGeometry x="18" y="56" width="394" height="80" as="geometry" />
+          <mxGeometry x="18" y="56" width="394" height="76" as="geometry" />
         </mxCell>
 
         <mxCell id="devAgent" value="&lt;b&gt;OpenCode Development Agent&lt;/b&gt;" style="swimlane;startSize=30;container=1;collapsible=0;fillColor=#E7F6EC;strokeColor=#8BCB9F;html=1;fontSize=12;verticalAlign=top;swimlaneFillColor=#F3FAF5;" vertex="1" parent="z1">
-          <mxGeometry x="18" y="170" width="394" height="230" as="geometry" />
+          <mxGeometry x="18" y="152" width="394" height="230" as="geometry" />
         </mxCell>
         <mxCell id="skill_fe" value="&lt;b&gt;Frontend Skills&lt;/b&gt;&lt;br&gt;SvelteKit UI · design system" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#E7F6EC;strokeColor=#8BCB9F;fontSize=10;" vertex="1" parent="devAgent">
           <mxGeometry x="16" y="44" width="170" height="64" as="geometry" />
         </mxCell>
-        <mxCell id="skill_be" value="&lt;b&gt;Backend &amp;amp; Infra Skills&lt;/b&gt;&lt;br&gt;Go Fiber · Lambda image · CORS" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#E7F6EC;strokeColor=#8BCB9F;fontSize=10;" vertex="1" parent="devAgent">
+        <mxCell id="skill_be" value="&lt;b&gt;Backend &amp;amp; Infra Skills&lt;/b&gt;&lt;br&gt;Go Fiber · Docker · CORS" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#E7F6EC;strokeColor=#8BCB9F;fontSize=10;" vertex="1" parent="devAgent">
           <mxGeometry x="208" y="44" width="170" height="64" as="geometry" />
         </mxCell>
         <mxCell id="skill_low" value="&lt;b&gt;Low-Level, Wasm &amp;amp; Security (REA)&lt;/b&gt;&lt;br&gt;cost engine · telemetry · trust boundary" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#E7F6EC;strokeColor=#8BCB9F;fontSize=10;" vertex="1" parent="devAgent">
@@ -33,20 +33,26 @@
         </mxCell>
 
         <mxCell id="verifyGate" value="&lt;b&gt;CI / Verification Gate — make verify · scripts/verify.sh&lt;/b&gt;&lt;br&gt;go test ./...&lt;br&gt;GOOS=js GOARCH=wasm build (zero errors)&lt;br&gt;JSON Schema validation: agent-manifest.json + dalangs_network.json&lt;br&gt;npm run check (zero new errors)" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#FEF2F2;strokeColor=#DC2626;align=left;spacing=8;fontSize=11;" vertex="1" parent="z1">
-          <mxGeometry x="18" y="440" width="394" height="180" as="geometry" />
+          <mxGeometry x="18" y="402" width="394" height="150" as="geometry" />
         </mxCell>
 
-        <mxCell id="lambdaImg" value="&lt;b&gt;Container Image&lt;/b&gt;&lt;br&gt;Dockerfile.lambda&lt;br&gt;→ AWS Lambda Container" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#EEF4FF;strokeColor=#9DB8F2;fontSize=11;" vertex="1" parent="z1">
-          <mxGeometry x="18" y="660" width="190" height="160" as="geometry" />
+        <mxCell id="devBackend" value="&lt;b&gt;DEV NOW — Dockerfile.backend&lt;/b&gt;&lt;br&gt;docker build + run&lt;br&gt;Go Fiber → localhost:8080&lt;br&gt;&lt;i&gt;localhost origin allowed in CORS&lt;/i&gt;" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#FFF7F2;strokeColor=#F0B48A;fontSize=10;" vertex="1" parent="z1">
+          <mxGeometry x="18" y="572" width="190" height="116" as="geometry" />
         </mxCell>
-        <mxCell id="vercelBundle" value="&lt;b&gt;Static / SSR Bundle&lt;/b&gt;&lt;br&gt;@sveltejs/adapter-vercel&lt;br&gt;+ dalangs_cost.wasm&lt;br&gt;→ Vercel CDN (no Docker)" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#EEF4FF;strokeColor=#9DB8F2;fontSize=11;" vertex="1" parent="z1">
-          <mxGeometry x="222" y="660" width="190" height="160" as="geometry" />
+        <mxCell id="devFrontend" value="&lt;b&gt;DEV NOW — Vite dev server&lt;/b&gt;&lt;br&gt;npm run dev&lt;br&gt;SvelteKit → localhost:5173&lt;br&gt;&lt;i&gt;no Docker, no build step&lt;/i&gt;" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#FFF7F2;strokeColor=#F0B48A;fontSize=10;" vertex="1" parent="z1">
+          <mxGeometry x="222" y="572" width="190" height="116" as="geometry" />
+        </mxCell>
+        <mxCell id="prodLambda" value="&lt;b&gt;PROD — Dockerfile.lambda&lt;/b&gt;&lt;br&gt;AWS Lambda Container Image&lt;br&gt;same Go Fiber binary&lt;br&gt;&lt;i&gt;no SQL engine in the image&lt;/i&gt;" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#EEF4FF;strokeColor=#9DB8F2;fontSize=10;" vertex="1" parent="z1">
+          <mxGeometry x="18" y="700" width="190" height="116" as="geometry" />
+        </mxCell>
+        <mxCell id="prodVercel" value="&lt;b&gt;PROD — Vercel build&lt;/b&gt;&lt;br&gt;@sveltejs/adapter-vercel&lt;br&gt;static/SSR + dalangs_cost.wasm&lt;br&gt;&lt;i&gt;no frontend Dockerfile&lt;/i&gt;" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#EEF4FF;strokeColor=#9DB8F2;fontSize=10;" vertex="1" parent="z1">
+          <mxGeometry x="222" y="700" width="190" height="116" as="geometry" />
         </mxCell>
 
         <mxCell id="z2" value="&lt;b&gt;Zone 2 — Client Browser Runtime (Vercel Origin)&lt;/b&gt;" style="swimlane;startSize=34;container=1;collapsible=0;pointerEvents=0;fillColor=#F6F9FF;strokeColor=#9DB8F2;html=1;fontSize=13;verticalAlign=top;swimlaneFillColor=#FFFFFF;" vertex="1" parent="1">
           <mxGeometry x="490" y="60" width="760" height="880" as="geometry" />
         </mxCell>
-        <mxCell id="ui" value="&lt;b&gt;SvelteKit UI (SPA)&lt;/b&gt;&lt;br&gt;Catalog presets (E-Commerce · Airlines · Campus) · SQL editor · plan &amp;amp; what-if views · consent modal host" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#EEF4FF;strokeColor=#9DB8F2;fontSize=11;" vertex="1" parent="z2">
+        <mxCell id="ui" value="&lt;b&gt;SvelteKit UI (SPA)&lt;/b&gt;&lt;br&gt;Catalog presets (E-Commerce · Airlines · Campus) · SQL editor · plan &amp;amp; what-if views · consent modal host&lt;br&gt;&lt;i&gt;dev: Vite localhost:5173 · prod: Vercel CDN&lt;/i&gt;" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#EEF4FF;strokeColor=#9DB8F2;fontSize=11;" vertex="1" parent="z2">
           <mxGeometry x="24" y="56" width="712" height="120" as="geometry" />
         </mxCell>
 
@@ -82,7 +88,7 @@
         <mxCell id="z3" value="&lt;b&gt;Zone 3 — External Network Boundaries&lt;/b&gt;" style="swimlane;startSize=34;container=1;collapsible=0;pointerEvents=0;fillColor=#FFF7F2;strokeColor=#F0B48A;html=1;fontSize=13;verticalAlign=top;swimlaneFillColor=#FFFFFF;" vertex="1" parent="1">
           <mxGeometry x="1290" y="60" width="620" height="880" as="geometry" />
         </mxCell>
-        <mxCell id="fiber" value="&lt;b&gt;Go + Fiber Stateless Proxy&lt;/b&gt;&lt;br&gt;AWS Lambda Container (Dockerfile.lambda)&lt;br&gt;&lt;font style=&quot;font-size:10px&quot;&gt;default LLM router / proxy (streaming) · rate limiter · CORS + Origin allowlist · stateless thin proxy — no SQL cost engine, no catalog, no agent orchestration&lt;/font&gt;" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#EEF4FF;strokeColor=#9DB8F2;fontSize=11;" vertex="1" parent="z3">
+        <mxCell id="fiber" value="&lt;b&gt;Go + Fiber Stateless Proxy&lt;/b&gt;&lt;br&gt;AWS Lambda Container (Dockerfile.lambda)&lt;br&gt;&lt;i&gt;dev: docker run Dockerfile.backend → localhost:8080&lt;/i&gt;&lt;br&gt;&lt;font style=&quot;font-size:10px&quot;&gt;default LLM router / proxy (streaming) · rate limiter · CORS + Origin allowlist · stateless thin proxy — no SQL cost engine, no catalog, no agent orchestration&lt;/font&gt;" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#EEF4FF;strokeColor=#9DB8F2;fontSize=11;" vertex="1" parent="z3">
           <mxGeometry x="24" y="56" width="572" height="180" as="geometry" />
         </mxCell>
         <mxCell id="byok" value="&lt;b&gt;BYOK endpoint&lt;/b&gt;&lt;br&gt;visitor-supplied router + credentials" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#EEF4FF;strokeColor=#9DB8F2;fontSize=10;" vertex="1" parent="z3">
@@ -113,122 +119,192 @@
         <mxCell id="spec_network" value="&lt;b&gt;dalangs_network.json&lt;/b&gt;&lt;br&gt;resolved Neuro SAN JSON (no local includes, no absolute paths)" style="shape=mxgraph.flowchart.document;whiteSpace=wrap;html=1;fillColor=#FFF9DB;strokeColor=#E9D58A;fontSize=10;" vertex="1" parent="band">
           <mxGeometry x="664" y="56" width="300" height="110" as="geometry" />
         </mxCell>
-        <mxCell id="spec_note" value="&lt;b&gt;Read-only contract&lt;/b&gt;&lt;br&gt;Browser runtime and Lambda proxy both implement / validate against these files.&lt;br&gt;&lt;br&gt;Dashed edges = conformance only, no traffic." style="rounded=0;whiteSpace=wrap;html=1;fillColor=none;strokeColor=none;align=left;verticalAlign=top;fontSize=11;" vertex="1" parent="band">
+        <mxCell id="spec_note" value="&lt;b&gt;Read-only contract&lt;/b&gt;&lt;br&gt;Browser runtime and Lambda proxy both implement / validate against these files.&lt;br&gt;&lt;br&gt;Build-time validation, never a request target." style="rounded=0;whiteSpace=wrap;html=1;fillColor=none;strokeColor=none;align=left;verticalAlign=top;fontSize=11;" vertex="1" parent="band">
           <mxGeometry x="1000" y="56" width="390" height="110" as="geometry" />
         </mxCell>
 
-        <mxCell id="e_md" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#8A94A6;fontColor=#5A626E;labelBackgroundColor=default;defaultLabelBackgroundColor=page;verticalAlign=bottom;" edge="1" parent="z1" source="agentsMd" target="devAgent">
-          <mxGeometry relative="1" as="geometry" />
-          <mxCell id="e_md_l" value="governs" style="edgeLabel;html=1;align=center;verticalAlign=middle;fontSize=10;" vertex="1" connectable="0" parent="e_md">
-            <mxGeometry x="-0.2" relative="1" as="geometry" />
-          </mxCell>
+        <mxCell id="legend" value="&lt;b&gt;Legend — how to read the arrows&lt;/b&gt;" style="swimlane;startSize=30;container=1;collapsible=0;pointerEvents=0;fillColor=#F7F8FA;strokeColor=#C9D0DA;html=1;fontSize=12;verticalAlign=top;swimlaneFillColor=#FFFFFF;" vertex="1" parent="1">
+          <mxGeometry x="20" y="1190" width="880" height="180" as="geometry" />
         </mxCell>
-        <mxCell id="e_fe" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#8A94A6;fontColor=#5A626E;defaultLabelBackgroundColor=page;exitX=0.5;exitY=1;entryX=0.25;entryY=0;" edge="1" parent="z1" source="skill_fe" target="verifyGate">
+        <mxCell id="lg1" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#475569;strokeWidth=2;endArrow=classic;" edge="1" parent="legend" source="lg1a" target="lg1b">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
-        <mxCell id="e_be" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#8A94A6;fontColor=#5A626E;defaultLabelBackgroundColor=page;exitX=0.5;exitY=1;entryX=0.75;entryY=0;" edge="1" parent="z1" source="skill_be" target="verifyGate">
+        <mxCell id="lg1a" value="" style="ellipse;fillColor=none;strokeColor=none;html=1;" vertex="1" parent="legend">
+          <mxGeometry x="20" y="55" width="8" height="8" as="geometry" />
+        </mxCell>
+        <mxCell id="lg1b" value="" style="ellipse;fillColor=none;strokeColor=none;html=1;" vertex="1" parent="legend">
+          <mxGeometry x="90" y="55" width="8" height="8" as="geometry" />
+        </mxCell>
+        <mxCell id="lg1t" value="Solid arrow — live traffic, build step, or delegation that actually runs" style="text;html=1;whiteSpace=wrap;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;fontSize=11;" vertex="1" parent="legend">
+          <mxGeometry x="110" y="43" width="750" height="30" as="geometry" />
+        </mxCell>
+        <mxCell id="lg2" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#8A94A6;dashed=1;endArrow=open;endSize=8;" edge="1" parent="legend" source="lg2a" target="lg2b">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
-        <mxCell id="e_low" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#8A94A6;fontColor=#5A626E;defaultLabelBackgroundColor=page;exitX=0.5;exitY=1;entryX=0.4;entryY=0;" edge="1" parent="z1" source="skill_low" target="verifyGate">
+        <mxCell id="lg2a" value="" style="ellipse;fillColor=none;strokeColor=none;html=1;" vertex="1" parent="legend">
+          <mxGeometry x="20" y="88" width="8" height="8" as="geometry" />
+        </mxCell>
+        <mxCell id="lg2b" value="" style="ellipse;fillColor=none;strokeColor=none;html=1;" vertex="1" parent="legend">
+          <mxGeometry x="90" y="88" width="8" height="8" as="geometry" />
+        </mxCell>
+        <mxCell id="lg2t" value="Dashed gray arrow — conformance / optional path: no request is sent" style="text;html=1;whiteSpace=wrap;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;fontSize=11;" vertex="1" parent="legend">
+          <mxGeometry x="110" y="76" width="750" height="30" as="geometry" />
+        </mxCell>
+        <mxCell id="lg3" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#1E7F3E;strokeWidth=2;startArrow=classic;startFill=1;endArrow=classic;endFill=1;" edge="1" parent="legend" source="lg3a" target="lg3b">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
-        <mxCell id="e_doc" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#8A94A6;fontColor=#5A626E;defaultLabelBackgroundColor=page;exitX=0.5;exitY=1;entryX=0.9;entryY=0;" edge="1" parent="z1" source="skill_doc" target="verifyGate">
+        <mxCell id="lg3a" value="" style="ellipse;fillColor=none;strokeColor=none;html=1;" vertex="1" parent="legend">
+          <mxGeometry x="20" y="121" width="8" height="8" as="geometry" />
+        </mxCell>
+        <mxCell id="lg3b" value="" style="ellipse;fillColor=none;strokeColor=none;html=1;" vertex="1" parent="legend">
+          <mxGeometry x="90" y="121" width="8" height="8" as="geometry" />
+        </mxCell>
+        <mxCell id="lg3t" value="Green double arrow — postMessage IPC to the Wasm Local Site Action (stays inside the browser)" style="text;html=1;whiteSpace=wrap;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;fontSize=11;" vertex="1" parent="legend">
+          <mxGeometry x="110" y="109" width="750" height="30" as="geometry" />
+        </mxCell>
+        <mxCell id="lg4" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#E9D58A;dashed=1;endArrow=open;endSize=8;" edge="1" parent="legend" source="lg4a" target="lg4b">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
-        <mxCell id="e_img" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#8A94A6;fontColor=#5A626E;labelBackgroundColor=default;defaultLabelBackgroundColor=page;verticalAlign=bottom;" edge="1" parent="z1" source="verifyGate" target="lambdaImg">
-          <mxGeometry relative="1" as="geometry" />
-          <mxCell id="e_img_l" value="build image" style="edgeLabel;html=1;align=center;verticalAlign=middle;fontSize=10;" vertex="1" connectable="0" parent="e_img">
-            <mxGeometry x="-0.2" relative="1" as="geometry" />
-          </mxCell>
+        <mxCell id="lg4a" value="" style="ellipse;fillColor=none;strokeColor=none;html=1;" vertex="1" parent="legend">
+          <mxGeometry x="20" y="154" width="8" height="8" as="geometry" />
         </mxCell>
-        <mxCell id="e_bundle" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#8A94A6;fontColor=#5A626E;labelBackgroundColor=default;defaultLabelBackgroundColor=page;verticalAlign=bottom;" edge="1" parent="z1" source="verifyGate" target="vercelBundle">
-          <mxGeometry relative="1" as="geometry" />
-          <mxCell id="e_bundle_l" value="build bundle + .wasm" style="edgeLabel;html=1;align=center;verticalAlign=middle;fontSize=10;" vertex="1" connectable="0" parent="e_bundle">
-            <mxGeometry x="-0.2" relative="1" as="geometry" />
-          </mxCell>
+        <mxCell id="lg4b" value="" style="ellipse;fillColor=none;strokeColor=none;html=1;" vertex="1" parent="legend">
+          <mxGeometry x="90" y="154" width="8" height="8" as="geometry" />
+        </mxCell>
+        <mxCell id="lg4t" value="Amber dashed arrow — reads / validates the static spec band (build time, not runtime)" style="text;html=1;whiteSpace=wrap;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;fontSize=11;" vertex="1" parent="legend">
+          <mxGeometry x="110" y="142" width="750" height="30" as="geometry" />
         </mxCell>
 
+        <mxCell id="e_md" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#475569;strokeWidth=2;labelBackgroundColor=default;defaultLabelBackgroundColor=page;verticalAlign=bottom;" edge="1" parent="z1" source="agentsMd" target="devAgent">
+          <mxGeometry relative="1" as="geometry" />
+          </mxCell>
+        <mxCell id="e_md_l" value="every agent reads it first" style="edgeLabel;html=1;align=center;verticalAlign=middle;fontSize=10;" vertex="1" connectable="0" parent="e_md">
+            <mxGeometry x="0.5" relative="1" as="geometry" />
+          </mxCell>
+        <mxCell id="e_fe" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#8A94A6;fontColor=#5A626E;labelBackgroundColor=default;defaultLabelBackgroundColor=page;exitX=0.5;exitY=1;entryX=0.25;entryY=0;" edge="1" parent="z1" source="skill_fe" target="verifyGate">
+          <mxGeometry relative="1" as="geometry" />
+          </mxCell>
+        <mxCell id="e_fe_l" value="npm run check" style="edgeLabel;html=1;align=center;verticalAlign=middle;fontSize=9;" vertex="1" connectable="0" parent="e_fe">
+            <mxGeometry x="0.55" relative="1" as="geometry" />
+          </mxCell>
+        <mxCell id="e_be" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#8A94A6;fontColor=#5A626E;labelBackgroundColor=default;defaultLabelBackgroundColor=page;exitX=0.5;exitY=1;entryX=0.75;entryY=0;" edge="1" parent="z1" source="skill_be" target="verifyGate">
+          <mxGeometry relative="1" as="geometry" />
+          </mxCell>
+        <mxCell id="e_be_l" value="go test ./..." style="edgeLabel;html=1;align=center;verticalAlign=middle;fontSize=9;" vertex="1" connectable="0" parent="e_be">
+            <mxGeometry x="0.55" relative="1" as="geometry" />
+          </mxCell>
+        <mxCell id="e_low" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#8A94A6;fontColor=#5A626E;labelBackgroundColor=default;defaultLabelBackgroundColor=page;exitX=0.5;exitY=1;entryX=0.4;entryY=0;" edge="1" parent="z1" source="skill_low" target="verifyGate">
+          <mxGeometry relative="1" as="geometry" />
+          </mxCell>
+        <mxCell id="e_low_l" value="wasm build + tests" style="edgeLabel;html=1;align=center;verticalAlign=middle;fontSize=9;" vertex="1" connectable="0" parent="e_low">
+            <mxGeometry x="0.8" relative="1" as="geometry" />
+          </mxCell>
+        <mxCell id="e_doc" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#8A94A6;fontColor=#5A626E;labelBackgroundColor=default;defaultLabelBackgroundColor=page;exitX=0.5;exitY=1;entryX=0.9;entryY=0;" edge="1" parent="z1" source="skill_doc" target="verifyGate">
+          <mxGeometry relative="1" as="geometry" />
+          </mxCell>
+        <mxCell id="e_doc_l" value="schema validation" style="edgeLabel;html=1;align=center;verticalAlign=middle;fontSize=9;" vertex="1" connectable="0" parent="e_doc">
+            <mxGeometry x="0.8" relative="1" as="geometry" />
+          </mxCell>
+        <mxCell id="e_devbe" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#8A94A6;fontColor=#5A626E;labelBackgroundColor=default;defaultLabelBackgroundColor=page;" edge="1" parent="z1" source="verifyGate" target="devBackend">
+          <mxGeometry relative="1" as="geometry" />
+          </mxCell>
+        <mxCell id="e_devbe_l" value="run locally" style="edgeLabel;html=1;align=center;verticalAlign=middle;fontSize=9;" vertex="1" connectable="0" parent="e_devbe">
+            <mxGeometry x="0.45" relative="1" as="geometry" />
+          </mxCell>
+        <mxCell id="e_devfe" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#8A94A6;fontColor=#5A626E;labelBackgroundColor=default;defaultLabelBackgroundColor=page;" edge="1" parent="z1" source="verifyGate" target="devFrontend">
+          <mxGeometry relative="1" as="geometry" />
+          </mxCell>
+        <mxCell id="e_devfe_l" value="run locally" style="edgeLabel;html=1;align=center;verticalAlign=middle;fontSize=9;" vertex="1" connectable="0" parent="e_devfe">
+            <mxGeometry x="0.45" relative="1" as="geometry" />
+          </mxCell>
+        <mxCell id="e_prodbe" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#8A94A6;fontColor=#5A626E;labelBackgroundColor=default;defaultLabelBackgroundColor=page;dashed=1;endArrow=open;endSize=8;" edge="1" parent="z1" source="verifyGate" target="prodLambda">
+          <mxGeometry relative="1" as="geometry" />
+          </mxCell>
+        <mxCell id="e_prodbe_l" value="later: build image" style="edgeLabel;html=1;align=center;verticalAlign=middle;fontSize=9;" vertex="1" connectable="0" parent="e_prodbe">
+            <mxGeometry x="0.9" relative="1" as="geometry" />
+          </mxCell>
+        <mxCell id="e_prodfe" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#8A94A6;fontColor=#5A626E;labelBackgroundColor=default;defaultLabelBackgroundColor=page;dashed=1;endArrow=open;endSize=8;" edge="1" parent="z1" source="verifyGate" target="prodVercel">
+          <mxGeometry relative="1" as="geometry" />
+          </mxCell>
+
+        <mxCell id="e_prodfe_l" value="later: deploy" style="edgeLabel;html=1;align=center;verticalAlign=middle;fontSize=9;" vertex="1" connectable="0" parent="e_prodfe">
+            <mxGeometry x="0.9" relative="1" as="geometry" />
+          </mxCell>
         <mxCell id="e_mount" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#8A94A6;fontColor=#5A626E;labelBackgroundColor=default;defaultLabelBackgroundColor=page;" edge="1" parent="z2" source="ui" target="runtime">
           <mxGeometry relative="1" as="geometry" />
-          <mxCell id="e_mount_l" value="mounts runtime" style="edgeLabel;html=1;align=center;verticalAlign=middle;fontSize=10;" vertex="1" connectable="0" parent="e_mount">
-            <mxGeometry x="-0.2" relative="1" as="geometry" />
           </mxCell>
-        </mxCell>
+        <mxCell id="e_mount_l" value="mounts runtime" style="edgeLabel;html=1;align=center;verticalAlign=middle;fontSize=10;" vertex="1" connectable="0" parent="e_mount">
+            <mxGeometry x="0.5" relative="1" as="geometry" />
+          </mxCell>
         <mxCell id="e_ipc" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#1E7F3E;fontColor=#1E7F3E;strokeWidth=2;labelBackgroundColor=default;defaultLabelBackgroundColor=page;startArrow=classic;startFill=1;" edge="1" parent="z2" source="runtime" target="wasmWorker">
           <mxGeometry relative="1" as="geometry" />
-          <mxCell id="e_ipc_l" value="postMessage / IPC — Local Site Action" style="edgeLabel;html=1;align=center;verticalAlign=middle;fontSize=10;fontColor=#1E7F3E;" vertex="1" connectable="0" parent="e_ipc">
+          </mxCell>
+        <mxCell id="e_ipc_l" value="postMessage / IPC — Local Site Action" style="edgeLabel;html=1;align=center;verticalAlign=middle;fontSize=10;fontColor=#1E7F3E;" vertex="1" connectable="0" parent="e_ipc">
             <mxGeometry x="-0.2" relative="1" as="geometry" />
           </mxCell>
-        </mxCell>
         <mxCell id="e_wasm_metrics" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#8A94A6;fontColor=#5A626E;dashed=1;defaultLabelBackgroundColor=page;endArrow=open;endSize=8;" edge="1" parent="z2" source="wasmWorker" target="telemetry">
           <mxGeometry relative="1" as="geometry" />
-          <mxCell id="e_wasm_metrics_l" value="wasm + memory metrics" style="edgeLabel;html=1;align=center;verticalAlign=middle;fontSize=9;" vertex="1" connectable="0" parent="e_wasm_metrics">
-            <mxGeometry x="-0.2" relative="1" as="geometry" />
           </mxCell>
-        </mxCell>
-        <mxCell id="e_agent_metrics" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#8A94A6;fontColor=#5A626E;dashed=1;defaultLabelBackgroundColor=page;endArrow=open;endSize=8;" edge="1" parent="z2" source="runtime" target="telemetry">
-          <mxGeometry relative="1" as="geometry" />
-          <mxCell id="e_agent_metrics_l" value="agent-loop metrics" style="edgeLabel;html=1;align=center;verticalAlign=middle;fontSize=9;" vertex="1" connectable="0" parent="e_agent_metrics">
-            <mxGeometry x="-0.2" relative="1" as="geometry" />
+        <mxCell id="e_wasm_metrics_l" value="wasm + memory metrics" style="edgeLabel;html=1;align=center;verticalAlign=middle;fontSize=9;" vertex="1" connectable="0" parent="e_wasm_metrics">
+            <mxGeometry x="0.5" relative="1" as="geometry" />
           </mxCell>
-        </mxCell>
+        <mxCell id="e_agent_metrics" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#8A94A6;fontColor=#5A626E;dashed=1;defaultLabelBackgroundColor=page;endArrow=open;endSize=8;exitX=1;exitY=0.5;entryX=1;entryY=0.5;" edge="1" parent="z2" source="runtime" target="telemetry">
+          <mxGeometry relative="1" as="geometry"><Array as="points"><mxPoint x="750" y="371" /><mxPoint x="750" y="792" /></Array></mxGeometry>
+          </mxCell>
 
+        <mxCell id="e_agent_metrics_l" value="agent-loop metrics" style="edgeLabel;html=1;align=center;verticalAlign=middle;fontSize=9;" vertex="1" connectable="0" parent="e_agent_metrics">
+            <mxGeometry x="0.5" relative="1" as="geometry" />
+          </mxCell>
         <mxCell id="e_llm" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#475569;fontColor=#334155;strokeWidth=2;labelBackgroundColor=default;defaultLabelBackgroundColor=page;" edge="1" parent="1" source="runtime" target="fiber">
           <mxGeometry relative="1" as="geometry" />
-          <mxCell id="e_llm_l" value="HTTPS + SSE (inference)" style="edgeLabel;html=1;align=center;verticalAlign=middle;fontSize=10;" vertex="1" connectable="0" parent="e_llm">
+          </mxCell>
+        <mxCell id="e_llm_l" value="HTTPS + SSE — dev: http://localhost:8080" style="edgeLabel;html=1;align=center;verticalAlign=middle;fontSize=10;" vertex="1" connectable="0" parent="e_llm">
             <mxGeometry x="-0.25" relative="1" as="geometry" />
           </mxCell>
-        </mxCell>
         <mxCell id="e_byok" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#475569;fontColor=#334155;dashed=1;labelBackgroundColor=default;defaultLabelBackgroundColor=page;" edge="1" parent="1" source="runtime" target="byok">
           <mxGeometry relative="1" as="geometry" />
-          <mxCell id="e_byok_l" value="HTTPS direct (BYOK)" style="edgeLabel;html=1;align=center;verticalAlign=middle;fontSize=10;" vertex="1" connectable="0" parent="e_byok">
+          </mxCell>
+        <mxCell id="e_byok_l" value="HTTPS direct (BYOK)" style="edgeLabel;html=1;align=center;verticalAlign=middle;fontSize=10;" vertex="1" connectable="0" parent="e_byok">
             <mxGeometry x="-0.25" relative="1" as="geometry" />
           </mxCell>
-        </mxCell>
         <mxCell id="e_peer" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#475569;fontColor=#334155;labelBackgroundColor=default;defaultLabelBackgroundColor=page;" edge="1" parent="1" source="runtime" target="peer">
           <mxGeometry relative="1" as="geometry" />
-          <mxCell id="e_peer_l" value="HTTPS peer delegation" style="edgeLabel;html=1;align=center;verticalAlign=middle;fontSize=10;" vertex="1" connectable="0" parent="e_peer">
+          </mxCell>
+        <mxCell id="e_peer_l" value="HTTPS peer delegation" style="edgeLabel;html=1;align=center;verticalAlign=middle;fontSize=10;" vertex="1" connectable="0" parent="e_peer">
             <mxGeometry x="-0.25" relative="1" as="geometry" />
           </mxCell>
-        </mxCell>
         <mxCell id="e_mcp" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#475569;fontColor=#334155;dashed=1;labelBackgroundColor=default;defaultLabelBackgroundColor=page;" edge="1" parent="1" source="runtime" target="mcp">
           <mxGeometry relative="1" as="geometry" />
-          <mxCell id="e_mcp_l" value="MCP (consent)" style="edgeLabel;html=1;align=center;verticalAlign=middle;fontSize=10;" vertex="1" connectable="0" parent="e_mcp">
+          </mxCell>
+        <mxCell id="e_mcp_l" value="MCP call — consent first" style="edgeLabel;html=1;align=center;verticalAlign=middle;fontSize=10;" vertex="1" connectable="0" parent="e_mcp">
             <mxGeometry x="-0.25" relative="1" as="geometry" />
           </mxCell>
-        </mxCell>
         <mxCell id="e_fwd" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#8A94A6;fontColor=#5A626E;defaultLabelBackgroundColor=page;" edge="1" parent="z3" source="fiber" target="upstream">
           <mxGeometry relative="1" as="geometry" />
-          <mxCell id="e_fwd_l" value="forwards" style="edgeLabel;html=1;align=center;verticalAlign=middle;fontSize=10;" vertex="1" connectable="0" parent="e_fwd">
+          </mxCell>
+
+        <mxCell id="e_fwd_l" value="forwards (SSE)" style="edgeLabel;html=1;align=center;verticalAlign=middle;fontSize=10;" vertex="1" connectable="0" parent="e_fwd">
             <mxGeometry x="-0.2" relative="1" as="geometry" />
           </mxCell>
-        </mxCell>
-
-        <mxCell id="e_spec_runtime" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#E9D58A;fontColor=#8A6D1F;dashed=1;defaultLabelBackgroundColor=page;endArrow=open;endSize=8;" edge="1" parent="1" source="runtime" target="spec_openapi">
-          <mxGeometry relative="1" as="geometry" />
-          <mxCell id="e_spec_runtime_l" value="validates schemas" style="edgeLabel;html=1;align=center;verticalAlign=middle;fontSize=10;" vertex="1" connectable="0" parent="e_spec_runtime">
-            <mxGeometry x="-0.3" relative="1" as="geometry" />
+        <mxCell id="e_spec_runtime" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#E9D58A;fontColor=#8A6D1F;dashed=1;defaultLabelBackgroundColor=page;endArrow=open;endSize=8;entryX=0.4296;entryY=0;entryPerimeter=0;exitX=1;exitY=0.5;" edge="1" parent="1" source="runtime" target="band">
+          <mxGeometry relative="1" as="geometry"><Array as="points"><mxPoint x="1270" y="430" /><mxPoint x="1270" y="960" /><mxPoint x="1100" y="960" /></Array></mxGeometry>
           </mxCell>
-        </mxCell>
-        <mxCell id="e_spec_fiber" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#E9D58A;fontColor=#8A6D1F;dashed=1;defaultLabelBackgroundColor=page;endArrow=open;endSize=8;" edge="1" parent="1" source="fiber" target="spec_openapi">
-          <mxGeometry relative="1" as="geometry" />
-          <mxCell id="e_spec_fiber_l" value="implements" style="edgeLabel;html=1;align=center;verticalAlign=middle;fontSize=10;" vertex="1" connectable="0" parent="e_spec_fiber">
-            <mxGeometry x="-0.3" relative="1" as="geometry" />
+        <mxCell id="e_spec_runtime_l" value="validates schemas" style="edgeLabel;html=1;align=center;verticalAlign=middle;fontSize=10;" vertex="1" connectable="0" parent="e_spec_runtime">
+            <mxGeometry x="0.9" relative="1" as="geometry" />
           </mxCell>
-        </mxCell>
-        <mxCell id="e_spec_peer" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#E9D58A;fontColor=#8A6D1F;dashed=1;defaultLabelBackgroundColor=page;endArrow=open;endSize=8;" edge="1" parent="1" source="peer" target="spec_openapi">
-          <mxGeometry relative="1" as="geometry" />
-          <mxCell id="e_spec_peer_l" value="resolves" style="edgeLabel;html=1;align=center;verticalAlign=middle;fontSize=10;" vertex="1" connectable="0" parent="e_spec_peer">
-            <mxGeometry x="-0.3" relative="1" as="geometry" />
+        <mxCell id="e_spec_fiber" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#E9D58A;fontColor=#8A6D1F;dashed=1;defaultLabelBackgroundColor=page;endArrow=open;endSize=8;entryX=0.5704;entryY=0;entryPerimeter=0;exitX=1;exitY=0.69;" edge="1" parent="1" source="fiber" target="band">
+          <mxGeometry relative="1" as="geometry"><Array as="points"><mxPoint x="1945" y="240" /><mxPoint x="1945" y="972" /><mxPoint x="1300" y="972" /></Array></mxGeometry>
           </mxCell>
-        </mxCell>
-        <mxCell id="e_spec_doc" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#E9D58A;fontColor=#8A6D1F;labelBackgroundColor=default;defaultLabelBackgroundColor=page;" edge="1" parent="1" source="skill_doc" target="spec_openapi">
-          <mxGeometry relative="1" as="geometry" />
-          <mxCell id="e_spec_doc_l" value="writes + validates" style="edgeLabel;html=1;align=center;verticalAlign=middle;fontSize=10;" vertex="1" connectable="0" parent="e_spec_doc">
-            <mxGeometry x="-0.3" relative="1" as="geometry" />
+        <mxCell id="e_spec_fiber_l" value="implements" style="edgeLabel;html=1;align=center;verticalAlign=middle;fontSize=10;" vertex="1" connectable="0" parent="e_spec_fiber">
+            <mxGeometry x="0.9" relative="1" as="geometry" />
           </mxCell>
-        </mxCell>
-      </root>
+        <mxCell id="e_spec_doc" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#E9D58A;fontColor=#8A6D1F;labelBackgroundColor=default;defaultLabelBackgroundColor=page;entryX=0.0493;entryY=0;entryPerimeter=0;exitX=1;exitY=0.5;" edge="1" parent="1" source="skill_doc" target="band">
+          <mxGeometry relative="1" as="geometry"><Array as="points"><mxPoint x="470" y="338" /><mxPoint x="470" y="948" /><mxPoint x="560" y="948" /></Array></mxGeometry>
+          </mxCell>
+      <mxCell id="e_spec_doc_l" value="writes + validates" style="edgeLabel;html=1;align=center;verticalAlign=middle;fontSize=10;" vertex="1" connectable="0" parent="e_spec_doc">
+            <mxGeometry x="0.9" relative="1" as="geometry" />
+          </mxCell>
+        </root>
     </mxGraphModel>
   </diagram>
 </mxfile>
