@@ -62,7 +62,7 @@ Judges evaluate **technical conformance to the Worldwide Agentic Web MVP (Profil
    - During early development, commits may go to `main` as long as the repository stays free of secrets/credentials and irrelevant build artifacts.
    - Never embed absolute local filesystem paths from a developer machine into published configuration files or agent network definitions.
 2. **Mandatory Verification Before Completing Any Task:**
-   - After creating or modifying code, the coding agent must run the verification suite (`just verify` or equivalent commands):
+   - After creating or modifying code, the coding agent must run the verification gate (`./scripts/verify.sh`):
      - `go test ./...` (including cost model tests and conformance validation for `agent-manifest.json` and `dalangs_network.json`).
      - WebAssembly build (`GOOS=js GOARCH=wasm`) with zero errors.
      - SvelteKit type/lint check (`npm run check`) with zero new errors.
