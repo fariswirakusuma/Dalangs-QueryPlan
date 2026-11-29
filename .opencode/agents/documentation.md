@@ -12,4 +12,5 @@ Rules:
 - Every callable agent and tool keeps an explicit JSON Schema input/output contract for pre-execution validation.
 - Keep names consistent with the published network: `query_orchestrator`, `plan_detector`, `index_projector`, plus the external peer agent. Never "Agent 1/2/3" in docs or diagrams.
 - The contract is a static shared specification, not a service. Do not describe it as receiving requests.
+- Run `./scripts/verify.sh` after touching a contract; it parses both manifests.
 - Flag any claim that does not match shipped behaviour instead of documenting the intention.

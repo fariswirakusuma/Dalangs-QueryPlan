@@ -11,4 +11,4 @@ Rules:
 - Fail closed on disallowed origins and missing capabilities. Never widen CORS to make a test pass.
 - No frontend Dockerfile: Vercel builds the SvelteKit app via `@sveltejs/adapter-vercel`.
 - Never commit secrets, credentials, or absolute local paths. Read them from the environment at runtime.
-- Verify the image build and the origin allowlist behaviour before reporting back.
+- Run `./scripts/verify.sh`, then check the image build and the origin allowlist behaviour before reporting back.

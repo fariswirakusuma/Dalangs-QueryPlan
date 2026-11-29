@@ -28,7 +28,7 @@
         <mxCell id="skill_doc" parent="devAgent" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#E7F6EC;strokeColor=#8BCB9F;fontSize=10;" value="&lt;b&gt;Documentation&lt;/b&gt;&lt;br&gt;agent-manifest.json · dalangs_network.json · README.md" vertex="1">
           <mxGeometry height="64" width="170" x="208" y="124" as="geometry" />
         </mxCell>
-        <mxCell id="verifyGate" parent="z1" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#FEF2F2;strokeColor=#DC2626;align=left;spacing=8;fontSize=11;" value="&lt;b&gt;CI / Verification Gate — make verify · scripts/verify.sh&lt;/b&gt;&lt;br&gt;go test ./...&lt;br&gt;GOOS=js GOARCH=wasm build (zero errors)&lt;br&gt;JSON Schema validation: agent-manifest.json + dalangs_network.json&lt;br&gt;npm run check (zero new errors)" vertex="1">
+        <mxCell id="verifyGate" parent="z1" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#FEF2F2;strokeColor=#DC2626;align=left;spacing=8;fontSize=11;" value="&lt;b&gt;CI / Verification Gate — just verify · scripts/verify.sh&lt;/b&gt;&lt;br&gt;go test ./...&lt;br&gt;GOOS=js GOARCH=wasm build (zero errors)&lt;br&gt;JSON Schema validation: agent-manifest.json + dalangs_network.json&lt;br&gt;npm run check (zero new errors)" vertex="1">
           <mxGeometry height="150" width="394" x="18" y="402" as="geometry" />
         </mxCell>
         <mxCell id="devBackend" parent="z1" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#FFF7F2;strokeColor=#F0B48A;fontSize=10;" value="&lt;b&gt;DEV NOW — Dockerfile.backend&lt;/b&gt;&lt;br&gt;docker build + run&lt;br&gt;Go Fiber → localhost:8080&lt;br&gt;&lt;i&gt;localhost origin allowed in CORS&lt;/i&gt;" vertex="1">

@@ -11,4 +11,4 @@ Rules:
 - No cost math and no agent orchestration inside components; call the runtime, render its result.
 - Telemetry values are displayed as reported, never recomputed in JS.
 - Any write or Local Site Action must show its target and arguments in the consent dialog before executing.
-- Run `npm run check` before reporting back and leave zero new errors.
+- Run `./scripts/verify.sh` before reporting back and leave zero new errors.
