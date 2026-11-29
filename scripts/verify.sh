@@ -25,70 +25,8 @@ else
 fi
 
 step "public contracts"
-if [ -d frontend/static ]; then
-  # shortcut: structural checks only, no JSON Schema engine yet; swap in a real validator when contracts grow
-  python3 - <<'PY' || exit_code=1
-import json, pathlib, sys
-
-errors = []
-
-def load(path):
-    try:
-        return json.loads(pathlib.Path(path).read_text())
-    except Exception as exc:
-        errors.append(f"{path}: {exc}")
-        return None
-
-manifest = load("static/agent-manifest.json")
-if manifest:
-    for key in ("manifest_version", "network", "execution", "peers"):
-        if key not in manifest:
-            errors.append(f"agent-manifest.json missing {key}")
-    if manifest.get("network", {}).get("front_agent") is None:
-        errors.append("agent-manifest.json missing network.front_agent")
-    if manifest.get("network", {}).get("network_definition") is None:
-        errors.append("agent-manifest.json missing network.network_definition")
-
-network = load("static/dalangs_network.json")
-if network:
-    agents = network.get("agents", [])
-    names = [a.get("name") for a in agents]
-    if network.get("front_agent") not in names:
-        errors.append("dalangs_network.json front_agent is not an agent")
-    if len(names) != len(set(names)):
-        errors.append("dalangs_network.json duplicate agent names")
-    for agent in agents:
-        for key in ("name", "instructions", "input_schema", "output_schema"):
-            if key not in agent:
-                errors.append(f"agent {agent.get('name')} missing {key}")
-    if network.get("resolution", {}).get("includes"):
-        errors.append("dalangs_network.json must be resolved (no includes)")
-
-for preset in sorted(pathlib.Path("static/presets").glob("*.json")):
-    data = load(preset)
-    if not data:
-        continue
-    if not data.get("tables"):
-        errors.append(f"{preset}: no tables")
-    for table in data.get("tables", []):
-        if table.get("rows", 0) <= 0 or not table.get("columns"):
-            errors.append(f"{preset}: table {table.get('name')} has no stats")
-        if table.get("rows", 0) > 100_000_000:
-            errors.append(f"{preset}: table {table.get('name')} implausible row count")
-
-load("static/schemas/local-site-action.schema.json")
-
-for path in list(pathlib.Path("frontend/static").rglob("*.json")) + list(pathlib.Path("contracts").glob("*")):
-    text = path.read_text()
-    if "/home/" in text or "file://" in text:
-        errors.append(f"{path}: absolute local path leaked")
-
-for error in errors:
-    print(f"  {error}")
-sys.exit(1 if errors else 0)
-PY
-  [ "${exit_code:-0}" -ne 0 ] && fail_one "public contracts"
-  unset exit_code
+if [ -d static ]; then
+  python3 scripts/check_contracts.py || fail_one "public contracts"
 else
   skip "no static/ yet"
 fi
