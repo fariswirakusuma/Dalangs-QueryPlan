@@ -1,0 +1,70 @@
+{
+  "manifest_version": "1.0",
+  "spec_profile": "worldwide-agentic-web-mvp/0.3",
+  "network": {
+    "id": "dalangs.queryplan",
+    "display_name": "Dalangs QueryPlan",
+    "description": "Browser-native multi-agent SQL execution plan optimizer with a deterministic Go Wasm cost model.",
+    "front_agent": "query_orchestrator",
+    "origin": "https://dalangs-queryplan-agentic.vercel.app",
+    "manifest_url": "/agent-manifest.json",
+    "network_definition": "/dalangs_network.json"
+  },
+  "execution": {
+    "surface": "browser",
+    "runtime": "js-agent-runtime",
+    "agent_invocation": "in-browser",
+    "validation": { "mode": "json_schema", "when": "pre_execution" },
+    "limits": {
+      "max_delegation_depth": 4,
+      "max_agent_invocations": 12,
+      "max_turns": 8,
+      "max_remote_calls": 6,
+      "max_payload_bytes": 524288
+    },
+    "local_site_actions": [
+      {
+        "name": "run_cost_model",
+        "type": "local_site_action",
+        "artifact": "/dalangs_cost.wasm",
+        "transport": "web_worker_post_message",
+        "schema": "/schemas/local-site-action.schema.json",
+        "mutates_state": false
+      }
+    ]
+  },
+  "inference": {
+    "default_router": "/api/chat",
+    "protocol": "https_sse",
+    "byok": { "supported": true, "credential_storage": "memory_only", "wipe": "explicit_and_on_unload" }
+  },
+  "peers": [
+    {
+      "id": "dba-policy",
+      "display_name": "DBA Policy Peer",
+      "manifest": "https://dalangs-dba-policy.vercel.app/agent-manifest.json",
+      "demo_fallback": "/peers/dba-policy/agent-manifest.json",
+      "policy": {
+        "sly_data": "deny_by_default",
+        "allowed_fields": ["query_text", "plan_summary"],
+        "consent_required": true
+      }
+    }
+  ],
+  "consent": {
+    "mcp_discovery": "explicit",
+    "peer_network_load": "explicit",
+    "write_local_site_action": "explicit_with_arguments_shown"
+  },
+  "cors": {
+    "access_control_allow_origin": "*",
+    "documents": [
+      "/agent-manifest.json",
+      "/dalangs_network.json",
+      "/presets/ecommerce_scale.json",
+      "/presets/airlines_scale.json",
+      "/presets/campus_scale.json",
+      "/schemas/local-site-action.schema.json"
+    ]
+  }
+}

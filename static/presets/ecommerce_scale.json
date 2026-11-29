@@ -1,0 +1,60 @@
+{
+  "name": "ecommerce",
+  "display_name": "E-Commerce Scale",
+  "tables": [
+    {
+      "name": "orders",
+      "rows": 5000000,
+      "pageSize": 8192,
+      "columns": [
+        { "name": "id", "distinct": 5000000, "indexed": true },
+        { "name": "customer_id", "distinct": 400000, "indexed": true },
+        { "name": "status", "distinct": 6, "indexed": false },
+        { "name": "created_at", "distinct": 1200000, "indexed": true },
+        { "name": "total_cents", "distinct": 900000, "indexed": false }
+      ],
+      "indexes": [
+        { "name": "pk_orders", "columns": ["id"], "unique": true },
+        { "name": "idx_orders_customer", "columns": ["customer_id"], "unique": false },
+        { "name": "idx_orders_created", "columns": ["created_at"], "unique": false }
+      ]
+    },
+    {
+      "name": "customers",
+      "rows": 400000,
+      "pageSize": 8192,
+      "columns": [
+        { "name": "id", "distinct": 400000, "indexed": true },
+        { "name": "country", "distinct": 42, "indexed": false },
+        { "name": "segment", "distinct": 5, "indexed": false }
+      ],
+      "indexes": [{ "name": "pk_customers", "columns": ["id"], "unique": true }]
+    },
+    {
+      "name": "order_items",
+      "rows": 12000000,
+      "pageSize": 8192,
+      "columns": [
+        { "name": "id", "distinct": 12000000, "indexed": true },
+        { "name": "order_id", "distinct": 5000000, "indexed": true },
+        { "name": "product_id", "distinct": 80000, "indexed": false },
+        { "name": "quantity", "distinct": 20, "indexed": false }
+      ],
+      "indexes": [
+        { "name": "pk_order_items", "columns": ["id"], "unique": true },
+        { "name": "idx_order_items_order", "columns": ["order_id"], "unique": false }
+      ]
+    },
+    {
+      "name": "products",
+      "rows": 80000,
+      "pageSize": 8192,
+      "columns": [
+        { "name": "id", "distinct": 80000, "indexed": true },
+        { "name": "category_id", "distinct": 300, "indexed": false },
+        { "name": "price_cents", "distinct": 40000, "indexed": false }
+      ],
+      "indexes": [{ "name": "pk_products", "columns": ["id"], "unique": true }]
+    }
+  ]
+}

@@ -1,0 +1,65 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://dalangs-queryplan-agentic.vercel.app/schemas/local-site-action.schema.json",
+  "title": "Local Site Action envelope",
+  "description": "Validated before any call reaches dalangs_cost.wasm. The browser runtime rejects a payload that fails this schema and never posts it to the worker.",
+  "oneOf": [
+    { "$ref": "#/$defs/request" },
+    { "$ref": "#/$defs/response" }
+  ],
+  "$defs": {
+    "request": {
+      "type": "object",
+      "required": ["id", "method", "params"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "method": { "type": "string", "enum": ["parseCatalog", "computePlan"] },
+        "params": { "type": "object" }
+      }
+    },
+    "response": {
+      "type": "object",
+      "required": ["id"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string" },
+        "result": { "type": "object" },
+        "error": { "type": "string" }
+      },
+      "allOf": [
+        { "not": { "required": ["result", "error"] } }
+      ]
+    },
+    "parseCatalogParams": {
+      "type": "object",
+      "required": ["format", "content"],
+      "additionalProperties": false,
+      "properties": {
+        "format": { "type": "string", "enum": ["sql", "csv"] },
+        "table": { "type": "string", "maxLength": 64 },
+        "content": { "type": "string", "maxLength": 524288 }
+      }
+    },
+    "computePlanParams": {
+      "type": "object",
+      "required": ["catalog", "query"],
+      "additionalProperties": false,
+      "properties": {
+        "catalog": { "type": "object" },
+        "query": {
+          "type": "object",
+          "required": ["table"],
+          "properties": {
+            "table": { "type": "string" },
+            "filterColumn": { "type": "string" },
+            "selectivity": { "type": "number", "exclusiveMinimum": 0, "maximum": 1 },
+            "joinTable": { "type": "string" },
+            "joinSelectivity": { "type": "number", "exclusiveMinimum": 0, "maximum": 1 }
+          }
+        },
+        "candidates": { "type": "array", "items": { "type": "object" } }
+      }
+    }
+  }
+}
