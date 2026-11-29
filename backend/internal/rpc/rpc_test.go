@@ -1,0 +1,114 @@
+package rpc
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+
+	"github.com/fariswirakusuma/Dalangs-QueryPlan-Agentic/internal/catalog"
+)
+
+func decode(t *testing.T, raw string) Response {
+	t.Helper()
+	var resp Response
+	if err := json.Unmarshal([]byte(raw), &resp); err != nil {
+		t.Fatalf("response is not json: %v (%s)", err, raw)
+	}
+	return resp
+}
+
+func call(t *testing.T, payload any) Response {
+	t.Helper()
+	b, err := json.Marshal(payload)
+	if err != nil {
+		t.Fatalf("marshal request: %v", err)
+	}
+	return decode(t, Handle(string(b)))
+}
+
+func TestParseCatalogEchoesIDAndReturnsCatalog(t *testing.T) {
+	resp := call(t, map[string]any{
+		"id":     "req-1",
+		"method": MethodParseCatalog,
+		"params": map[string]any{"format": "csv", "table": "logs", "content": "id,level\n1,warn\n2,error\n3,warn\n"},
+	})
+	if resp.Error != "" {
+		t.Fatalf("unexpected error: %s", resp.Error)
+	}
+	if resp.ID != "req-1" {
+		t.Fatalf("id not echoed: %q", resp.ID)
+	}
+	b, _ := json.Marshal(resp.Result)
+	var cat catalog.Catalog
+	if err := json.Unmarshal(b, &cat); err != nil {
+		t.Fatalf("result is not a catalog: %v", err)
+	}
+	if len(cat.Tables) != 1 || cat.Tables[0].Rows != 3 {
+		t.Fatalf("unexpected catalog: %+v", cat)
+	}
+	if cat.Tables[0].Columns[1].Distinct != 2 {
+		t.Fatalf("distinct not computed: %+v", cat.Tables[0].Columns)
+	}
+}
+
+func TestComputePlanReturnsWhatIfResult(t *testing.T) {
+	resp := call(t, map[string]any{
+		"id":     "req-2",
+		"method": MethodComputePlan,
+		"params": map[string]any{
+			"catalog": map[string]any{"tables": []any{map[string]any{
+				"name": "orders", "rows": 1_000_000, "pageSize": 8192,
+				"columns": []any{map[string]any{"name": "customer_id", "distinct": 250_000}},
+				"indexes": []any{},
+			}}},
+			"query": map[string]any{"table": "orders", "filterColumn": "customer_id", "selectivity": 0.001},
+		},
+	})
+	if resp.Error != "" {
+		t.Fatalf("unexpected error: %s", resp.Error)
+	}
+	b, _ := json.Marshal(resp.Result)
+	var out struct {
+		Before       map[string]any `json:"before"`
+		After        map[string]any `json:"after"`
+		DeltaPercent float64        `json:"deltaPercent"`
+		ExportSQL    string         `json:"exportSql"`
+	}
+	if err := json.Unmarshal(b, &out); err != nil {
+		t.Fatalf("result shape: %v", err)
+	}
+	if out.DeltaPercent <= 0 || !strings.Contains(out.ExportSQL, "CREATE INDEX") {
+		t.Fatalf("what-if not projected: %+v", out)
+	}
+}
+
+func TestErrorsStayInEnvelope(t *testing.T) {
+	cases := []struct{ name, payload, want string }{
+		{"empty", "", "missing request"},
+		{"not json", "{", "invalid request"},
+		{"unknown method", `{"id":"x","method":"dropTables"}`, "unknown method"},
+		{"bad params", `{"id":"x","method":"computePlan","params":"nope"}`, "invalid params"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			resp := decode(t, Handle(tc.payload))
+			if !strings.Contains(resp.Error, tc.want) {
+				t.Fatalf("want error containing %q, got %q", tc.want, resp.Error)
+			}
+			if resp.Result != nil {
+				t.Fatalf("error response must not carry a result")
+			}
+		})
+	}
+}
+
+func TestOversizedCatalogIsRejectedNotBuffered(t *testing.T) {
+	resp := call(t, map[string]any{
+		"id":     "req-3",
+		"method": MethodParseCatalog,
+		"params": map[string]any{"format": "sql", "content": strings.Repeat("a", catalog.MaxInputBytes+1)},
+	})
+	if !strings.Contains(resp.Error, "512 KiB") {
+		t.Fatalf("want size cap error, got %q", resp.Error)
+	}
+}
