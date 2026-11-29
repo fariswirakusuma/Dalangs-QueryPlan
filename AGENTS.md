@@ -81,6 +81,7 @@ The development agent is split into four subagents under `.opencode/agents/`. Ea
 | Backend & Infra | `.opencode/agents/backend-infra.md` | `cmd/server`, `deploy/`, CORS and origin allowlist |
 | Low-Level, Wasm & Security | `.opencode/agents/wasm-security.md` | `cmd/wasm`, `internal/`, telemetry, trust boundaries |
 | Documentation | `.opencode/agents/documentation.md` | `static/`, `contracts/`, README, diagrams |
+| Telemetry | `.opencode/agents/telemetry.md` | `static/telemetry.json`, emission points, telemetry panel |
 
 ## 6. Repository Layout
 
@@ -91,7 +92,7 @@ backend/          Go module (go.mod lives here, not at the repo root)
   internal/catalog .sql/.csv parsing, 512 KiB input cap, statistics model
   internal/cost    deterministic plan costs, what-if projection, DDL export
 static/           served at the origin root: public contracts, presets, schemas,
-                  dalangs_cost.wasm, wasm_exec.js (SvelteKit mounts this later)
+                  telemetry.json, dalangs_cost.wasm, wasm_exec.js (SvelteKit mounts this later)
 contracts/        static contract shared by both sides (OpenAPI for the proxy)
 deploy/           Dockerfile.backend (dev) and Dockerfile.lambda (prod)
 scripts/          build_wasm.sh, run_local_proxy.sh, verify.sh

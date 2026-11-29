@@ -72,6 +72,41 @@ def check_presets() -> None:
                 errors.append(f"{preset.name}: table {table.get('name')} row count implausible")
 
 
+CORE_METRICS = (
+    "wasm_exec_duration_ms",
+    "js_wasm_bridge_overhead_ms",
+    "wasm_linear_memory_pages",
+    "agent_loop_total_ms",
+    "operation_outcome_status",
+)
+EMITTERS = {"wasm_worker", "runtime", "ui"}
+CREDENTIAL_WORDS = ("key", "secret", "password", "credential", "apikey")
+
+
+def check_telemetry() -> None:
+    data = load(STATIC / "telemetry.json")
+    if not data:
+        return
+    metrics = data.get("metrics", [])
+    names = [m.get("name") for m in metrics]
+    for core in CORE_METRICS:
+        if core not in names:
+            errors.append(f"telemetry.json missing core metric {core}")
+    if len(names) != len(set(names)):
+        errors.append("telemetry.json has duplicate metric names")
+    for metric in metrics:
+        name = metric.get("name", "")
+        for field in ("name", "unit", "emitted_by", "phase"):
+            if not metric.get(field):
+                errors.append(f"telemetry.json metric {name or '<unnamed>'} missing {field}")
+        if metric.get("emitted_by") not in EMITTERS:
+            errors.append(f"telemetry.json metric {name} has unknown emitter {metric.get('emitted_by')}")
+        if any(word in name for word in CREDENTIAL_WORDS):
+            errors.append(f"telemetry.json metric {name} names a credential; telemetry must not carry secrets")
+    if not data.get("rules", {}).get("credentials"):
+        errors.append("telemetry.json must state the credential rule")
+
+
 def check_hygiene() -> None:
     for path in STATIC.rglob("*.json"):
         text = path.read_text()
@@ -86,6 +121,7 @@ def main() -> int:
     check_manifest()
     check_network()
     check_presets()
+    check_telemetry()
     check_hygiene()
     for error in errors:
         print(f"  {error}")

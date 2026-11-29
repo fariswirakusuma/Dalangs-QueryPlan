@@ -1,0 +1,29 @@
+{
+  "version": "1.0",
+  "sampling": "per_run",
+  "rules": {
+    "credentials": "never recorded as a value — at most a boolean such as byok_present",
+    "pii": "durations and counts only; no SQL text, table names, peer payloads, or visitor identity",
+    "panel": "values are rendered as reported by the emitter, never recomputed in the UI"
+  },
+  "metrics": [
+    { "name": "wasm_exec_duration_ms", "unit": "ms", "emitted_by": "wasm_worker", "phase": "local_site_action" },
+    { "name": "js_wasm_bridge_overhead_ms", "unit": "ms", "emitted_by": "runtime", "phase": "local_site_action" },
+    { "name": "wasm_linear_memory_pages", "unit": "pages_64kb", "emitted_by": "wasm_worker", "phase": "local_site_action" },
+    { "name": "wasm_heap_alloc_bytes", "unit": "bytes", "emitted_by": "wasm_worker", "phase": "local_site_action" },
+    { "name": "wasm_gc_pause_ms", "unit": "ms", "emitted_by": "wasm_worker", "phase": "local_site_action" },
+    { "name": "js_heap_used_bytes", "unit": "bytes", "emitted_by": "runtime", "phase": "local_site_action" },
+    { "name": "main_thread_blocking_ms", "unit": "ms", "emitted_by": "ui", "phase": "render" },
+    { "name": "agent_loop_total_ms", "unit": "ms", "emitted_by": "runtime", "phase": "agent_loop" },
+    { "name": "llm_ttft_ms", "unit": "ms", "emitted_by": "runtime", "phase": "agent_loop" },
+    { "name": "llm_stream_duration_ms", "unit": "ms", "emitted_by": "runtime", "phase": "agent_loop" },
+    { "name": "delegation_depth", "unit": "count", "emitted_by": "runtime", "phase": "agent_loop" },
+    { "name": "total_agent_invocations", "unit": "count", "emitted_by": "runtime", "phase": "agent_loop" },
+    { "name": "tool_call_count", "unit": "count", "emitted_by": "runtime", "phase": "agent_loop" },
+    { "name": "tool_validation_duration_ms", "unit": "ms", "emitted_by": "runtime", "phase": "agent_loop" },
+    { "name": "user_consent_wait_ms", "unit": "ms", "emitted_by": "runtime", "phase": "consent" },
+    { "name": "consent_decision", "unit": "enum", "emitted_by": "runtime", "phase": "consent" },
+    { "name": "sly_data_filtered_fields_count", "unit": "count", "emitted_by": "runtime", "phase": "trust_boundary" },
+    { "name": "operation_outcome_status", "unit": "enum", "emitted_by": "runtime", "phase": "outcome" }
+  ]
+}
