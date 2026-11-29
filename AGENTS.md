@@ -68,3 +68,33 @@ Judges evaluate **technical conformance to the Worldwide Agentic Web MVP (Profil
      - SvelteKit type/lint check (`npm run check`) with zero new errors.
 3. **Preserve Contract Consistency:**
    - Do not arbitrarily rename JSON schema fields, `sly_data` rules, or consent dialog behaviors without updating the spec validator and corresponding tests.
+
+---
+
+## 5. Development Agent Roles (OpenCode)
+
+The development agent is split into four subagents under `.opencode/agents/`. Each edits only its own area and finishes with `./scripts/verify.sh`.
+
+| Subagent | File | Owns |
+| --- | --- | --- |
+| Frontend | `.opencode/agents/frontend.md` | SvelteKit UI, Web Worker bridge, accessibility |
+| Backend & Infra | `.opencode/agents/backend-infra.md` | `cmd/server`, `deploy/`, CORS and origin allowlist |
+| Low-Level, Wasm & Security | `.opencode/agents/wasm-security.md` | `cmd/wasm`, `internal/`, telemetry, trust boundaries |
+| Documentation | `.opencode/agents/documentation.md` | `static/`, `contracts/`, README, diagrams |
+
+## 6. Repository Layout
+
+```text
+cmd/server        stateless Go Fiber proxy (no DB, no session, no cost engine)
+cmd/wasm          JSON-RPC bridge over the cost engine -> static/dalangs_cost.wasm
+internal/catalog  .sql/.csv parsing, 512 KiB input cap, statistics model
+internal/cost     deterministic plan costs, what-if projection, DDL export
+static/           published contracts, presets, schemas, wasm artifacts
+contracts/        OpenAPI contract for the proxy
+deploy/           Dockerfile.backend (dev) and Dockerfile.lambda (prod)
+scripts/          build_wasm.sh, run_local_proxy.sh, verify.sh
+```
+
+## 7. Dockerfile Placement and Local Limits
+
+All Dockerfiles live in `deploy/`. Until the Lambda image exists, local development uses `deploy/Dockerfile.backend`, started through `scripts/run_local_proxy.sh` with the Lambda-equivalent caps (`--memory=256m --memory-swap=256m --cpus=0.25 --read-only`) on `localhost:8080`, so OOM and write-to-disk bugs surface on day one.

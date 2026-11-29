@@ -7,3 +7,14 @@ Dalangs-QueryPlan-Agentic is a browser-native multi-agent SQL execution plan opt
 ![Dalangs-QueryPlan-Agentic architecture](assets/drawio/Architecture.png)
 
 Source: [`assets/drawio/Architecture.drawio`](assets/drawio/Architecture.drawio). The diagram splits the system into a build/dev loop (OpenCode + `AGENTS.md`), the in-browser runtime (SvelteKit UI, JS multi-agent runtime, Go Wasm worker), and the external network boundaries (stateless Go Fiber proxy, BYOK, peer agent, MCP). Local development runs the Fiber proxy from `Dockerfile.backend` on `localhost:8080`; the production path is `Dockerfile.lambda` for AWS Lambda plus a Vercel build of the SvelteKit app — the frontend has no Dockerfile.
+
+## Development
+
+```bash
+./scripts/verify.sh          # full gate: go vet/test, wasm build, contracts, npm check
+./scripts/build_wasm.sh      # static/dalangs_cost.wasm + static/wasm_exec.js
+./scripts/run_local_proxy.sh # Docker: :8080 with Lambda caps (256 MB, 0.25 vCPU, read-only)
+go test ./internal/...
+```
+
+The proxy is stateless: without `UPSTREAM_KEY` it answers `503` on `/api/chat` so the browser BYOK path stays the only way to inference.
