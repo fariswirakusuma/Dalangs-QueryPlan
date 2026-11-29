@@ -1,0 +1,70 @@
+# AGENTS.md — Dalangs-QueryPlan-Agentic
+
+This document is the primary working contract for all AI coding agents (including OpenCode CLI and other agentic coding assistants) working on the **Dalangs-QueryPlan-Agentic** repository. Every agent must read and follow these rules before modifying code, configurations, or published artifacts.
+
+---
+
+## 1. What We Are Building
+
+**Dalangs-QueryPlan-Agentic** is a **browser-native multi-agent SQL execution plan optimizer & WebAssembly runtime profiler** built to conform strictly to the **Worldwide Agentic Web MVP (Profile 0.3)** specification.
+
+### Core Product & Workflow
+1. **Primary Domain (Query & Execution Plan Optimizer Playground):**
+   - Users select built-in catalog presets (*E-Commerce*, *Airlines*, *Campus*) or edit/add table statistics (row count, page size, column distinct count, index definitions) and SQL queries to test.
+   - A deterministic **Go -> WebAssembly** module (executed inside a **Web Worker** and registered as a **Local Site Action**) computes execution plan cost estimates (*Sequential Scan*, *Index Scan*, *Nested Loop Join*, *Hash Join*) and simulates optimization impacts (*what-if analysis* such as adding indexes or changing join order).
+2. **Supporting Core Feature (Browser Runtime & Wasm Telemetry Profiler):**
+   - The application measures execution performance inside the **browser itself** as a transparent observability panel:
+     - **Wasm & Memory Metrics:** `wasm_exec_duration_ms`, `js_wasm_bridge_overhead_ms`, `wasm_linear_memory_pages` (64 KB pages), `wasm_heap_alloc_bytes`, `wasm_gc_pause_ms`, `js_heap_used_bytes`, and `main_thread_blocking_ms`.
+     - **Agent Loop & Trust Boundary Metrics:** `agent_loop_total_ms`, `llm_ttft_ms`, `llm_stream_duration_ms`, `delegation_depth`, `total_agent_invocations`, `tool_call_count`, `tool_validation_duration_ms`, `user_consent_wait_ms`, `consent_decision`, `sly_data_filtered_fields_count`, and `operation_outcome_status`.
+3. **Browser Multi-Agent Graph:**
+   - At least three internal agents inside a portable agent network (`query_orchestrator` as the *front agent*, `plan_detector` to detect execution plan bottlenecks, and `index_projector` to project catalog/index optimizations), plus cross-origin *peer agent network* support to demonstrate cross-site composition and `sly_data` isolation.
+
+---
+
+## 2. Judge Requirements & Expectations (Worldwide Agentic Web MVP Profile 0.3)
+
+Judges evaluate **technical conformance to the Worldwide Agentic Web MVP (Profile 0.3) specification**—not merely dashboard visuals or complex query optimizer math. Every code change must preserve compliance across all requirements below:
+
+### A. Web Publication & Agent Graph Portability (Tenet One)
+- **`agent-manifest.json` must be publicly reachable** and accessible cross-origin (CORS-enabled over HTTPS). The manifest must declare the network identity, `front_agent` name, resolved network definition location, and peer-link / peer-policy metadata.
+- **Resolved Network Definition (`dalangs_network.json`):** Must follow the **Neuro SAN HOCON / JSON** data model in resolved form. **DO NOT** rely on local file includes, environment variable substitutions, or local/server filesystem paths.
+- **Declarative & Strict Schemas:** Agent instructions and input/output contracts using **JSON Schema** must be clearly defined for every callable agent and tool.
+
+### B. Browser Runtime Execution (Tenet Two)
+- **Browser as Primary Container:** Multi-agent orchestration, schema validation, tool invocation, and peer agent network loading run in **JavaScript inside the browser** (using a spec-compatible browser runtime such as `nsDeploy` browser runtime or a JS runtime implementation fulfilling the specification's behavioral contract).
+- **Pre-Execution Validation:** Malformed networks, missing or duplicate agent references, invalid `front_agent` definitions, or unsupported execution definitions **MUST be rejected before any model call is made**.
+- **Agent Loop & Bounded Execution:** Must support model streaming, tool calls, inter-agent delegation, error propagation, bounded conversation history, and hard finite limits on composition depth (`max_delegation_depth`), agent invocations, and remote calls to prevent infinite loops.
+- **Accurate Outcome Reporting (`unknown_outcome`):** The runtime must distinguish HTTP/tool responses from verified business outcomes. If a timeout or disconnect occurs after a write operation has started, the outcome **MUST** be reported as `unknown_outcome`, and the browser runtime **MUST NOT** automatically retry write operations without an appropriate retry/idempotency policy.
+
+### C. Trust Boundaries, Privacy (`sly_data`), & Pluggable Inference
+- **Explicit User Consent (Mandatory):**
+  - Must require explicit user consent before discovering or invoking third-party **MCP** services.
+  - Must require explicit user consent before loading an agent network from a cross-origin **peer site** into the browser.
+  - For any `write` or irreversible **Local Site Action**, the runtime **MUST** validate arguments and display the target and arguments to the user before executing.
+- **`sly_data` Isolation (Private Context):** Private context is separated from conversation text and is **deny-by-default** across agent-site boundaries. Agent network definitions must explicitly declare which fields may flow downstream or upstream. User credentials must never leak silently to peer sites.
+- **Fail-Closed:** CORS violations, disallowed origins, or unavailable capabilities **MUST fail closed** and report clearly—never bypass browser security controls.
+- **Pluggable Inference (Default Router + BYOK):** The runtime must support both the site's default inference configuration and visitor-supplied routers/credentials (**Bring-Your-Own-Key / BYOK**).
+
+---
+
+## 3. Architecture & Stack Constraints (`NO OVER-ENGINEERING`)
+
+- **Language & Compute:** Use **pure Go (`CGO_ENABLED=0`)** for shared packages (`internal/`), WebAssembly modules (`GOOS=js GOARCH=wasm`), and backend proxy (`Go + Fiber` on AWS Lambda Container). **DO NOT** add C/C++, Rust, or distributed consensus protocols such as Raft.
+- **Database:** **DO NOT** use external server databases (PostgreSQL, MySQL, MongoDB) or ORMs such as GORM. Use in-memory catalog structs in Go Wasm, static JSON presets, and local browser storage (`IndexedDB` / JSON export) where needed.
+- **AWS Lambda Role (Go Fiber):** Acts as a *stateless thin proxy* (such as a default LLM router/proxy or lightweight stateless MCP endpoint) behind an origin allowlist and proper CORS policy. Primary simulation and agent orchestration stay in the **browser client**.
+- **Frontend UI (SvelteKit):** Separate presentation components from the browser agent runtime and execute Go Wasm modules inside a **Web Worker** so the UI main thread is not blocked.
+
+---
+
+## 4. Agentic Development Rules & Definition of Done
+
+1. **Direct Work on `main` During Active Dev (Until Tag `v1.0.0`):**
+   - During early development, commits may go to `main` as long as the repository stays free of secrets/credentials and irrelevant build artifacts.
+   - Never embed absolute local filesystem paths from a developer machine into published configuration files or agent network definitions.
+2. **Mandatory Verification Before Completing Any Task:**
+   - After creating or modifying code, the coding agent must run the verification suite (`just verify` or equivalent commands):
+     - `go test ./...` (including cost model tests and conformance validation for `agent-manifest.json` and `dalangs_network.json`).
+     - WebAssembly build (`GOOS=js GOARCH=wasm`) with zero errors.
+     - SvelteKit type/lint check (`npm run check`) with zero new errors.
+3. **Preserve Contract Consistency:**
+   - Do not arbitrarily rename JSON schema fields, `sly_data` rules, or consent dialog behaviors without updating the spec validator and corresponding tests.
