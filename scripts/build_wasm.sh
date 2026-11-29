@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# Builds the deterministic cost engine for the browser and refreshes the Go
+# wasm_exec.js shim that must match the Go version used here.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+mkdir -p static
+CGO_ENABLED=0 GOOS=js GOARCH=wasm go build -trimpath -ldflags="-s -w" -o static/dalangs_cost.wasm ./cmd/wasm
+
+exec_js=""
+for candidate in "$(go env GOROOT)/lib/wasm/wasm_exec.js" "$(go env GOROOT)/misc/wasm/wasm_exec.js"; do
+  if [ -f "$candidate" ]; then exec_js="$candidate"; break; fi
+done
+if [ -z "$exec_js" ]; then
+  echo "build_wasm: wasm_exec.js not found in GOROOT" >&2
+  exit 1
+fi
+cp "$exec_js" static/wasm_exec.js
+
+ls -lh static/dalangs_cost.wasm static/wasm_exec.js
