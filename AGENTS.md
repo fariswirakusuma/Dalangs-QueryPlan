@@ -89,6 +89,8 @@ The development agent is split into four subagents under `.opencode/agents/`. Ea
 ```text
 backend/          Go module (go.mod lives here, not at the repo root)
   cmd/server      stateless Go Fiber proxy (no DB, no session, no cost engine)
+  internal/proxy  Fiber app + CORS/origin guard + SSE passthrough (tested against
+                  contracts/openapi.yaml)
   cmd/wasm        JSON-RPC bridge over the cost engine
   internal/catalog .sql/.csv parsing, 512 KiB input cap, statistics model
   internal/cost    deterministic plan costs, what-if projection, DDL export

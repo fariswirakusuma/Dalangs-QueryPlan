@@ -1,0 +1,34 @@
+# Production image: the same stateless proxy, packaged for AWS Lambda Container.
+#
+#   cmd/server -> Linux binary, shipped in this image
+#   cmd/wasm   -> web/static/dalangs_cost.wasm for the CDN, never built here
+#
+# AWS Lambda Web Adapter sits in /opt/extensions and turns the HTTP listener on
+# :8080 into Lambda invocations, so no aws-lambda-go shim is needed and the
+# request handler stays a plain Fiber app. Build from the repo root:
+#   docker build -f deploy/Dockerfile.lambda -t dalangs-proxy:lambda .
+
+FROM golang:1.26-alpine AS build
+WORKDIR /src
+COPY backend/go.mod backend/go.sum ./
+RUN go mod download
+COPY backend/cmd/server ./cmd/server
+COPY backend/internal ./internal
+RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o /out/server ./cmd/server
+
+# Distroless rather than scratch: already non-root and carrying CA certificates
+# for outbound HTTPS to the inference provider.
+FROM gcr.io/distroless/static-debian12:nonroot
+
+COPY --from=public.ecr.aws/awsguru/aws-lambda-adapter:0.8.4 /lambda-adapter /opt/extensions/lambda-adapter
+COPY --from=build /out/server /server
+
+# AWS_LWA_* is read by the adapter; PORT is what the binary listens on.
+ENV PORT=8080 \
+    AWS_LWA_PORT=8080 \
+    AWS_LWA_READINESS_CHECK_PATH=/healthz \
+    AWS_LWA_READINESS_CHECK_TIMEOUT=5
+
+EXPOSE 8080
+USER nonroot:nonroot
+ENTRYPOINT ["/server"]
