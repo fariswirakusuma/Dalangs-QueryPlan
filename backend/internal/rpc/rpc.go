@@ -9,10 +9,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"runtime"
+	"strings"
 	"time"
 
 	"github.com/fariswirakusuma/Dalangs-QueryPlan-Agentic/internal/catalog"
 	"github.com/fariswirakusuma/Dalangs-QueryPlan-Agentic/internal/cost"
+	"github.com/fariswirakusuma/Dalangs-QueryPlan-Agentic/internal/sqlparse"
 )
 
 const (
@@ -54,8 +56,11 @@ type parseParams struct {
 }
 
 type planParams struct {
-	Catalog    catalog.Catalog `json:"catalog"`
-	Query      cost.Query      `json:"query"`
+	Catalog catalog.Catalog `json:"catalog"`
+	// SQL is compiled through Lex -> Parse -> Lower. Query stays available for
+	// callers that already hold a plan spec.
+	SQL        string          `json:"sql,omitempty"`
+	Query      cost.PlanSpec   `json:"query,omitempty"`
 	Candidates []catalog.Index `json:"candidates,omitempty"`
 }
 
@@ -124,7 +129,15 @@ func dispatch(req Request) (any, error) {
 		if err := json.Unmarshal(req.Params, &p); err != nil {
 			return nil, fmt.Errorf("invalid params: %w", err)
 		}
-		return cost.Project(p.Catalog, p.Query, p.Candidates)
+		spec := p.Query
+		if strings.TrimSpace(p.SQL) != "" {
+			lowered, err := sqlparse.Compile(p.SQL, p.Catalog)
+			if err != nil {
+				return nil, err
+			}
+			spec = lowered
+		}
+		return cost.Project(p.Catalog, spec, p.Candidates)
 	default:
 		return nil, fmt.Errorf("unknown method %q", req.Method)
 	}

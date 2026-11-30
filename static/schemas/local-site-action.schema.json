@@ -122,8 +122,7 @@
     "computePlanParams": {
       "type": "object",
       "required": [
-        "catalog",
-        "query"
+        "catalog"
       ],
       "additionalProperties": false,
       "properties": {
@@ -165,8 +164,24 @@
           "items": {
             "type": "object"
           }
+        },
+        "sql": {
+          "type": "string",
+          "maxLength": 524288
         }
-      }
+      },
+      "anyOf": [
+        {
+          "required": [
+            "sql"
+          ]
+        },
+        {
+          "required": [
+            "query"
+          ]
+        }
+      ]
     }
   }
 }

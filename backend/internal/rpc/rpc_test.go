@@ -194,3 +194,78 @@ func TestMetaIsAttachedToFailuresToo(t *testing.T) {
 		t.Fatal("failed calls must still report telemetry")
 	}
 }
+
+func shopCatalog() map[string]any {
+	return map[string]any{"tables": []any{
+		map[string]any{
+			"name": "orders", "rows": 1_000_000, "pageSize": 8192,
+			"columns": []any{
+				map[string]any{"name": "id", "distinct": 1_000_000, "indexed": true},
+				map[string]any{"name": "customer_id", "distinct": 250_000},
+			},
+			"indexes": []any{},
+		},
+		map[string]any{
+			"name": "customers", "rows": 500_000, "pageSize": 8192,
+			"columns": []any{
+				map[string]any{"name": "id", "distinct": 500_000, "indexed": true},
+				map[string]any{"name": "country", "distinct": 40},
+			},
+			"indexes": []any{},
+		},
+	}}
+}
+
+func TestComputePlanAcceptsRawSQL(t *testing.T) {
+	resp := call(t, map[string]any{
+		"id":     "sql-1",
+		"method": MethodComputePlan,
+		"params": map[string]any{
+			"catalog": shopCatalog(),
+			"sql":     "SELECT * FROM orders o JOIN customers c ON o.customer_id = c.id WHERE o.customer_id = 42",
+		},
+	})
+	if resp.Error != "" {
+		t.Fatalf("unexpected error: %s", resp.Error)
+	}
+	body, _ := json.Marshal(resp.Result)
+	var out struct {
+		DeltaPercent float64 `json:"deltaPercent"`
+		ExportSQL    string  `json:"exportSql"`
+		Spec         struct {
+			Table        string  `json:"table"`
+			FilterColumn string  `json:"filterColumn"`
+			Selectivity  float64 `json:"selectivity"`
+			Joins        []struct {
+				Table  string `json:"table"`
+				Column string `json:"column"`
+			} `json:"joins"`
+		} `json:"spec"`
+	}
+	if err := json.Unmarshal(body, &out); err != nil {
+		t.Fatalf("result shape: %v", err)
+	}
+	if out.Spec.Table != "orders" || out.Spec.FilterColumn != "customer_id" {
+		t.Fatalf("lowered spec wrong: %+v", out.Spec)
+	}
+	if len(out.Spec.Joins) != 1 || out.Spec.Joins[0].Column != "id" {
+		t.Fatalf("join not lowered: %+v", out.Spec.Joins)
+	}
+	if out.DeltaPercent <= 0 || !strings.Contains(out.ExportSQL, "CREATE INDEX") {
+		t.Fatalf("what-if not projected: %+v", out)
+	}
+}
+
+func TestComputePlanReportsParseErrorsWithPosition(t *testing.T) {
+	resp := call(t, map[string]any{
+		"id":     "sql-2",
+		"method": MethodComputePlan,
+		"params": map[string]any{
+			"catalog": shopCatalog(),
+			"sql":     "SELECT * FROM orders UNION SELECT 1",
+		},
+	})
+	if !strings.Contains(resp.Error, "line 1, column") || !strings.Contains(resp.Error, "UNION is not supported") {
+		t.Fatalf("want a positioned unsupported-construct error, got %q", resp.Error)
+	}
+}

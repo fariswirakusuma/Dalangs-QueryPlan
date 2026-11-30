@@ -75,6 +75,25 @@ async function main() {
   check("computePlan exports DDL", String(plan.result?.exportSql || "").includes("CREATE INDEX"),
     plan.result?.exportSql);
 
+  const shop = {
+    tables: [
+      { name: "orders", rows: 1000000, pageSize: 8192, columns: [{ name: "id", distinct: 1000000 }, { name: "customer_id", distinct: 250000 }], indexes: [] },
+      { name: "customers", rows: 500000, pageSize: 8192, columns: [{ name: "id", distinct: 500000 }, { name: "country", distinct: 40 }], indexes: [] },
+    ],
+  };
+  const fromSQL = call({
+    id: "sql",
+    method: "computePlan",
+    params: { catalog: shop, sql: "SELECT * FROM orders o JOIN customers c ON o.customer_id = c.id WHERE o.customer_id = 42" },
+  });
+  check("raw SQL is translated to a plan spec",
+    fromSQL.error === undefined && fromSQL.result?.spec?.table === "orders" && fromSQL.result?.spec?.joins?.length === 1,
+    JSON.stringify(fromSQL.result?.spec || fromSQL.error));
+
+  const badSQL = call({ id: "badsql", method: "computePlan", params: { catalog: shop, sql: "SELECT * FROM orders UNION SELECT 1" } });
+  check("unsupported SQL is rejected with a position", /line 1, column/.test(badSQL.error || "") && /UNION/.test(badSQL.error || ""),
+    badSQL.error);
+
   const unknown = call({ id: "u", method: "dropTables", params: {} });
   check("unknown method fails closed", /unknown method/.test(unknown.error || ""), unknown.error);
 
