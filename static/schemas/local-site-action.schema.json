@@ -4,61 +4,168 @@
   "title": "Local Site Action envelope",
   "description": "Validated before any call reaches dalangs_cost.wasm. The browser runtime rejects a payload that fails this schema and never posts it to the worker.",
   "oneOf": [
-    { "$ref": "#/$defs/request" },
-    { "$ref": "#/$defs/response" }
+    {
+      "$ref": "#/$defs/request"
+    },
+    {
+      "$ref": "#/$defs/response"
+    }
   ],
   "$defs": {
     "request": {
       "type": "object",
-      "required": ["id", "method", "params"],
+      "required": [
+        "id",
+        "method",
+        "params"
+      ],
       "additionalProperties": false,
       "properties": {
-        "id": { "type": "string", "minLength": 1, "maxLength": 64 },
-        "method": { "type": "string", "enum": ["parseCatalog", "computePlan"] },
-        "params": { "type": "object" }
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "method": {
+          "type": "string",
+          "enum": [
+            "parseCatalog",
+            "computePlan"
+          ]
+        },
+        "params": {
+          "type": "object"
+        }
       }
     },
     "response": {
       "type": "object",
-      "required": ["id"],
+      "required": [
+        "id"
+      ],
       "additionalProperties": false,
       "properties": {
-        "id": { "type": "string" },
-        "result": { "type": "object" },
-        "error": { "type": "string" }
+        "id": {
+          "type": "string"
+        },
+        "result": {
+          "type": "object"
+        },
+        "error": {
+          "type": "string"
+        },
+        "meta": {
+          "type": "object",
+          "required": [
+            "wasm_exec_duration_ms",
+            "wasm_linear_memory_pages",
+            "wasm_heap_alloc_bytes",
+            "wasm_gc_pause_ms"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "wasm_exec_duration_ms": {
+              "type": "number",
+              "minimum": 0
+            },
+            "wasm_linear_memory_pages": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "wasm_heap_alloc_bytes": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "wasm_gc_pause_ms": {
+              "type": "number",
+              "minimum": 0
+            }
+          }
+        }
       },
       "allOf": [
-        { "not": { "required": ["result", "error"] } }
+        {
+          "not": {
+            "required": [
+              "result",
+              "error"
+            ]
+          }
+        }
       ]
     },
     "parseCatalogParams": {
       "type": "object",
-      "required": ["format", "content"],
+      "required": [
+        "format",
+        "content"
+      ],
       "additionalProperties": false,
       "properties": {
-        "format": { "type": "string", "enum": ["sql", "csv"] },
-        "table": { "type": "string", "maxLength": 64 },
-        "content": { "type": "string", "maxLength": 524288 }
+        "format": {
+          "type": "string",
+          "enum": [
+            "sql",
+            "csv"
+          ]
+        },
+        "table": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "content": {
+          "type": "string",
+          "maxLength": 524288
+        }
       }
     },
     "computePlanParams": {
       "type": "object",
-      "required": ["catalog", "query"],
+      "required": [
+        "catalog",
+        "query"
+      ],
       "additionalProperties": false,
       "properties": {
-        "catalog": { "type": "object" },
+        "catalog": {
+          "type": "object"
+        },
         "query": {
           "type": "object",
-          "required": ["table"],
+          "required": [
+            "table"
+          ],
           "properties": {
-            "table": { "type": "string" },
-            "filterColumn": { "type": "string" },
-            "selectivity": { "type": "number", "exclusiveMinimum": 0, "maximum": 1 },
-            "joinTable": { "type": "string" },
-            "joinSelectivity": { "type": "number", "exclusiveMinimum": 0, "maximum": 1 }
+            "table": {
+              "type": "string"
+            },
+            "filterColumn": {
+              "type": "string"
+            },
+            "selectivity": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "maximum": 1
+            },
+            "joinTable": {
+              "type": "string"
+            },
+            "joinSelectivity": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "maximum": 1
+            },
+            "joinColumn": {
+              "type": "string"
+            }
           }
         },
-        "candidates": { "type": "array", "items": { "type": "object" } }
+        "candidates": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        }
       }
     }
   }

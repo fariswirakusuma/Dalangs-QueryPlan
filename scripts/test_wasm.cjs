@@ -52,6 +52,10 @@ async function main() {
     JSON.stringify(parsed).slice(0, 120));
   check("parseCatalog computes distinct counts", parsed.result?.tables?.[0]?.columns?.[1]?.distinct === 2);
 
+  const meta = parsed.meta || {};
+  check("artifact reports wasm_worker metrics", meta.wasm_exec_duration_ms >= 0 && meta.wasm_linear_memory_pages >= 1 && meta.wasm_heap_alloc_bytes > 0 && meta.wasm_gc_pause_ms >= 0,
+    JSON.stringify(meta));
+
   const plan = call({
     id: "plan",
     method: "computePlan",

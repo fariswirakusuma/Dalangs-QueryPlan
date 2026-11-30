@@ -161,3 +161,36 @@ func TestHandleHoldsNoSharedState(t *testing.T) {
 		t.Error(failure)
 	}
 }
+
+func TestMetaCarriesEveryWasmWorkerMetric(t *testing.T) {
+	resp := call(t, map[string]any{
+		"id":     "meta-1",
+		"method": MethodParseCatalog,
+		"params": map[string]any{"format": "csv", "table": "t", "content": "a\n1\n2\n"},
+	})
+	if resp.Meta == nil {
+		t.Fatal("response carries no meta: telemetry contract declares wasm_worker metrics")
+	}
+	if resp.Meta.WasmExecDurationMS < 0 {
+		t.Fatalf("negative duration: %v", resp.Meta.WasmExecDurationMS)
+	}
+	if resp.Meta.WasmLinearMemoryPages <= 0 {
+		t.Fatalf("linear memory pages not reported: %d", resp.Meta.WasmLinearMemoryPages)
+	}
+	if resp.Meta.WasmHeapAllocBytes == 0 {
+		t.Fatalf("heap alloc not reported: %d", resp.Meta.WasmHeapAllocBytes)
+	}
+	if resp.Meta.WasmGCPauseMS < 0 {
+		t.Fatalf("negative gc pause: %v", resp.Meta.WasmGCPauseMS)
+	}
+}
+
+func TestMetaIsAttachedToFailuresToo(t *testing.T) {
+	resp := call(t, map[string]any{"id": "meta-2", "method": "nope"})
+	if resp.Error == "" {
+		t.Fatal("expected an error")
+	}
+	if resp.Meta == nil {
+		t.Fatal("failed calls must still report telemetry")
+	}
+}

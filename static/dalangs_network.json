@@ -217,6 +217,24 @@
           },
           "error": {
             "type": "string"
+          },
+          "meta": {
+            "type": "object",
+            "description": "Metrics static/telemetry.json declares as emitted_by wasm_worker",
+            "properties": {
+              "wasm_exec_duration_ms": {
+                "type": "number"
+              },
+              "wasm_linear_memory_pages": {
+                "type": "integer"
+              },
+              "wasm_heap_alloc_bytes": {
+                "type": "integer"
+              },
+              "wasm_gc_pause_ms": {
+                "type": "number"
+              }
+            }
           }
         }
       }

@@ -1,5 +1,5 @@
 // Package rpc implements the JSON-RPC envelope the browser posts to
-// dalangs_cost.wasm: {id, method, params} -> {id, result, error}.
+// dalangs_cost.wasm: {id, method, params} -> {id, result, error, meta}.
 //
 // It deliberately has no syscall/js dependency, so the protocol is testable on
 // any host while cmd/wasm stays a thin browser shim.
@@ -8,6 +8,8 @@ package rpc
 import (
 	"encoding/json"
 	"fmt"
+	"runtime"
+	"time"
 
 	"github.com/fariswirakusuma/Dalangs-QueryPlan-Agentic/internal/catalog"
 	"github.com/fariswirakusuma/Dalangs-QueryPlan-Agentic/internal/cost"
@@ -28,10 +30,21 @@ type Request struct {
 	Params json.RawMessage `json:"params,omitempty"`
 }
 
+// Meta carries the metrics static/telemetry.json declares as emitted_by
+// wasm_worker. Emitting them from the module itself is what keeps the published
+// contract and the artifact from drifting apart.
+type Meta struct {
+	WasmExecDurationMS    float64 `json:"wasm_exec_duration_ms"`
+	WasmLinearMemoryPages int64   `json:"wasm_linear_memory_pages"`
+	WasmHeapAllocBytes    uint64  `json:"wasm_heap_alloc_bytes"`
+	WasmGCPauseMS         float64 `json:"wasm_gc_pause_ms"`
+}
+
 type Response struct {
 	ID     string `json:"id"`
 	Result any    `json:"result,omitempty"`
 	Error  string `json:"error,omitempty"`
+	Meta   *Meta  `json:"meta,omitempty"`
 }
 
 type parseParams struct {
@@ -49,25 +62,53 @@ type planParams struct {
 // Handle maps one raw request string to one raw response string. One string in,
 // one string out keeps the JS/Wasm bridge overhead measurable and low.
 func Handle(payload string) string {
-	if payload == "" {
-		return encode(Response{Error: "missing request"})
-	}
-	if len(payload) > MaxPayloadBytes {
-		return encode(Response{Error: "payload exceeds 512 KiB"})
-	}
-	var req Request
-	if err := json.Unmarshal([]byte(payload), &req); err != nil {
-		return encode(Response{Error: "invalid request: " + err.Error()})
-	}
+	var before runtime.MemStats
+	runtime.ReadMemStats(&before)
+	// Start after the snapshot: sampling memory must not inflate the number it reports.
+	started := time.Now()
 
-	result, err := dispatch(req)
-	resp := Response{ID: req.ID}
-	if err != nil {
-		resp.Error = err.Error()
-	} else {
-		resp.Result = result
+	resp := Response{}
+	switch {
+	case payload == "":
+		resp.Error = "missing request"
+	case len(payload) > MaxPayloadBytes:
+		resp.Error = "payload exceeds 512 KiB"
+	default:
+		var req Request
+		if err := json.Unmarshal([]byte(payload), &req); err != nil {
+			resp.Error = "invalid request: " + err.Error()
+		} else {
+			resp.ID = req.ID
+			result, err := dispatch(req)
+			if err != nil {
+				resp.Error = err.Error()
+			} else {
+				resp.Result = result
+			}
+		}
 	}
+	resp.Meta = readMeta(time.Since(started), &before)
 	return encode(resp)
+}
+
+// readMeta samples the runtime twice per call: the GC pause is reported as a
+// delta so a call without collection reports 0 instead of a lifetime total.
+func readMeta(elapsed time.Duration, before *runtime.MemStats) *Meta {
+	var after runtime.MemStats
+	runtime.ReadMemStats(&after)
+
+	pauseMS := 0.0
+	if after.PauseTotalNs >= before.PauseTotalNs {
+		pauseMS = float64(after.PauseTotalNs-before.PauseTotalNs) / 1e6
+	}
+	return &Meta{
+		WasmExecDurationMS: float64(elapsed.Nanoseconds()) / 1e6,
+		// shortcut: the Go runtime does not expose the wasm linear memory size, so
+		// Sys (bytes obtained from the host) is the closest deterministic proxy.
+		WasmLinearMemoryPages: int64(after.Sys / (64 << 10)),
+		WasmHeapAllocBytes:    after.HeapAlloc,
+		WasmGCPauseMS:         pauseMS,
+	}
 }
 
 func dispatch(req Request) (any, error) {
