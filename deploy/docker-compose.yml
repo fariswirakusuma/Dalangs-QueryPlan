@@ -1,9 +1,18 @@
-# Local development proxy, capped like the AWS Lambda function it stands in for:
-# 256 MB, 0.25 vCPU, read-only root filesystem. Run from the repo root:
-#   docker compose -f deploy/docker-compose.yml up --build --wait
+# Local development. Two ways to run it, both from the repo root:
 #
-# The healthcheck calls the proxy binary itself (`/server -healthcheck`): the
-# image is distroless, so there is no shell and no curl inside it.
+#   docker compose -f deploy/docker-compose.yml up --build --wait
+#     -> the proxy only, under the Lambda-equivalent caps (256 MB, 0.25 vCPU,
+#        read-only root filesystem). This is the environment the container smoke
+#        test drives, so it must keep matching production.
+#
+#   docker compose -f deploy/docker-compose.yml --profile full up --build --wait
+#     -> proxy + frontend. The frontend is the static build from
+#        deploy/Dockerfile.frontend served by nginx on :5173, which is the same
+#        output Vercel publishes. It is deliberately NOT capped or read-only:
+#        production never runs this container.
+#
+# `./scripts/dev.sh` is the faster loop for day-to-day work: proxy in the capped
+# container, SvelteKit on the host so HMR stays instant.
 services:
   proxy:
     build:
@@ -34,4 +43,30 @@ services:
       timeout: 3s
       retries: 10
       start_period: 2s
+    restart: "no"
+
+  web:
+    # The static SvelteKit build, served by nginx. The image is built from
+    # deploy/Dockerfile.frontend; no source is mounted, so what runs here is the
+    # same artifact Vercel publishes. Published on :5173 because that origin is
+    # already in the proxy's allowlist.
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.frontend
+      args:
+        # The browser reaches the proxy through the published host port.
+        VITE_API_BASE: http://localhost:${PORT:-8080}
+    image: dalangs-web:dev
+    profiles: ["full"]
+    ports:
+      - "${WEB_PORT:-5173}:8080"
+    depends_on:
+      proxy:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/ >/dev/null || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 5s
     restart: "no"

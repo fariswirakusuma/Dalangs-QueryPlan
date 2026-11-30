@@ -93,6 +93,8 @@ if [ "${VERIFY_CONTAINERS:-0}" = "1" ] && command -v docker >/dev/null; then
     fail_one "docker build deploy/Dockerfile.backend"
   docker build -q -f deploy/Dockerfile.lambda -t dalangs-proxy:verify-lambda . >/dev/null ||
     fail_one "docker build deploy/Dockerfile.lambda"
+  docker build -q -f deploy/Dockerfile.frontend -t dalangs-web:verify . >/dev/null ||
+    fail_one "docker build deploy/Dockerfile.frontend"
   ./scripts/check_image.sh dalangs-proxy:verify || fail_one "proxy image boundary"
   ./scripts/check_image.sh dalangs-proxy:verify-lambda lambda || fail_one "lambda image boundary"
   # The mandatory runtime guard: health, exact-origin CORS, fail-closed on a

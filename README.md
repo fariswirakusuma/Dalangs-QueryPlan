@@ -6,7 +6,7 @@ Dalangs-QueryPlan-Agentic is a browser-native multi-agent SQL execution plan opt
 
 ![Dalangs-QueryPlan-Agentic architecture](assets/drawio/Architecture.png)
 
-Source: [`assets/drawio/Architecture.drawio`](assets/drawio/Architecture.drawio). The diagram splits the system into a build/dev loop (OpenCode + `AGENTS.md`), the in-browser runtime (SvelteKit UI, JS multi-agent runtime, Go Wasm worker), and the external network boundaries (stateless Go Fiber proxy, BYOK, peer agent, MCP). Local development runs the Fiber proxy from `Dockerfile.backend` on `localhost:8080`; the production path is `Dockerfile.lambda` for AWS Lambda plus a Vercel build of the SvelteKit app — the frontend has no Dockerfile.
+Source: [`assets/drawio/Architecture.drawio`](assets/drawio/Architecture.drawio). The diagram splits the system into a build/dev loop (OpenCode + `AGENTS.md`), the in-browser runtime (SvelteKit UI, JS multi-agent runtime, Go Wasm worker), and the external network boundaries (stateless Go Fiber proxy, BYOK, peer agent, MCP). Local development runs the Fiber proxy from `Dockerfile.backend` on `localhost:8080` and the static SvelteKit build from `Dockerfile.frontend` on `localhost:5173`; the production path is `Dockerfile.lambda` for AWS Lambda plus a Vercel build of the same SvelteKit output.
 
 ## Development
 
@@ -24,14 +24,18 @@ The proxy is stateless: without `UPSTREAM_KEY` it answers `503` on `/api/chat`, 
 ### Containers and deployment
 
 ```bash
-./scripts/run_local_proxy.sh --wait      # :8080 with Lambda caps, blocks until healthy
-VERIFY_CONTAINERS=1 ./scripts/verify.sh  # build both images, assert the boundary, check the YAML
+./scripts/dev.sh                              # proxy in its capped container + SvelteKit on the host (HMR)
+docker compose -f deploy/docker-compose.yml --profile full up --build --wait   # proxy + built frontend
+./scripts/run_local_proxy.sh --wait            # proxy only, :8080 with Lambda caps
+VERIFY_CONTAINERS=1 ./scripts/verify.sh        # build every image, assert the boundary, check the YAML
 sam build --template deploy/template.yaml && sam deploy --guided
 ```
 
 `deploy/Dockerfile.backend` (dev) and `deploy/Dockerfile.lambda` (prod) copy only `backend/cmd/server` and `backend/internal/proxy`, so the Wasm engine is not in the image at all: a stray import into `cmd/server` fails the image build instead of quietly linking the planner into Lambda. `scripts/check_image.sh` asserts the built image carries `/server` and none of `.wasm`, `wasm_exec.js`, `go.mod`, `node_modules`, or `internal/`.
 
 `deploy/docker-compose.yml` adds a healthcheck that runs `/server -healthcheck` — distroless has no shell and no curl — which is what `--wait` and CI rely on. The proxy also fails fast at boot: `ALLOWED_ORIGINS=*` stops the container with `must list exact origins`, and CI asserts exactly that.
+
+`deploy/Dockerfile.frontend` is the third image: a `node:24-alpine` stage runs `npm ci && npm run build`, then nginx serves `web/build` with `application/wasm` for the module and a `200.html` SPA fallback. `VITE_API_BASE` is a build argument, so the browser calls the proxy origin directly instead of assuming a same-origin rewrite.
 
 `deploy/template.yaml` deploys the Lambda image behind a Function URL. It sets no function-level CORS on purpose: the Fiber origin guard is the single authority, and two CORS layers would duplicate headers and could answer a preflight the proxy would have refused.
 

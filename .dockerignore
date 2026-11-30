@@ -1,11 +1,11 @@
-# The Docker build only needs the Go module; keep the context small and secret-free.
+# Keep the container build context small. The frontend build installs its own
+# dependencies inside the image, and the backend images only need backend/ plus
+# deploy/, so none of this belongs in the context.
 .git
 .github
-.opencode
 assets
-contracts
-deploy
-scripts
-static
-*.md
-**/*_test.go
+**/node_modules
+web/.svelte-kit
+web/build
+web/.vercel
+.vercel

@@ -105,7 +105,8 @@ web/              SvelteKit app (Vercel Root Directory)
                   telemetry.json, peers/dba-policy, dalangs_cost.wasm, wasm_exec.js
   vercel.json     CORS for the published contracts + security headers
 contracts/        static contract shared by both sides (OpenAPI for the proxy)
-deploy/           Dockerfile.backend (dev) and Dockerfile.lambda (prod)
+deploy/           Dockerfile.backend (dev), Dockerfile.lambda (prod), Dockerfile.frontend
+                  (static build + nginx), docker-compose.yml, nginx.conf, template.yaml
 scripts/          build_wasm.sh, run_local_proxy.sh, verify.sh, test_wasm.cjs
 assets/           diagrams and figures used in docs
 ```
@@ -117,6 +118,7 @@ Go commands run from `backend/`; everything else (scripts, contracts, wasm outpu
 All container files live in `deploy/`:
 
 - `Dockerfile.backend` (local dev) and `Dockerfile.lambda` (AWS Lambda Container with the Lambda Web Adapter). Both copy only `backend/cmd/server` and `backend/internal/proxy`.
+- `Dockerfile.frontend` builds the static SvelteKit output with `npm ci && npm run build` and serves it from nginx, so `--profile full` runs the same artifact Vercel publishes. It is not the Lambda profile: it does not carry the 256 MB / read-only caps.
 - `docker-compose.yml` applies the Lambda-equivalent caps (`--memory=256m --memory-swap=256m --cpus=0.25 --read-only`) on `localhost:8080`, so OOM and write-to-disk bugs surface on day one. Its healthcheck runs `/server -healthcheck` because the distroless image has no shell and no curl; `scripts/run_local_proxy.sh --wait` blocks on it.
 - `template.yaml` is the SAM template for the Lambda image (Function URL, no function-level CORS: the Fiber origin guard is the single authority).
 

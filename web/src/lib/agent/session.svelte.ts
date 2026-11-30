@@ -25,9 +25,14 @@ import { validateNetwork } from './validator';
 export type SessionStatus = 'loading' | 'ready' | 'error';
 export type InferenceTarget = InferenceMode | 'none';
 
+// Where the inference router lives. Empty means same-origin (the Vite dev proxy),
+// which is the default. A static deployment or a containerised dev server sets
+// VITE_API_BASE to the proxy origin; the proxy allowlists that origin.
+const apiBase = (import.meta.env.VITE_API_BASE ?? '').replace(/\/$/, '');
+
 const DEFAULT_SETTINGS: InferenceSettings = {
 	mode: 'router',
-	routerEndpoint: '/api/chat',
+	routerEndpoint: `${apiBase}/api/chat`,
 	routerModel: 'gpt-4o-mini',
 	byokEndpoint: 'https://api.openai.com/v1/chat/completions',
 	byokModel: 'gpt-4o-mini',

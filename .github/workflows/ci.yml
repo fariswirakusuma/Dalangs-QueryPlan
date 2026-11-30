@@ -50,6 +50,9 @@ jobs:
       - name: Build the Lambda image
         run: docker build -f deploy/Dockerfile.lambda -t dalangs-proxy:lambda .
 
+      - name: Build the frontend image
+        run: docker build -f deploy/Dockerfile.frontend -t dalangs-web:dev .
+
       - name: Image carries no wasm engine
         run: |
           ./scripts/check_image.sh dalangs-proxy:dev
@@ -63,12 +66,17 @@ jobs:
           IMAGE: dalangs-proxy:dev
         run: ./scripts/container_smoke.sh
 
-      - name: Compose file is valid and the proxy becomes healthy
+      - name: Compose file is valid and both services become healthy
         run: |
           docker compose -f deploy/docker-compose.yml config --quiet
-          PORT=18080 docker compose -f deploy/docker-compose.yml up -d --wait
+          PORT=18080 WEB_PORT=18173 docker compose -f deploy/docker-compose.yml --profile full up -d --wait
           curl -fsS http://127.0.0.1:18080/healthz
-          docker compose -f deploy/docker-compose.yml down
+          # The frontend image is the static build served by nginx: the app shell,
+          # the wasm module's MIME type, and a published contract must all arrive.
+          curl -fsS http://127.0.0.1:18173/ > /dev/null
+          curl -fsS -o /dev/null -w '%{content_type}' http://127.0.0.1:18173/dalangs_cost.wasm | grep -q application/wasm
+          curl -fsS http://127.0.0.1:18173/agent-manifest.json > /dev/null
+          docker compose -f deploy/docker-compose.yml --profile full down
 
       - name: A wildcard origin stops the container at boot
         run: |

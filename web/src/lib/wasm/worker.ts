@@ -16,8 +16,13 @@ function boot(): Promise<void> {
 	booted ??= (async () => {
 		// wasm_exec.js is a classic script that only assigns to globalThis, so a
 		// dynamic import executes it safely inside a module worker.
-		// @ts-expect-error served from web/static at runtime; it has no types
-		await import(/* @vite-ignore */ '/wasm_exec.js');
+		//
+		// The specifier is built at runtime on purpose: web/static is copied as-is,
+		// and Vite's dev import-analysis rejects a literal import of a public file
+		// ("cannot import non-asset file /wasm_exec.js which is inside /public").
+		// A runtime URL keeps it out of static analysis in dev and in the build.
+		const execURL = `${self.location.origin}/wasm_exec.js`;
+		await import(/* @vite-ignore */ execURL);
 
 		const go = new Go();
 		const bytes = await (await fetch('/dalangs_cost.wasm')).arrayBuffer();

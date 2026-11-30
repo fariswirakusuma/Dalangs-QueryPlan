@@ -1,0 +1,31 @@
+# Frontend image: the static SvelteKit build, served by nginx.
+#
+# Production does not run this image: Vercel serves the very same static output
+# from web/. It exists so `docker compose --profile full up` brings the whole app
+# up from source, and so the built artifact is inspectable outside a browser.
+#
+# Build from the repo root (the context needs web/static):
+#   docker build -f deploy/Dockerfile.frontend -t dalangs-web:dev .
+
+FROM node:24-alpine AS build
+WORKDIR /app
+
+# Dependency layer first, so a source edit does not reinstall node_modules.
+COPY web/package.json web/package-lock.json ./
+RUN npm ci --no-audit --no-fund
+
+# web/static (contracts, presets, wasm, wasm_exec.js) is part of the build: the
+# published contracts are served next to the app at the origin root.
+COPY web/ ./
+
+# Baked in at build time: the browser calls the proxy origin directly, and the
+# proxy's allowlist covers it. Same-origin when empty.
+ARG VITE_API_BASE=
+ENV VITE_API_BASE=$VITE_API_BASE
+RUN npm run build
+
+FROM nginx:1.29-alpine
+COPY deploy/nginx.conf /etc/nginx/conf.d/default.conf
+COPY --from=build /app/build /usr/share/nginx/html
+
+EXPOSE 8080
