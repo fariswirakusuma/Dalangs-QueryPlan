@@ -12,7 +12,7 @@ info:
     foreign origin is refused with 403 before the request reaches the upstream.
     Requests without an `Origin` header (curl, Lambda readiness probes) pass.
 servers:
-  - url: http://localhost:8080
+  - url: http://localhost:9090
     description: local development (scripts/run_local_proxy.sh)
   - url: https://proxy.dalangs-queryplan-agentic.vercel.app
     description: production (deploy/Dockerfile.lambda on AWS Lambda)

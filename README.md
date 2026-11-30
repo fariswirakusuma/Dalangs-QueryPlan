@@ -6,7 +6,7 @@ Dalangs-QueryPlan-Agentic is a browser-native multi-agent SQL execution plan opt
 
 ![Dalangs-QueryPlan-Agentic architecture](assets/drawio/Architecture.png)
 
-Source: [`assets/drawio/Architecture.drawio`](assets/drawio/Architecture.drawio). The diagram splits the system into a build/dev loop (OpenCode + `AGENTS.md`), the in-browser runtime (SvelteKit UI, JS multi-agent runtime, Go Wasm worker), and the external network boundaries (stateless Go Fiber proxy, BYOK, peer agent, MCP). Local development runs the Fiber proxy from `Dockerfile.backend` on `localhost:8080` and the static SvelteKit build from `Dockerfile.frontend` on `localhost:5173`; the production path is `Dockerfile.lambda` for AWS Lambda plus a Vercel build of the same SvelteKit output.
+Source: [`assets/drawio/Architecture.drawio`](assets/drawio/Architecture.drawio). The diagram splits the system into a build/dev loop (OpenCode + `AGENTS.md`), the in-browser runtime (SvelteKit UI, JS multi-agent runtime, Go Wasm worker), and the external network boundaries (stateless Go Fiber proxy, BYOK, peer agent, MCP). Local development runs the Fiber proxy from `Dockerfile.backend` on `localhost:9090` and the static SvelteKit build from `Dockerfile.frontend` on `localhost:3030`; the production path is `Dockerfile.lambda` for AWS Lambda plus a Vercel build of the same SvelteKit output.
 
 ## Development
 
@@ -14,10 +14,12 @@ Source: [`assets/drawio/Architecture.drawio`](assets/drawio/Architecture.drawio)
 ./scripts/verify.sh          # full gate: go vet/test, wasm build, contracts, web tests, svelte-check, static build
 ./scripts/build_wasm.sh      # web/static/dalangs_cost.wasm + wasm_exec.js
 node scripts/test_wasm.cjs    # execute the artifact outside the browser
-./scripts/run_local_proxy.sh # compose: :8080 with Lambda caps (256 MB, 0.25 vCPU, read-only)
-(cd web && npm install && npm run dev)   # http://localhost:5173, /api proxied to :8080
+./scripts/run_local_proxy.sh # compose: :9090 with Lambda caps (256 MB, 0.25 vCPU, read-only)
+(cd web && npm install && npm run dev)   # http://localhost:3030, /api proxied to :9090
 (cd backend && go test ./internal/...)
 ```
+
+Ports are deliberately not the common defaults: **9090** for the proxy and **3030** for the frontend, so a stale Vite/Express instance from another project cannot collide. Override with `PORT` and `WEB_PORT` (compose) or `DALANGS_PROXY_URL` and `DALANGS_WEB_PORT` (Vite). Vite runs with `strictPort: true`, so it fails instead of silently moving to a port the proxy does not allow.
 
 The proxy is stateless: without `UPSTREAM_KEY` it answers `503` on `/api/chat`, so a visitor's BYOK key is the only path to inference. The app does not fail without it — with no credential configured the same three agents run deterministically from the Wasm plan and the badge reads `deterministic · no credential`.
 
@@ -26,7 +28,7 @@ The proxy is stateless: without `UPSTREAM_KEY` it answers `503` on `/api/chat`, 
 ```bash
 ./scripts/dev.sh                              # proxy in its capped container + SvelteKit on the host (HMR)
 docker compose -f deploy/docker-compose.yml --profile full up --build --wait   # proxy + built frontend
-./scripts/run_local_proxy.sh --wait            # proxy only, :8080 with Lambda caps
+./scripts/run_local_proxy.sh --wait            # proxy only, :9090 with Lambda caps
 VERIFY_CONTAINERS=1 ./scripts/verify.sh        # build every image, assert the boundary, check the YAML
 sam build --template deploy/template.yaml && sam deploy --guided
 ```
@@ -39,7 +41,7 @@ sam build --template deploy/template.yaml && sam deploy --guided
 
 `deploy/template.yaml` deploys the Lambda image behind a Function URL. It sets no function-level CORS on purpose: the Fiber origin guard is the single authority, and two CORS layers would duplicate headers and could answer a preflight the proxy would have refused.
 
-`scripts/container_smoke.sh` is the mandatory runtime guard: it starts the built image against `scripts/mock_sse.cjs` and asserts, over TCP, that `/healthz` is 200, that a preflight from the allowlisted origin returns exactly that origin (never `*`), that a foreign origin is refused with 403 and no allow-origin header, and that `/api/chat` streams to `data: [DONE]` under `--read-only --memory=256m`. `app.Test()` cannot prove any of this, so both CI and `VERIFY_CONTAINERS=1` run it; the guard itself is checkable with `SMOKE_ALLOWED_ORIGINS="http://localhost:5173,https://evil.example"`, which must fail.
+`scripts/container_smoke.sh` is the mandatory runtime guard: it starts the built image against `scripts/mock_sse.cjs` and asserts, over TCP, that `/healthz` is 200, that a preflight from the allowlisted origin returns exactly that origin (never `*`), that a foreign origin is refused with 403 and no allow-origin header, and that `/api/chat` streams to `data: [DONE]` under `--read-only --memory=256m`. `app.Test()` cannot prove any of this, so both CI and `VERIFY_CONTAINERS=1` run it; the guard itself is checkable with `SMOKE_ALLOWED_ORIGINS="http://localhost:3030,https://evil.example"`, which must fail.
 
 `scripts/check_image.sh`, the smoke guard, and the compose healthcheck are exercised by `VERIFY_CONTAINERS=1`; plain `./scripts/verify.sh` stays daemon-free.
 

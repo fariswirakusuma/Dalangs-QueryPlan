@@ -17,7 +17,7 @@ import (
 	"github.com/gofiber/fiber/v2"
 )
 
-const testOrigin = "http://localhost:5173"
+const testOrigin = "http://localhost:3030"
 
 func testConfig() Config {
 	return Config{
@@ -100,7 +100,8 @@ func TestFromEnvDefaultsAreUsable(t *testing.T) {
 	if err != nil {
 		t.Fatalf("defaults must be usable: %v", err)
 	}
-	if len(cfg.AllowedOrigins) != 2 || cfg.UpstreamKey != "" {
+	// One explicit dev origin, no wildcard, and no credential by default.
+	if len(cfg.AllowedOrigins) != 1 || cfg.AllowedOrigins[0] != testOrigin || cfg.UpstreamKey != "" {
 		t.Fatalf("unexpected defaults: %+v", cfg)
 	}
 }
@@ -140,11 +141,11 @@ func TestConfigValidateRejectsEmptyModel(t *testing.T) {
 }
 
 func TestParseOriginsNormalisesEntries(t *testing.T) {
-	origins, err := ParseOrigins(" HTTP://localhost:5173 , https://example.com ")
+	origins, err := ParseOrigins(" HTTP://localhost:3030 , https://example.com ")
 	if err != nil {
 		t.Fatalf("parse: %v", err)
 	}
-	if len(origins) != 2 || origins[0] != "http://localhost:5173" || origins[1] != "https://example.com" {
+	if len(origins) != 2 || origins[0] != "http://localhost:3030" || origins[1] != "https://example.com" {
 		t.Fatalf("origins: %v", origins)
 	}
 }

@@ -7,7 +7,7 @@
 #
 #   docker compose -f deploy/docker-compose.yml --profile full up --build --wait
 #     -> proxy + frontend. The frontend is the static build from
-#        deploy/Dockerfile.frontend served by nginx on :5173, which is the same
+#        deploy/Dockerfile.frontend served by nginx on :3030, which is the same
 #        output Vercel publishes. It is deliberately NOT capped or read-only:
 #        production never runs this container.
 #
@@ -20,7 +20,7 @@ services:
       dockerfile: deploy/Dockerfile.backend
     image: dalangs-proxy:dev
     ports:
-      - "${PORT:-8080}:8080"
+      - "${PORT:-9090}:8080"
     read_only: true
     tmpfs:
       - /tmp
@@ -31,7 +31,7 @@ services:
       PORT: "8080"
       # Fail-fast at boot: wildcards and malformed origins stop the container
       # instead of failing closed on every request later.
-      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost:5173,http://localhost:5174}
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost:3030}
       UPSTREAM_URL: ${UPSTREAM_URL:-https://api.openai.com/v1/chat/completions}
       UPSTREAM_MODEL: ${UPSTREAM_MODEL:-gpt-4o-mini}
       UPSTREAM_KEY: ${UPSTREAM_KEY:-}
@@ -48,18 +48,18 @@ services:
   web:
     # The static SvelteKit build, served by nginx. The image is built from
     # deploy/Dockerfile.frontend; no source is mounted, so what runs here is the
-    # same artifact Vercel publishes. Published on :5173 because that origin is
+    # same artifact Vercel publishes. Published on :3030 because that origin is
     # already in the proxy's allowlist.
     build:
       context: ..
       dockerfile: deploy/Dockerfile.frontend
       args:
         # The browser reaches the proxy through the published host port.
-        VITE_API_BASE: http://localhost:${PORT:-8080}
+        VITE_API_BASE: http://localhost:${PORT:-9090}
     image: dalangs-web:dev
     profiles: ["full"]
     ports:
-      - "${WEB_PORT:-5173}:8080"
+      - "${WEB_PORT:-3030}:8080"
     depends_on:
       proxy:
         condition: service_healthy

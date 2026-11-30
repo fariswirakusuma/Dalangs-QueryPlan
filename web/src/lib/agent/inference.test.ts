@@ -95,6 +95,17 @@ describe('streamChat', () => {
 		expect((init?.headers as Record<string, string>).Authorization).toBeUndefined();
 	});
 
+	it('sends the router only the fields its contract accepts', async () => {
+		const spy = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => sseResponse(['data: [DONE]\n\n']));
+		vi.stubGlobal('fetch', spy);
+
+		await streamChat({ mode: 'router', endpoint: '/api/chat', model: 'm' }, messages, []);
+		const body = JSON.parse(String(spy.mock.calls[0][1]?.body)) as Record<string, unknown>;
+		// The proxy sets model and stream itself and rejects unknown fields, so a
+		// request carrying either would fail with invalid_body.
+		expect(Object.keys(body).sort()).toEqual(['messages']);
+	});
+
 	it('sends the BYOK key only to the visitor endpoint', async () => {
 		const spy = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => sseResponse(['data: [DONE]\n\n']));
 		vi.stubGlobal('fetch', spy);

@@ -13,7 +13,7 @@ cd "$(dirname "$0")/.." || exit 1
 IMAGE="${IMAGE:-dalangs-proxy:verify}"
 PORT="${SMOKE_PORT:-18099}"
 MOCK_PORT="${SMOKE_MOCK_PORT:-18098}"
-ORIGIN="http://localhost:5173"
+ORIGIN="http://localhost:3030"
 FOREIGN="https://evil.example"
 # Overridable so the guard itself can be checked: point this at a permissive
 # allowlist and the fail-closed assertions must fail.

@@ -105,17 +105,21 @@ export async function streamChat(
 		headers.Authorization = `Bearer ${config.key}`;
 	}
 
+	// The default router owns the model and the streaming mode: its published
+	// contract (contracts/openapi.yaml) accepts only messages/tools/temperature/
+	// max_tokens and rejects anything else, including "model". BYOK talks to the
+	// provider directly, so there the visitor's model and stream flag are needed.
+	const payload =
+		config.mode === 'byok'
+			? { model: config.model, stream: true, messages, ...(tools.length > 0 ? { tools } : {}) }
+			: { messages, ...(tools.length > 0 ? { tools } : {}) };
+
 	const started = performance.now();
 	const response = await fetch(config.endpoint, {
 		method: 'POST',
 		headers,
 		signal: options.signal,
-		body: JSON.stringify({
-			model: config.model,
-			stream: true,
-			messages,
-			...(tools.length > 0 ? { tools } : {})
-		})
+		body: JSON.stringify(payload)
 	});
 
 	if (!response.ok) {

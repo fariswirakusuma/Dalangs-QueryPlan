@@ -12,8 +12,14 @@
 set -euo pipefail
 cd "$(dirname "$0")/.." || exit 1
 
-PORT="${PORT:-8080}"
-export PORT
+# Fixed, non-standard pair so a stale server from another project cannot
+# collide: 3030 frontend, 9090 proxy. Override with WEB_PORT / PORT.
+PORT="${PORT:-9090}"
+WEB_PORT="${WEB_PORT:-3030}"
+export PORT WEB_PORT
+# Vite reads these: the dev server port, and where /api should be proxied.
+export DALANGS_PROXY_URL="http://localhost:${PORT}"
+export DALANGS_WEB_PORT="$WEB_PORT"
 
 if command -v docker >/dev/null; then
 	printf 'dev: proxy on :%s (Lambda caps)\n' "$PORT"
@@ -29,5 +35,5 @@ if [ ! -d web/node_modules ]; then
 	(cd web && npm install --no-audit --no-fund)
 fi
 
-printf 'dev: frontend on http://localhost:5173\n'
-cd web && exec npm run dev -- --port 5173
+printf 'dev: frontend on http://localhost:%s\n' "$WEB_PORT"
+cd web && exec npm run dev

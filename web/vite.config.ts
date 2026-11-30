@@ -2,6 +2,14 @@ import adapter from '@sveltejs/adapter-static';
 import { sveltekit } from '@sveltejs/kit/vite';
 import { defineConfig } from 'vitest/config';
 
+// This config runs in Node while the app targets the browser, so the one global
+// needed here is declared rather than pulling @types/node into the app program.
+declare const process: { env: Record<string, string | undefined> };
+
+// Not 5173/8080: the frontend is 3030, the proxy is 9090.
+const webPort = Number(process.env.DALANGS_WEB_PORT ?? 3030);
+const proxyURL = process.env.DALANGS_PROXY_URL ?? 'http://localhost:9090';
+
 export default defineConfig({
 	plugins: [
 		sveltekit({
@@ -14,7 +22,9 @@ export default defineConfig({
 					'script-src': ['self', 'wasm-unsafe-eval'],
 					'style-src': ['self', 'unsafe-inline'],
 					'img-src': ['self', 'data:'],
-					'connect-src': ['self', 'https:'],
+					// http://localhost is for the local proxy (and the built image talking
+					// to it); a plaintext origin is otherwise refused.
+					'connect-src': ['self', 'https:', 'http://localhost:*', 'http://127.0.0.1:*'],
 					'worker-src': ['self', 'blob:'],
 					'object-src': ['none'],
 					'base-uri': ['self'],
@@ -29,7 +39,9 @@ export default defineConfig({
 	],
 	// In development the stateless Go proxy owns /api; in production /api/chat is
 	// configured per origin (the SvelteKit site itself is static).
-	server: { proxy: { '/api': 'http://localhost:8080' } },
+	// strictPort: a silent move to the next free port would break the proxy's
+	// origin allowlist, so fail instead.
+	server: { port: webPort, strictPort: true, proxy: { '/api': proxyURL } },
 	// The wasm bridge lives in a module worker so the Go shim can be loaded with
 	// a dynamic import instead of importScripts.
 	worker: { format: 'es' },
