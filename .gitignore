@@ -35,3 +35,8 @@ go.work.sum
 
 # draw.io lock/backup files
 .$*
+
+# Node / SvelteKit (web/ arrives with the frontend)
+node_modules/
+.svelte-kit/
+.vercel/

@@ -60,12 +60,12 @@ else
 fi
 
 step "svelte check"
-if [ -f package.json ] && [ -d node_modules ]; then
-  npm run check --if-present || fail_one "npm run check"
-elif [ -f package.json ]; then
-  skip "npm install first (no node_modules)"
+if [ -f web/package.json ] && [ -d web/node_modules ]; then
+  npm --prefix web run check --if-present || fail_one "npm run check"
+elif [ -f web/package.json ]; then
+  skip "npm install first (no web/node_modules)"
 else
-  skip "no package.json yet"
+  skip "no web/package.json yet"
 fi
 
 printf '\n'
