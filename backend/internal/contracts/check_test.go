@@ -44,7 +44,13 @@ func TestCheckCatchesBrokenContracts(t *testing.T) {
 		"tools": [],
 		"resolution": {"includes": ["../shared.conf"]}
 	}`)
-	write("static/presets/bad.json", `{"tables": [{"name": "t", "rows": 0, "columns": []}]}`)
+	write("static/presets/bad.json", `{"tables": [
+		{"name": "empty", "rows": 0, "columns": []},
+		{"name": "skewed", "rows": 100, "pageSize": 8192, "columns": [
+			{"name": "a", "distinct": 0},
+			{"name": "b", "distinct": 500}
+		], "indexes": [{"name": "idx_x", "columns": ["missing"]}]}
+	]}`)
 	write("static/telemetry.json", `{
 		"rules": {},
 		"metrics": [{"name": "byok_api_key", "unit": "string", "emitted_by": "runtime", "phase": "consent"}]
