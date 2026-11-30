@@ -1,0 +1,204 @@
+// Minimal OpenAI-compatible streaming client.
+//
+// Two modes share one code path:
+//   router -> the stateless Go proxy at /api/chat, which holds the server key;
+//   byok   -> the visitor's own endpoint, with the visitor's key kept in memory.
+// The key is only ever placed in an Authorization header for the byok mode; it
+// never enters a message, a log line, or telemetry.
+
+import type { JsonSchema } from '../types';
+
+export interface ToolCall {
+	id: string;
+	type: 'function';
+	function: { name: string; arguments: string };
+}
+
+export interface ChatMessage {
+	role: 'system' | 'user' | 'assistant' | 'tool';
+	content: string;
+	tool_calls?: ToolCall[];
+	tool_call_id?: string;
+}
+
+export interface ChatTool {
+	type: 'function';
+	function: { name: string; description?: string; parameters: JsonSchema };
+}
+
+export type InferenceMode = 'router' | 'byok';
+
+export interface InferenceConfig {
+	mode: InferenceMode;
+	endpoint: string;
+	model: string;
+	key?: string;
+}
+
+export interface StreamResult {
+	text: string;
+	toolCalls: ToolCall[];
+	ttftMs: number;
+	streamMs: number;
+	status: number;
+}
+
+export class InferenceError extends Error {
+	constructor(
+		message: string,
+		readonly status: number
+	) {
+		super(message);
+		this.name = 'InferenceError';
+	}
+}
+
+/** Splits a decoded SSE buffer into complete frames, returning the remainder. */
+export function splitSSE(buffer: string): { frames: string[]; rest: string } {
+	const normalised = buffer.replace(/\r\n/g, '\n');
+	const frames: string[] = [];
+	let rest = normalised;
+	let index = rest.indexOf('\n\n');
+	while (index >= 0) {
+		frames.push(rest.slice(0, index));
+		rest = rest.slice(index + 2);
+		index = rest.indexOf('\n\n');
+	}
+	return { frames, rest };
+}
+
+/** Concatenates the data lines of one SSE frame, or null when it has none. */
+export function frameData(frame: string): string | null {
+	const lines = frame.split('\n').filter((line) => line.startsWith('data:'));
+	if (lines.length === 0) return null;
+	return lines.map((line) => line.slice(5).replace(/^ /, '')).join('\n');
+}
+
+interface StreamDelta {
+	choices?: {
+		delta?: {
+			content?: string | null;
+			tool_calls?: { index?: number; id?: string; function?: { name?: string; arguments?: string } }[];
+		};
+	}[];
+}
+
+export async function streamChat(
+	config: InferenceConfig,
+	messages: ChatMessage[],
+	tools: ChatTool[],
+	options: { signal?: AbortSignal; onDelta?: (text: string) => void } = {}
+): Promise<StreamResult> {
+	const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+	if (config.mode === 'byok') {
+		if (!config.key) throw new InferenceError('BYOK mode needs a key in memory', 0);
+		headers.Authorization = `Bearer ${config.key}`;
+	}
+
+	const started = performance.now();
+	const response = await fetch(config.endpoint, {
+		method: 'POST',
+		headers,
+		signal: options.signal,
+		body: JSON.stringify({
+			model: config.model,
+			stream: true,
+			messages,
+			...(tools.length > 0 ? { tools } : {})
+		})
+	});
+
+	if (!response.ok) {
+		// The proxy forwards upstream statuses, so surface the provider's own words.
+		const detail = await response.text().catch(() => '');
+		throw new InferenceError(detail.trim() || `inference failed with ${response.status}`, response.status);
+	}
+	if (!response.body) throw new InferenceError('inference returned no body', response.status);
+
+	const reader = response.body.getReader();
+	const decoder = new TextDecoder();
+	let buffer = '';
+	let text = '';
+	let ttftMs = -1;
+	const calls = new Map<number, { id: string; name: string; arguments: string }>();
+
+	const handle = (payload: string) => {
+		if (payload === '[DONE]') return;
+		let frame: StreamDelta;
+		try {
+			frame = JSON.parse(payload) as StreamDelta;
+		} catch {
+			return; // keep-alive or provider-specific noise
+		}
+		const delta = frame.choices?.[0]?.delta;
+		if (!delta) return;
+
+		if (delta.content) {
+			if (ttftMs < 0) ttftMs = performance.now() - started;
+			text += delta.content;
+			options.onDelta?.(delta.content);
+		}
+		for (const part of delta.tool_calls ?? []) {
+			if (ttftMs < 0) ttftMs = performance.now() - started;
+			const index = part.index ?? 0;
+			const current = calls.get(index) ?? { id: '', name: '', arguments: '' };
+			if (part.id) current.id = part.id;
+			if (part.function?.name) current.name += part.function.name;
+			if (part.function?.arguments) current.arguments += part.function.arguments;
+			calls.set(index, current);
+		}
+	};
+
+	for (;;) {
+		const { value, done } = await reader.read();
+		if (done) break;
+		buffer += decoder.decode(value, { stream: true });
+		const { frames, rest } = splitSSE(buffer);
+		buffer = rest;
+		for (const frame of frames) {
+			const data = frameData(frame);
+			if (data !== null) handle(data);
+		}
+	}
+	buffer += decoder.decode();
+	if (buffer.trim() !== '') {
+		const data = frameData(buffer);
+		if (data !== null) handle(data);
+	}
+
+	const streamMs = performance.now() - started;
+	const toolCalls: ToolCall[] = [...calls.entries()]
+		.sort(([a], [b]) => a - b)
+		.filter(([, call]) => call.name !== '')
+		.map(([index, call]) => ({
+			id: call.id || `call_${index}`,
+			type: 'function' as const,
+			function: { name: call.name, arguments: call.arguments || '{}' }
+		}));
+
+	return { text, toolCalls, ttftMs: ttftMs < 0 ? streamMs : ttftMs, streamMs, status: response.status };
+}
+
+/** Extracts the first JSON object or array from a model answer. */
+export function parseJsonAnswer(text: string): unknown {
+	const trimmed = text.trim();
+	if (trimmed === '') return null;
+	const fenced = trimmed.match(/```(?:json)?\s*\n([\s\S]*?)```/);
+	const candidate = fenced ? fenced[1] : trimmed;
+	try {
+		return JSON.parse(candidate);
+	} catch {
+		// fall through to bracket extraction
+	}
+	const start = candidate.search(/[[{]/);
+	if (start < 0) return null;
+	for (let end = candidate.length; end > start; end--) {
+		const slice = candidate.slice(start, end);
+		try {
+			return JSON.parse(slice);
+		} catch {
+			continue;
+		}
+	}
+	return null;
+}

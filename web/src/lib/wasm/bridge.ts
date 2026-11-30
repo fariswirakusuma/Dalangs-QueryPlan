@@ -1,0 +1,160 @@
+// Main-thread half of the Wasm bridge.
+//
+// Concurrency contract (AGENTS.md section 8): every request carries a monotonic
+// id, and a response older than the latest id is dropped. A new call supersedes
+// the previous one instead of leaving two answers racing into the UI.
+
+export interface WasmMeta {
+	wasm_exec_duration_ms: number;
+	wasm_linear_memory_pages: number;
+	wasm_heap_alloc_bytes: number;
+	wasm_gc_pause_ms: number;
+}
+
+export interface WasmEnvelope<T = unknown> {
+	id: string;
+	result?: T;
+	error?: string;
+	meta?: WasmMeta;
+}
+
+export interface WasmCall<T = unknown> {
+	result: T;
+	meta: WasmMeta;
+	roundTripMs: number;
+	/** Round trip minus the module's own execution time: postMessage + JSON. */
+	bridgeOverheadMs: number;
+}
+
+export class SupersededError extends Error {
+	constructor() {
+		super('superseded by a newer request');
+		this.name = 'SupersededError';
+	}
+}
+
+interface Pending {
+	id: number;
+	resolve: (value: WasmCall) => void;
+	reject: (reason: unknown) => void;
+	startedAt: number;
+}
+
+/** One request in flight, by contract. */
+export class WasmBridge {
+	#worker: Worker;
+	#seq = 0;
+	#latest = -1;
+	#pending: Pending | null = null;
+	#closed = false;
+	#ready: Promise<void>;
+	#resolveReady!: () => void;
+	#rejectReady!: (reason: unknown) => void;
+
+	constructor() {
+		this.#ready = new Promise<void>((resolve, reject) => {
+			this.#resolveReady = resolve;
+			this.#rejectReady = reject;
+		});
+		this.#worker = new Worker(new URL('./dalangs.worker.ts', import.meta.url), { type: 'module' });
+		this.#worker.addEventListener('message', (event: MessageEvent<WasmEnvelope & { ready?: boolean }>) => {
+			if (typeof event.data?.ready === 'boolean') {
+				if (event.data.ready) this.#resolveReady();
+				else this.#rejectReady(new Error(event.data.error ?? 'wasm worker failed to boot'));
+				return;
+			}
+			this.#receive(event.data);
+		});
+		this.#worker.addEventListener('error', (event) => {
+			this.#fail(new Error(event.message || 'wasm worker crashed'));
+			this.#rejectReady(new Error(event.message || 'wasm worker crashed'));
+		});
+	}
+
+	/** Resolves once the module is instantiated and dalangsCall exists. */
+	ready(): Promise<void> {
+		return this.#ready;
+	}
+
+	call<T>(method: string, params: unknown, signal?: AbortSignal): Promise<WasmCall<T>> {
+		if (this.#closed) return Promise.reject(new Error('wasm bridge is closed'));
+
+		const id = ++this.#seq;
+		this.#latest = id;
+		this.#fail(new SupersededError());
+
+		return new Promise<WasmCall<T>>((resolve, reject) => {
+			this.#pending = {
+				id,
+				startedAt: performance.now(),
+				reject,
+				resolve: resolve as (value: WasmCall) => void
+			};
+
+			if (signal) {
+				if (signal.aborted) {
+					this.#settle(id, () => reject(abortError()));
+					return;
+				}
+				signal.addEventListener(
+					'abort',
+					() => this.#settle(id, () => reject(abortError())),
+					{ once: true }
+				);
+			}
+
+			this.#worker.postMessage({ id: String(id), method, params });
+		});
+	}
+
+	terminate() {
+		this.#closed = true;
+		this.#fail(new Error('wasm bridge was terminated'));
+		this.#worker.terminate();
+	}
+
+	#settle(id: number, action: () => void) {
+		if (!this.#pending || this.#pending.id !== id) return;
+		this.#pending = null;
+		action();
+	}
+
+	#receive(message: WasmEnvelope) {
+		const id = Number(message?.id);
+		// Drop anything that is not the newest request: a slow older answer must
+		// never overwrite a newer one.
+		if (!Number.isFinite(id) || id !== this.#latest) return;
+		const pending = this.#pending;
+		if (!pending || pending.id !== id) return;
+
+		const roundTripMs = performance.now() - pending.startedAt;
+		this.#pending = null;
+
+		if (message.error) {
+			pending.reject(new Error(message.error));
+			return;
+		}
+		const meta = message.meta;
+		if (!meta) {
+			pending.reject(new Error('wasm response carried no meta block'));
+			return;
+		}
+		pending.resolve({
+			result: message.result as never,
+			meta,
+			roundTripMs,
+			bridgeOverheadMs: Math.max(0, roundTripMs - meta.wasm_exec_duration_ms)
+		});
+	}
+
+	#fail(error: unknown) {
+		const pending = this.#pending;
+		if (!pending) return;
+		this.#pending = null;
+		pending.reject(error);
+	}
+}
+
+function abortError() {
+	return new DOMException('request aborted', 'AbortError');
+}
