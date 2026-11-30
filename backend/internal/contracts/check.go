@@ -55,6 +55,13 @@ type network struct {
 	Resolution struct {
 		Includes []string `json:"includes"`
 	} `json:"resolution"`
+	SlyData struct {
+		Policy string `json:"policy"`
+		Fields []struct {
+			Name  string `json:"name"`
+			Scope string `json:"scope"`
+		} `json:"fields"`
+	} `json:"sly_data"`
 }
 
 type preset struct {
@@ -162,6 +169,21 @@ func checkNetwork(staticDir string) []string {
 	}
 	if len(n.Tools) == 0 {
 		problems = append(problems, "dalangs_network.json declares no tools")
+	}
+	if n.SlyData.Policy != "deny_by_default" {
+		problems = append(problems, "dalangs_network.json sly_data policy must be deny_by_default")
+	}
+	for _, field := range n.SlyData.Fields {
+		if field.Scope == "" {
+			problems = append(problems, fmt.Sprintf("sly_data field %q has no scope", field.Name))
+		}
+		lower := strings.ToLower(field.Name)
+		for _, word := range credentialWords {
+			if strings.Contains(lower, word) {
+				problems = append(problems, fmt.Sprintf("sly_data field %q holds a credential; BYOK keys live in the inference adapter, never in sly_data", field.Name))
+				break
+			}
+		}
 	}
 	return problems
 }

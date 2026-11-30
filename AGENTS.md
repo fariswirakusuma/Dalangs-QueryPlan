@@ -101,7 +101,7 @@ scripts/          build_wasm.sh, run_local_proxy.sh, verify.sh
 assets/           diagrams and figures used in docs
 ```
 
-Go commands run from `backend/`; everything else (scripts, contracts, wasm output) is repo-root relative. The wasm artifact is a build product of `backend/` published from `static/`. No frontend module exists yet; when the SvelteKit app lands it mounts `static/` as its asset root instead of introducing a second copy.
+Go commands run from `backend/`; everything else (scripts, contracts, wasm output) is repo-root relative. The wasm artifact is a build product of `backend/` published from `static/`. No frontend module exists yet. When the SvelteKit app lands it goes in `web/`, and `static/` plus `vercel.json` move once into `web/static/` and `web/vercel.json`; `build_wasm.sh` then writes to `web/static/dalangs_cost.wasm`. Vercel uses `web/` as its Root Directory, so those files stay at the domain root without any copy step.
 
 ## 7. Dockerfile Placement and Local Limits
 
