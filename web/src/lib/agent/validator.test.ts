@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { findCycle, longestChain, validateAgainst, validateNetwork } from './validate';
-import type { NetworkDefinition } from '../types';
+import { findCycle, longestChain, validateAgainst, validateNetwork } from './validator';
+import type { NetworkDefinition } from '#lib/contracts/network';
 import network from '../../../static/dalangs_network.json';
 
 function published(): NetworkDefinition {

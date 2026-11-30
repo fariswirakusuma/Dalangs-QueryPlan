@@ -1,5 +1,5 @@
 <script lang="ts">
-	import type { InferenceSettings } from '#lib/types';
+	import type { InferenceSettings } from '#lib/agent/inference';
 
 	let {
 		initial,

@@ -11,8 +11,9 @@
 // Inference is pluggable. With no credential the same three agents run
 // deterministically from the Wasm plan, so the demo never fakes a model call.
 
-import type { Catalog, JsonSchema, NetworkDefinition, PlanResult } from '../types';
-import type { MetricsSink } from '../telemetry';
+import type { JsonSchema, NetworkDefinition } from '#lib/contracts/network';
+import type { Catalog, PlanResult } from '#lib/contracts/rpc';
+import type { MetricsSink } from '#lib/contracts/telemetry';
 import type { WasmCall } from '../wasm/bridge';
 import {
 	parseJsonAnswer,
@@ -23,8 +24,8 @@ import {
 	type ToolCall
 } from './inference';
 import type { ConsentGate } from './consent';
-import { SlyData } from './sly';
-import { validateAgainst, validateNetwork } from './validate';
+import { SlyData } from './slydata';
+import { validateAgainst, validateNetwork } from './validator';
 
 /** Every metric name this module emits. A test asserts each one is declared. */
 export const RUNTIME_METRICS = [

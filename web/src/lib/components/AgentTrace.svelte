@@ -1,5 +1,5 @@
 <script lang="ts">
-	import type { TraceStep } from '#lib/agents/runtime';
+	import type { TraceStep } from '#lib/agent/runtime';
 
 	let { trace }: { trace: TraceStep[] } = $props();
 </script>

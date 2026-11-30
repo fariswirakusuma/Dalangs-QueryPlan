@@ -6,7 +6,7 @@
 // The key is only ever placed in an Authorization header for the byok mode; it
 // never enters a message, a log line, or telemetry.
 
-import type { JsonSchema } from '../types';
+import type { JsonSchema } from '#lib/contracts/network';
 
 export interface ToolCall {
 	id: string;
@@ -33,6 +33,16 @@ export interface InferenceConfig {
 	endpoint: string;
 	model: string;
 	key?: string;
+}
+
+/** Dialog state for the two modes. The BYOK key is memory-only. */
+export interface InferenceSettings {
+	mode: InferenceMode;
+	routerEndpoint: string;
+	routerModel: string;
+	byokEndpoint: string;
+	byokModel: string;
+	byokKey: string;
 }
 
 export interface StreamResult {

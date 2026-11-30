@@ -7,7 +7,7 @@
 //   - a credential-shaped field is rejected even if a future contract declares
 //     it, because user credentials must never leak silently to a peer site.
 
-import type { SlyFieldDefinition } from '../types';
+import type { SlyFieldDefinition } from '#lib/contracts/network';
 
 const CREDENTIAL = /(key|token|secret|password|credential|authorization|bearer)/i;
 

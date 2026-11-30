@@ -1,5 +1,5 @@
 <script lang="ts">
-	import type { RunResult } from '#lib/agents/runtime';
+	import type { RunResult } from '#lib/agent/runtime';
 
 	let { result }: { result: RunResult | null } = $props();
 

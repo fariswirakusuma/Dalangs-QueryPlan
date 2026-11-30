@@ -1,5 +1,5 @@
 <script lang="ts">
-	import type { ConsentDecision, ConsentRequest } from '#lib/agents/consent';
+	import type { ConsentDecision, ConsentRequest } from '#lib/agent/consent';
 
 	let {
 		request,

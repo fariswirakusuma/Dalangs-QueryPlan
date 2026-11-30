@@ -4,19 +4,9 @@
 // id, and a response older than the latest id is dropped. A new call supersedes
 // the previous one instead of leaving two answers racing into the UI.
 
-export interface WasmMeta {
-	wasm_exec_duration_ms: number;
-	wasm_linear_memory_pages: number;
-	wasm_heap_alloc_bytes: number;
-	wasm_gc_pause_ms: number;
-}
+import type { WasmEnvelope, WasmMeta } from '#lib/contracts/rpc';
 
-export interface WasmEnvelope<T = unknown> {
-	id: string;
-	result?: T;
-	error?: string;
-	meta?: WasmMeta;
-}
+export type { WasmMeta };
 
 export interface WasmCall<T = unknown> {
 	result: T;
@@ -56,7 +46,7 @@ export class WasmBridge {
 			this.#resolveReady = resolve;
 			this.#rejectReady = reject;
 		});
-		this.#worker = new Worker(new URL('./dalangs.worker.ts', import.meta.url), { type: 'module' });
+		this.#worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
 		this.#worker.addEventListener('message', (event: MessageEvent<WasmEnvelope & { ready?: boolean }>) => {
 			if (typeof event.data?.ready === 'boolean') {
 				if (event.data.ready) this.#resolveReady();

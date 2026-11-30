@@ -6,240 +6,29 @@
 	import PlanView from '#lib/components/PlanView.svelte';
 	import SettingsDialog from '#lib/components/SettingsDialog.svelte';
 	import TelemetryPanel from '#lib/components/TelemetryPanel.svelte';
-	import { ConsentGate, type ConsentDecision, type ConsentRequest } from '#lib/agents/consent';
-	import { AgentRuntime, type PeerResult, type RunResult } from '#lib/agents/runtime';
-	import type { InferenceConfig } from '#lib/agents/inference';
-	import { validateNetwork } from '#lib/agents/validate';
-	import { Telemetry, type MetricDefinition, type MetricValue } from '#lib/telemetry';
-	import type { Catalog, InferenceSettings, NetworkDefinition, Preset } from '#lib/types';
-	import { LongTaskMeter } from '#lib/ui-metrics';
-	import { WasmBridge } from '#lib/wasm/bridge';
+	import { PlaygroundSession } from '#lib/agent/session.svelte';
 
-	type Status = 'loading' | 'ready' | 'error';
+	// The route owns markup and form state only. Every runtime decision lives in
+	// PlaygroundSession, which talks to the wasm bridge and the agent runtime.
+	const session = new PlaygroundSession();
 
-	let status = $state<Status>('loading');
-	let problem = $state('');
-	let network = $state<NetworkDefinition | null>(null);
-	let catalog = $state<Catalog>({ tables: [] });
-	let presets = $state<Preset[]>([]);
-	let presetName = $state('');
 	// total_cents is deliberately unindexed in the e-commerce preset, so the
 	// default query shows a real projection instead of a flat 0%.
 	let sql = $state(
 		"SELECT o.id, o.total_cents FROM orders o JOIN customers c ON o.customer_id = c.id WHERE c.country = 'US' AND o.total_cents = 4999"
 	);
-	let result = $state<RunResult | null>(null);
-	let running = $state(false);
-	let errorText = $state('');
-	let consentRequest = $state<ConsentRequest | null>(null);
-	let rows = $state<{ definition: MetricDefinition; value: MetricValue | undefined }[]>([]);
-	let unknownMetrics = $state<string[]>([]);
-	let peerResult = $state<PeerResult | null>(null);
-	let mcpNote = $state('');
 	let settingsOpen = $state(false);
-	let runtimeLabel = $state('deterministic');
-	let runtimeModel = $state('');
-
-	let bridge: WasmBridge | undefined;
-	let telemetry: Telemetry | undefined;
-	let consent: ConsentGate | undefined;
-	let runtime = $state<AgentRuntime>();
-	let runtimeMode: 'router' | 'byok' | 'none' = 'none';
-
-	let settings = $state<InferenceSettings>({
-		mode: 'router',
-		routerEndpoint: '/api/chat',
-		routerModel: 'gpt-4o-mini',
-		byokEndpoint: 'https://api.openai.com/v1/chat/completions',
-		byokModel: 'gpt-4o-mini',
-		byokKey: ''
-	});
 
 	onMount(() => {
-		void boot();
-		// The BYOK key lives in this closure only; drop it when the tab goes away.
-		const wipe = () => (settings.byokKey = '');
-		window.addEventListener('beforeunload', wipe);
-		return () => window.removeEventListener('beforeunload', wipe);
+		void session.boot();
+		return () => session.dispose();
 	});
 
-	async function boot() {
-		try {
-			bridge = new WasmBridge();
-			await bridge.ready();
-			telemetry = await Telemetry.load();
-			consent = new ConsentGate(telemetry);
-			consent.subscribe((request) => (consentRequest = request));
-			rows = telemetry.rows();
-
-			const manifest = await getJson<{
-				network: { network_definition: string };
-				cors?: { documents?: string[] };
-			}>('/agent-manifest.json');
-			const definition = await getJson<NetworkDefinition>(manifest.network.network_definition);
-
-			const problems = validateNetwork(definition);
-			if (problems.length > 0) {
-				status = 'error';
-				problem = `The published network was rejected before any execution:\n- ${problems.join('\n- ')}`;
-				return;
-			}
-
-			network = definition;
-			const presetUrls = (manifest.cors?.documents ?? []).filter((path) => path.startsWith('/presets/'));
-			presets = await Promise.all(presetUrls.map((path) => getJson<Preset>(path)));
-			if (presets.length > 0) {
-				presetName = presets[0].name;
-				catalog = { tables: presets[0].tables };
-			}
-
-			await refreshRuntime();
-			status = 'ready';
-		} catch (error) {
-			status = 'error';
-			problem = error instanceof Error ? error.message : String(error);
-		}
-	}
-
-	async function getJson<T>(url: string): Promise<T> {
-		const response = await fetch(url, { cache: 'no-store' });
-		if (!response.ok) throw new Error(`${url}: ${response.status}`);
-		return (await response.json()) as T;
-	}
-
-	function inferenceConfig(): InferenceConfig | null {
-		if (settings.mode === 'byok') {
-			if (settings.byokKey.trim() === '') return null;
-			return {
-				mode: 'byok',
-				endpoint: settings.byokEndpoint,
-				model: settings.byokModel,
-				key: settings.byokKey
-			};
-		}
-		if (runtimeMode === 'none') return null;
-		return { mode: 'router', endpoint: settings.routerEndpoint, model: settings.routerModel };
-	}
-
-	async function refreshRuntime() {
-		if (!network || !bridge || !telemetry || !consent) return;
-
-		if (settings.mode === 'router') {
-			runtimeMode = await routerConfigured(settings.routerEndpoint) ? 'router' : 'none';
-		} else {
-			runtimeMode = 'byok';
-		}
-
-		const inference = inferenceConfig();
-		const peer = network.peers[0];
-		runtime = new AgentRuntime({
-			network,
-			actions: bridge,
-			metrics: telemetry,
-			consent,
-			inference,
-			peerFallback: peer ? `/peers/${peer.id}/agent-manifest.json` : undefined
-		});
-		runtimeLabel = inference
-			? `inference · ${runtimeMode}`
-			: 'deterministic · no credential';
-		runtimeModel = settings.mode === 'byok' ? settings.byokModel : settings.routerModel;
-	}
-
-	/** The router answers /healthz with upstream=configured when it holds a key. */
-	async function routerConfigured(endpoint: string): Promise<boolean> {
-		try {
-			const url = new URL(endpoint, window.location.href);
-			const health = await fetch(new URL('/healthz', url), { cache: 'no-store' });
-			if (!health.ok) return false;
-			const body = (await health.json()) as { upstream?: string };
-			return body.upstream === 'configured';
-		} catch {
-			return false;
-		}
-	}
-
-	function selectPreset(name: string) {
-		presetName = name;
-		const preset = presets.find((candidate) => candidate.name === name);
-		if (preset) catalog = { tables: preset.tables };
-	}
-
-	async function parseCatalog(format: 'sql' | 'csv', content: string): Promise<string | null> {
-		if (!bridge || !telemetry) return 'the worker is not ready';
-		try {
-			const call = await bridge.call<Catalog>('parseCatalog', { format, content, table: 'imported' });
-			if (!call.result?.tables?.length) return 'no tables were parsed from that input';
-			catalog = call.result;
-			presetName = 'custom';
-			refreshMetrics();
-			return null;
-		} catch (error) {
-			return error instanceof Error ? error.message : String(error);
-		}
-	}
-
-	async function run() {
-		if (!runtime || !telemetry || running) return;
-		running = true;
-		errorText = '';
-		peerResult = null;
-		telemetry.reset();
-
-		const meter = new LongTaskMeter();
-		meter.start();
-		try {
-			// $state.snapshot unwraps Svelte's reactive proxies: a proxy cannot be
-			// structured-cloned into the Web Worker.
-			result = await runtime.run({ query: sql, catalog: $state.snapshot(catalog), preset: presetName });
-		} catch (error) {
-			result = null;
-			errorText = error instanceof Error ? error.message : String(error);
-		} finally {
-			meter.stop(telemetry);
-			refreshMetrics();
-			running = false;
-		}
-	}
-
-	/** The panel mirrors the telemetry contract, so it is re-read after every emit. */
-	function refreshMetrics() {
-		if (!telemetry) return;
-		rows = telemetry.rows();
-		unknownMetrics = telemetry.unknownMetrics;
-	}
-
-	function cancel() {
-		runtime?.cancel();
-	}
-
-	async function askPeer() {
-		if (!runtime || !result) return;
-		peerResult = null;
-		peerResult = await runtime.callPeer({ query: sql, planSummary: result.summary.plan_summary, preset: presetName });
-		refreshMetrics();
-	}
-
-	async function discoverMcp() {
-		if (!runtime) return;
-		mcpNote = '';
-		const discovered = await runtime.discoverMcp();
-		mcpNote =
-			discovered.servers.length === 0
-				? 'No MCP servers are declared by this network, so nothing was contacted.'
-				: `Declared MCP servers: ${discovered.servers.join(', ')}`;
-		refreshMetrics();
-	}
-
-	function decideConsent(decision: ConsentDecision) {
-		consent?.decide(decision);
-	}
-
-	async function saveSettings(next: InferenceSettings) {
-		settings = next;
-		settingsOpen = false;
-		await refreshRuntime();
-	}
+	const runtimeLabel = $derived(
+		session.inferenceTarget === 'none'
+			? 'deterministic · no credential'
+			: `inference · ${session.inferenceTarget}`
+	);
 </script>
 
 <svelte:head>
@@ -260,21 +49,21 @@
 			</div>
 		</div>
 		<div class="row">
-			<span class="tag {status === 'ready' ? 'ok' : status === 'error' ? 'bad' : ''}">
-				{status === 'ready' ? 'network validated' : status}
+			<span class="tag {session.status === 'ready' ? 'ok' : session.status === 'error' ? 'bad' : ''}">
+				{session.status === 'ready' ? 'network validated' : session.status}
 			</span>
 			<span class="tag">{runtimeLabel}</span>
 			<button class="ghost" onclick={() => (settingsOpen = true)}>Inference</button>
-			<button class="ghost" onclick={discoverMcp} disabled={!runtime}>MCP</button>
+			<button class="ghost" onclick={() => session.discoverMcp()} disabled={session.status !== 'ready'}>MCP</button>
 		</div>
 	</header>
 
-	{#if status === 'error'}
+	{#if session.status === 'error'}
 		<section class="panel">
 			<h2 class="small muted">Fail-closed</h2>
-			<p class="error" role="alert">{problem}</p>
+			<p class="error" role="alert">{session.problem}</p>
 		</section>
-	{:else if status === 'loading'}
+	{:else if session.status === 'loading'}
 		<section class="panel">
 			<p class="muted">Loading the published network, telemetry contract, and presets…</p>
 		</section>
@@ -284,15 +73,15 @@
 				<section class="panel">
 					<div class="panel-head">
 						<h2>Catalog</h2>
-						<span class="tag">{presetName || 'preset'}</span>
+						<span class="tag">{session.presetName || 'preset'}</span>
 					</div>
 					<CatalogEditor
-						{catalog}
-						{presets}
-						{presetName}
-						busy={running}
-						onSelectPreset={selectPreset}
-						onParse={parseCatalog}
+						catalog={session.catalog}
+						presets={session.presets}
+						presetName={session.presetName}
+						busy={session.running}
+						onSelectPreset={(name) => session.selectPreset(name)}
+						onParse={(format, content) => session.parseCatalog(format, content)}
 					/>
 				</section>
 
@@ -304,27 +93,35 @@
 					<label for="sql">SQL is compiled to a plan spec in the Web Worker</label>
 					<textarea id="sql" bind:value={sql} rows="7" spellcheck="false"></textarea>
 					<div class="row" style="margin-top: 0.7rem">
-						<button class="primary" onclick={run} disabled={running}>Run plan</button>
-						{#if running}
-							<button class="ghost" onclick={cancel}>Cancel</button>
+						<button class="primary" onclick={() => session.run(sql)} disabled={session.running}>Run plan</button>
+						{#if session.running}
+							<button class="ghost" onclick={() => session.cancel()}>Cancel</button>
 						{/if}
-						<button class="ghost" onclick={askPeer} disabled={running || !result}>Ask the peer</button>
+						<button class="ghost" onclick={() => session.askPeer(sql)} disabled={session.running || !session.result}>
+							Ask the peer
+						</button>
 					</div>
-					{#if errorText}
-						<p class="error" role="alert">{errorText}</p>
+					{#if session.errorText}
+						<p class="error" role="alert">{session.errorText}</p>
 					{/if}
-					{#if peerResult}
+					{#if session.peerResult}
 						<div class="peer">
-							<span class="tag {peerResult.outcome === 'answered' ? 'ok' : peerResult.outcome === 'unknown_outcome' ? 'warn' : 'bad'}">
-								peer · {peerResult.outcome}
+							<span
+								class="tag {session.peerResult.outcome === 'answered'
+									? 'ok'
+									: session.peerResult.outcome === 'unknown_outcome'
+										? 'warn'
+										: 'bad'}"
+							>
+								peer · {session.peerResult.outcome}
 							</span>
-							<span class="small muted">source: {peerResult.source}</span>
-							{#if peerResult.detail}<p class="small">{peerResult.detail}</p>{/if}
-							{#if peerResult.body}<pre class="code">{JSON.stringify(peerResult.body, null, 2)}</pre>{/if}
+							<span class="small muted">source: {session.peerResult.source}</span>
+							{#if session.peerResult.detail}<p class="small">{session.peerResult.detail}</p>{/if}
+							{#if session.peerResult.body}<pre class="code">{JSON.stringify(session.peerResult.body, null, 2)}</pre>{/if}
 						</div>
 					{/if}
-					{#if mcpNote}
-						<p class="small muted">{mcpNote}</p>
+					{#if session.mcpNote}
+						<p class="small muted">{session.mcpNote}</p>
 					{/if}
 				</section>
 			</div>
@@ -333,21 +130,21 @@
 				<section class="panel">
 					<div class="panel-head">
 						<h2>Estimated plan</h2>
-						{#if result}<span class="tag">{result.metrics.ms.toFixed(0)} ms</span>{/if}
+						{#if session.result}<span class="tag">{session.result.metrics.ms.toFixed(0)} ms</span>{/if}
 					</div>
-					<PlanView {result} />
+					<PlanView result={session.result} />
 				</section>
 
 				<section class="panel">
 					<div class="panel-head">
 						<h2>Agent loop</h2>
-						{#if result}
+						{#if session.result}
 							<span class="tag">
-								{result.metrics.invocations} invocations · {result.metrics.toolCalls} tools
+								{session.result.metrics.invocations} invocations · {session.result.metrics.toolCalls} tools
 							</span>
 						{/if}
 					</div>
-					<AgentTrace trace={result?.trace ?? []} />
+					<AgentTrace trace={session.result?.trace ?? []} />
 				</section>
 			</div>
 		</main>
@@ -357,15 +154,22 @@
 				<h2>Runtime telemetry</h2>
 				<span class="tag">declared by telemetry.json · values as emitted</span>
 			</div>
-			<TelemetryPanel {rows} unknown={unknownMetrics} />
+			<TelemetryPanel rows={session.rows} unknown={session.unknownMetrics} />
 		</section>
 	{/if}
 </div>
 
-<ConsentDialog request={consentRequest} onDecide={decideConsent} />
+<ConsentDialog request={session.consentRequest} onDecide={(decision) => session.decideConsent(decision)} />
 
 {#if settingsOpen}
-	<SettingsDialog initial={settings} onSave={saveSettings} onClose={() => (settingsOpen = false)} />
+	<SettingsDialog
+		initial={session.settings}
+		onSave={(next) => {
+			settingsOpen = false;
+			void session.saveSettings(next);
+		}}
+		onClose={() => (settingsOpen = false)}
+	/>
 {/if}
 
 <style>

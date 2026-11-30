@@ -1,5 +1,5 @@
 <script lang="ts">
-	import type { Catalog, Preset } from '#lib/types';
+	import type { Catalog, Preset } from '#lib/contracts/rpc';
 
 	let {
 		catalog,

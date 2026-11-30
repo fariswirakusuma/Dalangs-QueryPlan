@@ -3,7 +3,7 @@
 // tool result reaches an agent, so a malformed network or a wrong-shaped call is
 // rejected locally.
 
-import type { AgentDefinition, NetworkDefinition } from '../types';
+import type { AgentDefinition, NetworkDefinition } from '#lib/contracts/network';
 import { schemaProblems, validateSchema } from './json-schema';
 
 export { schemaProblems, validateSchema };

@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AgentRuntime, RUNTIME_METRICS, type ActionClient } from './runtime';
 import { ConsentGate } from './consent';
-import type { MetricValue, MetricsSink } from '../telemetry';
-import type { NetworkDefinition, PlanResult } from '../types';
+import type { MetricValue, MetricsSink } from '#lib/contracts/telemetry';
+import type { NetworkDefinition } from '#lib/contracts/network';
+import type { PlanResult } from '#lib/contracts/rpc';
 import networkJson from '../../../static/dalangs_network.json';
 import telemetryJson from '../../../static/telemetry.json';
 
