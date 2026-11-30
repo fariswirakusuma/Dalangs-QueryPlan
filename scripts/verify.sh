@@ -84,6 +84,28 @@ else
   skip "no wasm artifact or node"
 fi
 
+step "container artifacts"
+# Opt-in like VERIFY_RACE: needs a docker daemon and rebuilds both images, so it
+# is off locally and always on in CI (its own job). Everything here is about the
+# Dockerfile/YAML side that the Go tests cannot see.
+if [ "${VERIFY_CONTAINERS:-0}" = "1" ] && command -v docker >/dev/null; then
+  docker build -q -f deploy/Dockerfile.backend -t dalangs-proxy:verify . >/dev/null ||
+    fail_one "docker build deploy/Dockerfile.backend"
+  docker build -q -f deploy/Dockerfile.lambda -t dalangs-proxy:verify-lambda . >/dev/null ||
+    fail_one "docker build deploy/Dockerfile.lambda"
+  ./scripts/check_image.sh dalangs-proxy:verify || fail_one "proxy image boundary"
+  ./scripts/check_image.sh dalangs-proxy:verify-lambda lambda || fail_one "lambda image boundary"
+  docker compose -f deploy/docker-compose.yml config --quiet || fail_one "docker compose config"
+  if command -v sam >/dev/null; then
+    AWS_DEFAULT_REGION=us-east-1 sam validate --lint --template deploy/template.yaml >/dev/null ||
+      fail_one "sam validate deploy/template.yaml"
+  else
+    skip "sam CLI not installed; deploy/template.yaml unchecked"
+  fi
+else
+  skip "set VERIFY_CONTAINERS=1 (needs a docker daemon)"
+fi
+
 step "public contracts"
 if [ -d web/static ] && [ -f backend/go.mod ]; then
   (cd backend && go test ./internal/contracts -count=1) || fail_one "public contracts"

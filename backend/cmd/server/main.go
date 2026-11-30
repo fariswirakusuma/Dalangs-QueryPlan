@@ -6,6 +6,7 @@
 package main
 
 import (
+	"flag"
 	"fmt"
 	"log"
 
@@ -13,9 +14,20 @@ import (
 )
 
 func main() {
+	// The distroless image has no shell and no curl, so the container healthcheck
+	// is this same binary asking its own /healthz.
+	healthcheck := flag.Bool("healthcheck", false, "probe /healthz once and exit")
+	flag.Parse()
+
 	cfg, err := proxy.FromEnv()
 	if err != nil {
 		log.Fatalf("dalangs-proxy: %v", err)
+	}
+	if *healthcheck {
+		if err := proxy.Probe(cfg.Port); err != nil {
+			log.Fatalf("dalangs-proxy: %v", err)
+		}
+		return
 	}
 	if err := proxy.New(cfg).Listen(fmt.Sprintf(":%d", cfg.Port)); err != nil {
 		log.Fatalf("dalangs-proxy: %v", err)

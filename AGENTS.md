@@ -114,7 +114,13 @@ Go commands run from `backend/`; everything else (scripts, contracts, wasm outpu
 
 ## 7. Dockerfile Placement and Local Limits
 
-All Dockerfiles live in `deploy/`. Until the Lambda image exists, local development uses `deploy/Dockerfile.backend`, declared in `deploy/docker-compose.yml` and started through `scripts/run_local_proxy.sh` with the Lambda-equivalent caps (`--memory=256m --memory-swap=256m --cpus=0.25 --read-only`) on `localhost:8080`, so OOM and write-to-disk bugs surface on day one.
+All container files live in `deploy/`:
+
+- `Dockerfile.backend` (local dev) and `Dockerfile.lambda` (AWS Lambda Container with the Lambda Web Adapter). Both copy only `backend/cmd/server` and `backend/internal/proxy`.
+- `docker-compose.yml` applies the Lambda-equivalent caps (`--memory=256m --memory-swap=256m --cpus=0.25 --read-only`) on `localhost:8080`, so OOM and write-to-disk bugs surface on day one. Its healthcheck runs `/server -healthcheck` because the distroless image has no shell and no curl; `scripts/run_local_proxy.sh --wait` blocks on it.
+- `template.yaml` is the SAM template for the Lambda image (Function URL, no function-level CORS: the Fiber origin guard is the single authority).
+
+`scripts/check_image.sh` asserts a built image carries `/server` and none of `.wasm`, `wasm_exec.js`, `go.mod`, `node_modules`, or `internal/`. `VERIFY_CONTAINERS=1 ./scripts/verify.sh` builds both images, runs that check, validates the compose file, and runs `sam validate --lint`; CI always runs the container job, and a wildcard origin must stop the container at boot.
 
 ---
 

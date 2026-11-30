@@ -21,7 +21,7 @@ jobs:
           cache-dependency-path: backend/go.sum
       - uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: "24"
           # cache turns itself on the moment web/package-lock.json exists
           cache: ${{ hashFiles('web/package-lock.json') != '' && 'npm' || '' }}
           cache-dependency-path: web/package-lock.json
@@ -31,3 +31,50 @@ jobs:
       - run: ./scripts/verify.sh
         env:
           VERIFY_RACE: "1"
+
+  containers:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      # Both images are built here because neither is exercised by verify.sh:
+      # it guards the import graph and the Dockerfile COPY lines, this job proves
+      # the images actually build and that the boundary survived the build.
+      - name: Build the dev image
+        run: docker build -f deploy/Dockerfile.backend -t dalangs-proxy:dev .
+
+      - name: Build the Lambda image
+        run: docker build -f deploy/Dockerfile.lambda -t dalangs-proxy:lambda .
+
+      - name: Image carries no wasm engine
+        run: |
+          ./scripts/check_image.sh dalangs-proxy:dev
+          ./scripts/check_image.sh dalangs-proxy:lambda lambda
+
+      - name: Compose file is valid and the proxy becomes healthy
+        run: |
+          docker compose -f deploy/docker-compose.yml config --quiet
+          PORT=18080 docker compose -f deploy/docker-compose.yml up -d --wait
+          curl -fsS http://127.0.0.1:18080/healthz
+          docker compose -f deploy/docker-compose.yml down
+
+      - name: A wildcard origin stops the container at boot
+        run: |
+          PORT=18082 ALLOWED_ORIGINS='*' docker compose -f deploy/docker-compose.yml up -d
+          sleep 2
+          # Written to a file, not piped into grep -q: pipefail would turn the
+          # early exit into SIGPIPE (141) and hide a real difference.
+          docker compose -f deploy/docker-compose.yml logs --no-log-prefix proxy > /tmp/proxy.log 2>&1
+          grep -q 'must list exact origins' /tmp/proxy.log
+          docker compose -f deploy/docker-compose.yml down
+
+      - name: Install SAM CLI
+        # pipx, not pip: the runner's system Python is externally managed.
+        run: |
+          pipx install aws-sam-cli
+          pipx inject aws-sam-cli cfn-lint
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Lambda template is valid
+        run: AWS_DEFAULT_REGION=us-east-1 sam validate --lint --template deploy/template.yaml

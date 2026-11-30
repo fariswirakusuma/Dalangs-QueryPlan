@@ -1,0 +1,72 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: >
+  Dalangs QueryPlan stateless inference proxy. This function holds no database,
+  no session, and no SQL cost engine: the deterministic WebAssembly engine ships
+  to the browser from the SvelteKit static root, and deploy/Dockerfile.lambda
+  copies only backend/cmd/server plus backend/internal/proxy.
+
+Parameters:
+  ImageUri:
+    Type: String
+    Description: ECR image built from deploy/Dockerfile.lambda.
+  AllowedOrigins:
+    Type: CommaDelimitedList
+    Default: https://dalangs-queryplan-agentic.vercel.app
+    Description: >
+      Exact browser origins. The proxy rejects wildcards at boot, so this list
+      must name each origin.
+  UpstreamUrl:
+    Type: String
+    Default: https://api.openai.com/v1/chat/completions
+  UpstreamModel:
+    Type: String
+    Default: gpt-4o-mini
+  UpstreamKey:
+    Type: String
+    NoEcho: true
+    Default: ""
+    Description: >
+      Server-side inference credential. Leave empty to keep /api/chat closed
+      (503) so visitors must bring their own key.
+  RateLimitRpm:
+    Type: Number
+    Default: 30
+    MinValue: 0
+
+Globals:
+  Function:
+    # 256 MB is the same ceiling the local compose file applies (~0.14 vCPU).
+    MemorySize: 256
+    Timeout: 60
+    Architectures:
+      - x86_64
+
+Resources:
+  ProxyFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      PackageType: Image
+      ImageUri: !Ref ImageUri
+      Environment:
+        Variables:
+          PORT: "8080"
+          ALLOWED_ORIGINS: !Join [",", !Ref AllowedOrigins]
+          UPSTREAM_URL: !Ref UpstreamUrl
+          UPSTREAM_MODEL: !Ref UpstreamModel
+          UPSTREAM_KEY: !Ref UpstreamKey
+          RATE_LIMIT_RPM: !Sub "${RateLimitRpm}"
+          MAX_BODY_BYTES: "1048576"
+      # No Cors block on purpose: the Fiber origin guard is the single authority
+      # and fails closed. Two CORS layers would duplicate headers and could
+      # answer a preflight the proxy would have refused.
+      FunctionUrlConfig:
+        AuthType: NONE
+    Metadata:
+      Dockerfile: Dockerfile.lambda
+      DockerContext: ../
+
+Outputs:
+  ProxyUrl:
+    Description: Function URL the SvelteKit app uses as its /api/chat router.
+    Value: !GetAtt ProxyFunctionUrl.FunctionUrl

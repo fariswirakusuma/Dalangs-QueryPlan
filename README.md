@@ -19,7 +19,23 @@ node scripts/test_wasm.cjs    # execute the artifact outside the browser
 (cd backend && go test ./internal/...)
 ```
 
-The proxy is stateless: without `UPSTREAM_KEY` it answers `503` on `/api/chat` so the browser BYOK path stays the only way to inference. The app does not fail without it — with no credential configured the same three agents run deterministically from the Wasm plan and the badge reads `deterministic · no credential`.
+The proxy is stateless: without `UPSTREAM_KEY` it answers `503` on `/api/chat`, so a visitor's BYOK key is the only path to inference. The app does not fail without it — with no credential configured the same three agents run deterministically from the Wasm plan and the badge reads `deterministic · no credential`.
+
+### Containers and deployment
+
+```bash
+./scripts/run_local_proxy.sh --wait      # :8080 with Lambda caps, blocks until healthy
+VERIFY_CONTAINERS=1 ./scripts/verify.sh  # build both images, assert the boundary, check the YAML
+sam build --template deploy/template.yaml && sam deploy --guided
+```
+
+`deploy/Dockerfile.backend` (dev) and `deploy/Dockerfile.lambda` (prod) copy only `backend/cmd/server` and `backend/internal/proxy`, so the Wasm engine is not in the image at all: a stray import into `cmd/server` fails the image build instead of quietly linking the planner into Lambda. `scripts/check_image.sh` asserts the built image carries `/server` and none of `.wasm`, `wasm_exec.js`, `go.mod`, `node_modules`, or `internal/`.
+
+`deploy/docker-compose.yml` adds a healthcheck that runs `/server -healthcheck` — distroless has no shell and no curl — which is what `--wait` and CI rely on. The proxy also fails fast at boot: `ALLOWED_ORIGINS=*` stops the container with `must list exact origins`, and CI asserts exactly that.
+
+`deploy/template.yaml` deploys the Lambda image behind a Function URL. It sets no function-level CORS on purpose: the Fiber origin guard is the single authority, and two CORS layers would duplicate headers and could answer a preflight the proxy would have refused.
+
+`scripts/check_image.sh` and the compose healthcheck are exercised by `VERIFY_CONTAINERS=1`; plain `./scripts/verify.sh` stays daemon-free.
 
 ## Browser runtime
 

@@ -1,6 +1,9 @@
 package proxy
 
 import (
+	"encoding/json"
+	"fmt"
+	"net/http"
 	"time"
 
 	"github.com/gofiber/fiber/v2"
@@ -39,6 +42,37 @@ func New(cfg Config) *fiber.App {
 	app.Get("/healthz", healthz(cfg.UpstreamKey))
 	app.Post("/api/chat", chat(client))
 	return app
+}
+
+// Probe is the container readiness check. The image is distroless, so it has no
+// shell and no curl: the binary probes itself and exits, which is what a compose
+// healthcheck or `docker compose up --wait` needs.
+func Probe(port int) error {
+	return ProbeURL(fmt.Sprintf("http://127.0.0.1:%d/healthz", port))
+}
+
+// ProbeURL checks one /healthz endpoint. Split out so the failure path is
+// testable without binding a port.
+func ProbeURL(target string) error {
+	client := &http.Client{Timeout: 2 * time.Second}
+	resp, err := client.Get(target)
+	if err != nil {
+		return fmt.Errorf("healthz: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("healthz: status %d", resp.StatusCode)
+	}
+	var body struct {
+		Status string `json:"status"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+		return fmt.Errorf("healthz: %w", err)
+	}
+	if body.Status != "ok" {
+		return fmt.Errorf("healthz: status %q", body.Status)
+	}
+	return nil
 }
 
 func healthz(key string) fiber.Handler {

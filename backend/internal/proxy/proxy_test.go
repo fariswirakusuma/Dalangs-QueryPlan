@@ -423,6 +423,30 @@ func TestInvalidBodiesAreRejected(t *testing.T) {
 	}
 }
 
+// The healthcheck flag gates `docker compose up --wait`, so both outcomes are
+// pinned: healthy reports nil, an unhealthy probe reports an error.
+func TestProbeURL(t *testing.T) {
+	healthy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, `{"status":"ok","upstream":"unset"}`)
+	}))
+	defer healthy.Close()
+	if err := ProbeURL(healthy.URL + "/healthz"); err != nil {
+		t.Fatalf("healthy probe: %v", err)
+	}
+
+	broken := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer broken.Close()
+	if err := ProbeURL(broken.URL + "/healthz"); err == nil {
+		t.Fatal("want an error for a non-200 healthz")
+	}
+
+	if err := ProbeURL("http://127.0.0.1:1/healthz"); err == nil {
+		t.Fatal("want an error when nothing is listening")
+	}
+}
+
 func TestRateLimitReturns429(t *testing.T) {
 	cfg := testConfig()
 	cfg.RateLimitRPM = 1
