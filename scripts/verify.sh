@@ -17,6 +17,24 @@ else
   skip "no backend/go.mod yet"
 fi
 
+step "artifact separation"
+if [ -f backend/go.mod ]; then
+  server_deps="$(cd backend && go list -deps ./cmd/server)" || server_deps=""
+  for pkg in internal/cost internal/catalog internal/rpc; do
+    if printf '%s\n' "$server_deps" | grep -q "$pkg"; then
+      fail_one "cmd/server must not link $pkg"
+    fi
+  done
+  wasm_deps="$(cd backend && GOOS=js GOARCH=wasm go list -deps ./cmd/wasm)" || wasm_deps=""
+  for pkg in gofiber/fiber net/http; do
+    if printf '%s\n' "$wasm_deps" | grep -q "$pkg"; then
+      fail_one "cmd/wasm must not link $pkg"
+    fi
+  done
+else
+  skip "no backend/go.mod yet"
+fi
+
 step "backend: wasm build (GOOS=js GOARCH=wasm)"
 if [ -f backend/go.mod ] && [ -d backend/cmd/wasm ]; then
   ./scripts/build_wasm.sh >/dev/null || fail_one "wasm build"
