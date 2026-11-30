@@ -1,6 +1,7 @@
 package catalog
 
 import (
+	"errors"
 	"strings"
 	"testing"
 )
@@ -80,5 +81,83 @@ func TestEnsureIndexIsCopyOnWrite(t *testing.T) {
 	}
 	if len(next.Indexes) != 1 || !next.Columns[0].Indexed {
 		t.Fatal("EnsureIndex did not apply")
+	}
+}
+
+func TestParseSQLQuotedAndSpacedIdentifiers(t *testing.T) {
+	src := `
+CREATE TABLE "order items" (
+  "id" BIGINT PRIMARY KEY,
+  "total amount" NUMERIC(10,2) NOT NULL,
+  [line no] INT
+);
+CREATE INDEX "idx order items total" ON "order items" ("total amount");
+`
+	cat, err := Parse("sql", "", []byte(src))
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	tbl, ok := cat.Table("order items")
+	if !ok {
+		t.Fatalf("quoted table name not parsed, got %+v", cat.Tables)
+	}
+	if len(tbl.Columns) != 3 {
+		t.Fatalf("want 3 columns, got %d (%+v)", len(tbl.Columns), tbl.Columns)
+	}
+	if _, ok := tbl.Column("total amount"); !ok {
+		t.Fatalf("spaced column lost: %+v", tbl.Columns)
+	}
+	if _, ok := tbl.Column("line no"); !ok {
+		t.Fatalf("bracketed column lost: %+v", tbl.Columns)
+	}
+	found := false
+	for _, idx := range tbl.Indexes {
+		if idx.Name == "idx order items total" && len(idx.Columns) == 1 && idx.Columns[0] == "total amount" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("index on a spaced column not parsed: %+v", tbl.Indexes)
+	}
+}
+
+func TestParseSQLDecimalAndComments(t *testing.T) {
+	src := `
+-- leading comment with comma, and (parens)
+CREATE TABLE invoices ( /* inline */ id BIGINT, amount DECIMAL(10,2), note VARCHAR(80) );
+`
+	cat, err := Parse("sql", "", []byte(src))
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	if got := len(cat.Tables[0].Columns); got != 3 {
+		t.Fatalf("DECIMAL(10,2) split wrongly: want 3 columns, got %d", got)
+	}
+}
+
+func TestParseCSVRejectsUnclosedQuote(t *testing.T) {
+	if _, err := Parse("csv", "t", []byte("a,b\n1,\"unclosed\n")); !errors.Is(err, ErrCSVBroken) {
+		t.Fatalf("want ErrCSVBroken for an unterminated quote, got %v", err)
+	}
+}
+
+func TestParseCSVRejectsRaggedRows(t *testing.T) {
+	_, err := Parse("csv", "t", []byte("a,b\n1,2,3\n"))
+	if !errors.Is(err, ErrCSVRagged) {
+		t.Fatalf("want ErrCSVRagged for extra fields, got %v", err)
+	}
+}
+
+func TestParseCSVAllowsShortRowsAndStripsBOM(t *testing.T) {
+	cat, err := Parse("csv", "t", []byte("\xef\xbb\xbfa,b,c\n1,2\n"))
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	tbl := cat.Tables[0]
+	if tbl.Columns[0].Name != "a" {
+		t.Fatalf("BOM leaked into the first column: %q", tbl.Columns[0].Name)
+	}
+	if tbl.Rows != 1 {
+		t.Fatalf("want 1 row, got %d", tbl.Rows)
 	}
 }

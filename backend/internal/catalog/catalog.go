@@ -14,8 +14,11 @@ type Column struct {
 	Indexed  bool   `json:"indexed"`
 }
 
+// Index belongs to the table it is nested under. Table is only set when an
+// index is proposed across tables (what-if on a join key).
 type Index struct {
 	Name    string   `json:"name"`
+	Table   string   `json:"table,omitempty"`
 	Columns []string `json:"columns"`
 	Unique  bool     `json:"unique"`
 }

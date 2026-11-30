@@ -16,14 +16,20 @@ var (
 	ErrFormat    = errors.New("catalog: unsupported format, want sql or csv")
 	ErrNoTable   = errors.New("catalog: no CREATE TABLE or CSV table name found")
 	ErrCSVBroken = errors.New("catalog: malformed csv")
+	ErrCSVRagged = errors.New("catalog: csv row has more fields than the header")
 )
+
+// identPattern matches a bare, double-quoted, backticked or bracketed
+// identifier. Quoted identifiers may contain spaces.
+const identPattern = `(?:"[^"]+"|` + "`[^`]+`" + `|\[[^\]]+\]|[\w.]+)`
 
 var (
 	blockComment = regexp.MustCompile(`(?s)/\*.*?\*/`)
 	lineComment  = regexp.MustCompile(`(?m)--.*$`)
-	createTable  = regexp.MustCompile(`(?is)^create\s+table\s+(?:if\s+not\s+exists\s+)?["` + "`" + `]?([\w.]+)["` + "`" + `]?\s*\(`)
-	createIndex  = regexp.MustCompile(`(?is)^create\s+(unique\s+)?index\s+(?:if\s+not\s+exists\s+)?["` + "`" + `]?(\w+)["` + "`" + `]?\s+on\s+["` + "`" + `]?([\w.]+)["` + "`" + `]?\s*\(([^)]*)\)`)
+	createTable  = regexp.MustCompile(`(?is)^create\s+table\s+(?:if\s+not\s+exists\s+)?(` + identPattern + `)\s*\(`)
+	createIndex  = regexp.MustCompile(`(?is)^create\s+(unique\s+)?index\s+(?:if\s+not\s+exists\s+)?(` + identPattern + `)\s+on\s+(` + identPattern + `)\s*\(([^)]*)\)`)
 	constraint   = regexp.MustCompile(`(?is)^(primary|unique|constraint|foreign|check|index|key)\b`)
+	primaryKey   = regexp.MustCompile(`(?is)primary\s+key\s*\(([^)]*)\)`)
 )
 
 // Parse turns a .sql or .csv payload into catalog statistics.
@@ -32,6 +38,7 @@ func Parse(format, table string, content []byte) (Catalog, error) {
 	if len(content) > MaxInputBytes {
 		return Catalog{}, ErrTooLarge
 	}
+	content = bytes.TrimPrefix(content, []byte("\xef\xbb\xbf")) // utf-8 BOM from spreadsheets
 	if len(bytes.TrimSpace(content)) == 0 {
 		return Catalog{}, ErrEmpty
 	}
@@ -53,9 +60,9 @@ func parseSQL(src string) (Catalog, error) {
 		if stmt == "" {
 			continue
 		}
-		if m := createTable.FindStringSubmatch(stmt); m != nil {
-			name := lastPart(m[1])
-			body, ok := parenBody(stmt, createTable.FindStringIndex(stmt)[1]-1)
+		if m := createTable.FindStringSubmatchIndex(stmt); m != nil {
+			name := lastPart(stmt[m[2]:m[3]])
+			body, ok := parenBody(stmt, m[1]-1)
 			if !ok {
 				return Catalog{}, fmt.Errorf("catalog: unterminated CREATE TABLE %s", name)
 			}
@@ -64,10 +71,11 @@ func parseSQL(src string) (Catalog, error) {
 		}
 		if m := createIndex.FindStringSubmatch(stmt); m != nil {
 			tableName := lastPart(m[3])
-			cols := splitTop(m[4], ',')
-			idx := Index{Name: strings.TrimSpace(m[2]), Unique: strings.TrimSpace(m[1]) != ""}
-			for _, col := range cols {
-				idx.Columns = append(idx.Columns, lastPart(strings.TrimSpace(col)))
+			idx := Index{Name: lastPart(m[2]), Unique: strings.TrimSpace(m[1]) != ""}
+			for _, col := range splitTop(m[4], ',') {
+				if name := leadingIdent(col); name != "" {
+					idx.Columns = append(idx.Columns, name)
+				}
 			}
 			if len(idx.Columns) == 0 {
 				continue
@@ -89,24 +97,24 @@ func buildTable(name, body string) Table {
 			continue
 		}
 		if constraint.MatchString(part) {
-			if m := regexp.MustCompile(`(?is)primary\s+key\s*\(([^)]*)\)`).FindStringSubmatch(part); m != nil {
+			if m := primaryKey.FindStringSubmatch(part); m != nil {
 				for _, col := range splitTop(m[1], ',') {
-					col = lastPart(strings.TrimSpace(col))
-					t.Columns = append(t.Columns, Column{Name: col, Distinct: DefaultRows, Indexed: true})
-					t.Indexes = append(t.Indexes, Index{Name: "pk_" + name, Columns: []string{col}, Unique: true})
+					if colName := leadingIdent(col); colName != "" {
+						t.Columns = append(t.Columns, Column{Name: colName, Distinct: DefaultRows, Indexed: true})
+						t.Indexes = append(t.Indexes, Index{Name: "pk_" + name, Columns: []string{colName}, Unique: true})
+					}
 				}
 			}
 			continue
 		}
-		fields := strings.Fields(part)
-		if len(fields) == 0 {
+		columnName := leadingIdent(part)
+		if columnName == "" {
 			continue
 		}
 		inlinePK := strings.Contains(strings.ToLower(part), "primary key")
-		col := Column{Name: lastPart(fields[0]), Distinct: DefaultRows / 10, Indexed: inlinePK}
-		t.Columns = append(t.Columns, col)
+		t.Columns = append(t.Columns, Column{Name: columnName, Distinct: DefaultRows / 10, Indexed: inlinePK})
 		if inlinePK {
-			t.Indexes = append(t.Indexes, Index{Name: "pk_" + name, Columns: []string{col.Name}, Unique: true})
+			t.Indexes = append(t.Indexes, Index{Name: "pk_" + name, Columns: []string{columnName}, Unique: true})
 		}
 	}
 	return t
@@ -127,8 +135,9 @@ func parseCSV(table string, content []byte) (Catalog, error) {
 		return Catalog{}, ErrNoTable
 	}
 	r := csv.NewReader(bytes.NewReader(content))
+	// Strict quoting: an unterminated or bare quote is a contract violation, not data.
 	r.FieldsPerRecord = -1
-	r.LazyQuotes = true
+	r.LazyQuotes = false
 
 	header, err := r.Read()
 	if err != nil {
@@ -147,6 +156,9 @@ func parseCSV(table string, content []byte) (Catalog, error) {
 		if err != nil {
 			return Catalog{}, ErrCSVBroken
 		}
+		if len(rec) > len(header) {
+			return Catalog{}, fmt.Errorf("%w: line %d has %d fields, header has %d", ErrCSVRagged, rows+2, len(rec), len(header))
+		}
 		rows++
 		for i := range seen {
 			if i < len(rec) {
@@ -159,7 +171,7 @@ func parseCSV(table string, content []byte) (Catalog, error) {
 	}
 	t := Table{Name: table, Rows: rows, PageSize: 8192}
 	for i, name := range header {
-		t.Columns = append(t.Columns, Column{Name: strings.TrimSpace(lastPart(name)), Distinct: len(seen[i])})
+		t.Columns = append(t.Columns, Column{Name: lastPart(name), Distinct: len(seen[i])})
 	}
 	return Catalog{Tables: []Table{t}}, nil
 }
@@ -218,6 +230,26 @@ func parenBody(s string, open int) (string, bool) {
 }
 
 func stripSemicolons(s string) string { return strings.TrimRight(s, "; \n\t") }
+
+// leadingIdent reads the identifier that starts a column definition, so
+// `"total amount" NUMERIC(10,2)` yields `total amount`.
+func leadingIdent(s string) string {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return ""
+	}
+	switch s[0] {
+	case '"', '`':
+		if i := strings.IndexByte(s[1:], s[0]); i >= 0 {
+			return s[1 : 1+i]
+		}
+	case '[':
+		if i := strings.IndexByte(s, ']'); i > 0 {
+			return s[1:i]
+		}
+	}
+	return lastPart(strings.Fields(s)[0])
+}
 
 func lastPart(s string) string {
 	s = strings.Trim(s, "`\"[] ")
