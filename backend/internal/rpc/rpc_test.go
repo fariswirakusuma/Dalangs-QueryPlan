@@ -2,7 +2,9 @@ package rpc
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/fariswirakusuma/Dalangs-QueryPlan-Agentic/internal/catalog"
@@ -110,5 +112,45 @@ func TestOversizedCatalogIsRejectedNotBuffered(t *testing.T) {
 	})
 	if !strings.Contains(resp.Error, "512 KiB") {
 		t.Fatalf("want size cap error, got %q", resp.Error)
+	}
+}
+
+// TestHandleHoldsNoSharedState documents why the wasm worker needs no mutex: the
+// engine keeps no package-level mutable state, so a single-threaded worker
+// cannot race. A future shared cache would fail here under -race.
+func TestHandleHoldsNoSharedState(t *testing.T) {
+	const workers = 64
+	var wg sync.WaitGroup
+	failures := make(chan string, workers)
+
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			id := fmt.Sprintf("req-%d", i)
+			payload, err := json.Marshal(map[string]any{
+				"id":     id,
+				"method": MethodParseCatalog,
+				"params": map[string]any{"format": "csv", "table": "t", "content": "a\n1\n2\n"},
+			})
+			if err != nil {
+				failures <- fmt.Sprintf("marshal %s: %v", id, err)
+				return
+			}
+			var resp Response
+			if err := json.Unmarshal([]byte(Handle(string(payload))), &resp); err != nil {
+				failures <- fmt.Sprintf("decode %s: %v", id, err)
+				return
+			}
+			if resp.ID != id || resp.Error != "" {
+				failures <- fmt.Sprintf("%s: id=%q err=%q", id, resp.ID, resp.Error)
+			}
+		}(i)
+	}
+	wg.Wait()
+	close(failures)
+
+	for failure := range failures {
+		t.Error(failure)
 	}
 }
