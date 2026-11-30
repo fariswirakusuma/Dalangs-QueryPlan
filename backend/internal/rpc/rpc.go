@@ -32,7 +32,7 @@ type Request struct {
 	Params json.RawMessage `json:"params,omitempty"`
 }
 
-// Meta carries the metrics static/telemetry.json declares as emitted_by
+// Meta carries the metrics web/static/telemetry.json declares as emitted_by
 // wasm_worker. Emitting them from the module itself is what keeps the published
 // contract and the artifact from drifting apart.
 type Meta struct {

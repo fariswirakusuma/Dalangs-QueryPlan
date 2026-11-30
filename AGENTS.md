@@ -81,8 +81,8 @@ The development agent is split into four subagents under `.opencode/agents/`. Ea
 | Frontend | `.opencode/agents/frontend.md` | SvelteKit UI, Web Worker bridge, accessibility |
 | Backend & Infra | `.opencode/agents/backend-infra.md` | `cmd/server`, `deploy/`, CORS and origin allowlist |
 | Low-Level, Wasm & Security | `.opencode/agents/wasm-security.md` | `cmd/wasm`, `internal/`, telemetry, trust boundaries |
-| Documentation | `.opencode/agents/documentation.md` | `static/`, `contracts/`, README, diagrams |
-| Telemetry | `.opencode/agents/telemetry.md` | `static/telemetry.json`, emission points, telemetry panel |
+| Documentation | `.opencode/agents/documentation.md` | `web/static/`, `contracts/`, README, diagrams |
+| Telemetry | `.opencode/agents/telemetry.md` | `web/static/telemetry.json`, emission points, telemetry panel |
 
 ## 6. Repository Layout
 
@@ -95,16 +95,21 @@ backend/          Go module (go.mod lives here, not at the repo root)
   internal/catalog .sql/.csv parsing, 512 KiB input cap, statistics model
   internal/cost    deterministic plan costs, what-if projection, DDL export
   internal/sqlparse   Lexer -> Scoped AST -> Lowering (SQL text lives only here)
-  internal/contracts contract checks for static/ (runs as `go test`)
-static/           served at the origin root: public contracts, presets, schemas,
-                  telemetry.json, dalangs_cost.wasm, wasm_exec.js (SvelteKit mounts this later)
+  internal/contracts contract checks for web/static/ (runs as `go test`)
+web/              SvelteKit app (Vercel Root Directory)
+  src/lib/wasm    module Web Worker + monotonic-id bridge over dalangs_cost.wasm
+  src/lib/agents  pre-execution validation, consent gate, sly_data, agent loop
+  src/lib/components  catalog/SQL editor, plan view, telemetry panel, dialogs
+  static/         served at the origin root: public contracts, presets, schemas,
+                  telemetry.json, peers/dba-policy, dalangs_cost.wasm, wasm_exec.js
+  vercel.json     CORS for the published contracts + security headers
 contracts/        static contract shared by both sides (OpenAPI for the proxy)
 deploy/           Dockerfile.backend (dev) and Dockerfile.lambda (prod)
-scripts/          build_wasm.sh, run_local_proxy.sh, verify.sh
+scripts/          build_wasm.sh, run_local_proxy.sh, verify.sh, test_wasm.cjs
 assets/           diagrams and figures used in docs
 ```
 
-Go commands run from `backend/`; everything else (scripts, contracts, wasm output) is repo-root relative. The wasm artifact is a build product of `backend/` published from `static/`. No frontend module exists yet. When the SvelteKit app lands it goes in `web/`, and `static/` plus `vercel.json` move once into `web/static/` and `web/vercel.json`; `build_wasm.sh` then writes to `web/static/dalangs_cost.wasm`. Vercel uses `web/` as its Root Directory, so those files stay at the domain root without any copy step.
+Go commands run from `backend/`; everything else (scripts, contracts, wasm output) is repo-root relative. The wasm artifact is a build product of `backend/` published from `web/static/`, which is also the Vercel Root Directory's static root: those files stay at the domain root without a copy step.
 
 ## 7. Dockerfile Placement and Local Limits
 

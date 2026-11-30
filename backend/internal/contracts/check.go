@@ -1,4 +1,4 @@
-// Package contracts validates the published JSON contracts under static/.
+// Package contracts validates the published JSON contracts under web/static/.
 //
 // It lives in Go on purpose: the repo's only runtime languages are Go, JS and
 // bash, so contract checks must not need a Python toolchain in CI or on a
@@ -19,7 +19,7 @@ import (
 	"github.com/fariswirakusuma/Dalangs-QueryPlan-Agentic/internal/rpc"
 )
 
-// coreMetrics must exist in static/telemetry.json: they are the numbers the
+// coreMetrics must exist in web/static/telemetry.json: they are the numbers the
 // competition brief asks the panel to prove.
 var coreMetrics = []string{
 	"wasm_exec_duration_ms",
@@ -84,10 +84,10 @@ type telemetry struct {
 // Check validates every contract under rootDir and returns human-readable
 // problems. An empty result means the contracts are consistent.
 func Check(rootDir string) []string {
-	staticDir := filepath.Join(rootDir, "static")
+	staticDir := filepath.Join(rootDir, "web", "static")
 	var problems []string
 	if _, err := os.Stat(staticDir); err != nil {
-		return []string{"static/: missing"}
+		return []string{"web/static/: missing"}
 	}
 	problems = append(problems, checkManifest(staticDir)...)
 	problems = append(problems, checkNetwork(staticDir)...)
@@ -291,7 +291,7 @@ func checkTelemetry(staticDir string) []string {
 	return append(problems, checkTelemetryBridge(tm)...)
 }
 
-// checkTelemetryBridge keeps static/telemetry.json and rpc.Meta from drifting:
+// checkTelemetryBridge keeps web/static/telemetry.json and rpc.Meta from drifting:
 // every wasm_worker metric must exist on Meta, and a live response must carry a
 // finite, non-negative value for each declared field.
 func checkTelemetryBridge(tm telemetry) []string {
@@ -373,7 +373,7 @@ func checkHygiene(staticDir string) []string {
 		return nil
 	})
 	if err != nil {
-		problems = append(problems, fmt.Sprintf("static/: %v", err))
+		problems = append(problems, fmt.Sprintf("web/static/: %v", err))
 	}
 	return problems
 }

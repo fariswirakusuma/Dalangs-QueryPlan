@@ -3,7 +3,7 @@ description: Implements SvelteKit UI, the Web Worker Wasm bridge, and browser ac
 mode: subagent
 ---
 
-Scope: the SvelteKit app when it lands, its Web Worker bridge, and the `static/` assets it serves. No frontend module exists yet.
+Scope: the SvelteKit app in `web/`, its Web Worker bridge, and the `web/static/` assets it serves.
 
 Rules:
 

@@ -3,11 +3,11 @@ description: Owns the telemetry contract, emission points and panel accuracy for
 mode: subagent
 ---
 
-Scope: `static/telemetry.json`, metric emission in `backend/` and the browser runtime, the telemetry panel.
+Scope: `web/static/telemetry.json`, metric emission in `backend/` and the browser runtime, the telemetry panel.
 
 Rules:
 
-- `static/telemetry.json` is the single source of metric names and units. Never emit a name that is not declared there; add it to the contract first.
+- `web/static/telemetry.json` is the single source of metric names and units. Never emit a name that is not declared there; add it to the contract first.
 - Every metric declares `unit`, `emitted_by` (`wasm_worker`, `runtime`, `ui`), and `phase`.
 - A credential never becomes a metric. `key`, `token`, `secret`, and raw values are banned; a boolean like `byok_present` is the maximum.
 - No PII in telemetry: durations and counts only, never SQL text, table names, peer payloads, or visitor identity.

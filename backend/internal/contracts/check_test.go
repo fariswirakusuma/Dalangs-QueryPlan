@@ -28,14 +28,14 @@ func TestCheckCatchesBrokenContracts(t *testing.T) {
 		}
 	}
 
-	write("static/agent-manifest.json", `{
+	write("web/static/agent-manifest.json", `{
 		"manifest_version": "1.0",
 		"network": {"front_agent": "a"},
 		"execution": {},
 		"peers": [],
 		"cors": {"access_control_allow_origin": "https://example.test"}
 	}`)
-	write("static/dalangs_network.json", `{
+	write("web/static/dalangs_network.json", `{
 		"front_agent": "missing_agent",
 		"agents": [
 			{"name": "dup"}, {"name": "dup"},
@@ -44,21 +44,21 @@ func TestCheckCatchesBrokenContracts(t *testing.T) {
 		"tools": [],
 		"resolution": {"includes": ["../shared.conf"]}
 	}`)
-	write("static/presets/bad.json", `{"tables": [
+	write("web/static/presets/bad.json", `{"tables": [
 		{"name": "empty", "rows": 0, "columns": []},
 		{"name": "skewed", "rows": 100, "pageSize": 8192, "columns": [
 			{"name": "a", "distinct": 0},
 			{"name": "b", "distinct": 500}
 		], "indexes": [{"name": "idx_x", "columns": ["missing"]}]}
 	]}`)
-	write("static/telemetry.json", `{
+	write("web/static/telemetry.json", `{
 		"rules": {},
 		"metrics": [
 			{"name": "byok_api_key", "unit": "string", "emitted_by": "runtime", "phase": "consent"},
 			{"name": "wasm_gc_total_ms", "unit": "ms", "emitted_by": "wasm_worker", "phase": "local_site_action"}
 		]
 	}`)
-	write("static/leak.json", `{"path": "/home/someone/project"}`)
+	write("web/static/leak.json", `{"path": "/home/someone/project"}`)
 	write("contracts/openapi.yaml", "swagger: 2.0\n")
 
 	got := strings.Join(Check(dir), "\n")
@@ -87,7 +87,7 @@ func TestCheckCatchesBrokenContracts(t *testing.T) {
 
 func TestCheckRejectsMissingStaticDir(t *testing.T) {
 	if problems := Check(t.TempDir()); len(problems) == 0 {
-		t.Fatal("want a problem for a repo without static/")
+		t.Fatal("want a problem for a repo without web/static/")
 	}
 }
 

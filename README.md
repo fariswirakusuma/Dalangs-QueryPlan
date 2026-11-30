@@ -11,11 +11,26 @@ Source: [`assets/drawio/Architecture.drawio`](assets/drawio/Architecture.drawio)
 ## Development
 
 ```bash
-./scripts/verify.sh          # full gate: go vet/test, wasm build, contracts, npm check
-./scripts/build_wasm.sh      # static/dalangs_cost.wasm + wasm_exec.js
+./scripts/verify.sh          # full gate: go vet/test, wasm build, contracts, web tests, svelte-check, static build
+./scripts/build_wasm.sh      # web/static/dalangs_cost.wasm + wasm_exec.js
 node scripts/test_wasm.cjs    # execute the artifact outside the browser
 ./scripts/run_local_proxy.sh # compose: :8080 with Lambda caps (256 MB, 0.25 vCPU, read-only)
+(cd web && npm install && npm run dev)   # http://localhost:5173, /api proxied to :8080
 (cd backend && go test ./internal/...)
 ```
 
-The proxy is stateless: without `UPSTREAM_KEY` it answers `503` on `/api/chat` so the browser BYOK path stays the only way to inference.
+The proxy is stateless: without `UPSTREAM_KEY` it answers `503` on `/api/chat` so the browser BYOK path stays the only way to inference. The app does not fail without it — with no credential configured the same three agents run deterministically from the Wasm plan and the badge reads `deterministic · no credential`.
+
+## Browser runtime
+
+Three layers, each with a contract of its own:
+
+| Layer | Where | What it guarantees |
+| --- | --- | --- |
+| Wasm bridge | `web/src/lib/wasm/` | The module runs in a module Web Worker. Every request carries a monotonic id and a response older than the latest id is dropped; `ready()` resolves only after `dalangsCall` exists, so the first call is not charged for module boot. |
+| Agent runtime | `web/src/lib/agents/` | Network validation, input/output JSON Schema checks, a bounded loop (`max_turns`, `max_agent_invocations`, `max_delegation_depth`, `max_remote_calls`), `AbortController` cancellation, `sly_data` deny-by-default, and `unknown_outcome` for a dispatched call that times out — never auto-retried. |
+| UI | `web/src/routes/`, `web/src/lib/components/` | Catalog/SQL editor, before/after plan, agent trace, consent dialog that shows target and arguments, and a telemetry panel that renders exactly what `web/static/telemetry.json` declares. |
+
+The BYOK key lives in a page variable only: it is never written to storage, `sly_data`, or telemetry, is sent only to the visitor's own endpoint, and is wiped on unload. The default router never receives it.
+
+`web/static/` is the Vercel Root Directory's static root, so `/agent-manifest.json`, `/dalangs_network.json`, `/telemetry.json`, `/presets/`, `/schemas/`, `/peers/`, `/dalangs_cost.wasm`, and `/wasm_exec.js` are served at the domain root next to the app.

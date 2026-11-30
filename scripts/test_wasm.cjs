@@ -12,8 +12,8 @@ const fs = require("fs");
 const path = require("path");
 
 const root = path.resolve(__dirname, "..");
-const wasmPath = process.argv[2] || path.join(root, "static", "dalangs_cost.wasm");
-const execPath = path.join(root, "static", "wasm_exec.js");
+const wasmPath = process.argv[2] || path.join(root, "web", "static", "dalangs_cost.wasm");
+const execPath = path.join(root, "web", "static", "wasm_exec.js");
 
 let failures = 0;
 function check(name, ok, detail) {

@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Builds the deterministic cost engine for the browser and refreshes the Go
 # wasm_exec.js shim that must match the Go version used here.
-# Output lands in static/, the directory served at the origin root.
+# Output lands in web/static/, which SvelteKit serves at the origin root.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-out="static/dalangs_cost.wasm"
-mkdir -p static
+out="web/static/dalangs_cost.wasm"
+mkdir -p web/static
 
 (cd backend && CGO_ENABLED=0 GOOS=js GOARCH=wasm go build -trimpath -ldflags="-s -w" -o "../$out" ./cmd/wasm)
 
@@ -18,6 +18,6 @@ if [ -z "$exec_js" ]; then
   echo "build_wasm: wasm_exec.js not found in GOROOT" >&2
   exit 1
 fi
-cp "$exec_js" static/wasm_exec.js
+cp "$exec_js" web/static/wasm_exec.js
 
-ls -lh "$out" static/wasm_exec.js
+ls -lh "$out" web/static/wasm_exec.js

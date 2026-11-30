@@ -1,0 +1,49 @@
+{
+  "manifest_version": "1.0",
+  "spec_profile": "worldwide-agentic-web-mvp/0.3",
+  "network": {
+    "id": "dalangs.dba-policy.demo",
+    "display_name": "DBA Policy Peer (same-origin demo fallback)",
+    "description": "Read-only policy opinion for an execution plan. Served from the same origin only when the cross-origin peer host is unreachable, so the consent and sly_data flow stay demonstrable offline.",
+    "front_agent": "dba_policy_peer",
+    "origin": "https://dalangs-queryplan-agentic.vercel.app",
+    "manifest_url": "/peers/dba-policy/agent-manifest.json",
+    "network_definition": "/peers/dba-policy/agent-manifest.json"
+  },
+  "execution": {
+    "surface": "browser",
+    "runtime": "js-agent-runtime",
+    "agent_invocation": "in-browser",
+    "validation": { "mode": "json_schema", "when": "pre_execution" },
+    "limits": {
+      "max_delegation_depth": 1,
+      "max_agent_invocations": 2,
+      "max_turns": 2,
+      "max_remote_calls": 1,
+      "max_payload_bytes": 524288
+    },
+    "local_site_actions": []
+  },
+  "inference": {
+    "default_router": null,
+    "protocol": "https_sse",
+    "byok": { "supported": false, "credential_storage": "none" }
+  },
+  "sly_data": {
+    "policy": "deny_by_default",
+    "accepts": ["query_text", "plan_summary"],
+    "rejects": ["catalog_stats", "byok_key", "authorization"]
+  },
+  "policy": {
+    "read_only": true,
+    "mutates_state": false,
+    "verdicts": ["keep", "add_index", "rewrite_join"],
+    "note": "This peer never writes. A timed-out call is reported as unknown_outcome and is not retried."
+  },
+  "consent": {
+    "mcp_discovery": "explicit",
+    "peer_network_load": "explicit",
+    "write_local_site_action": "explicit_with_arguments_shown"
+  },
+  "peers": []
+}

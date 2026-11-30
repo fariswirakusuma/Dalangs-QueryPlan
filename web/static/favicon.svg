@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" role="img" aria-label="Dalangs QueryPlan">
+	<rect width="32" height="32" rx="8" fill="#0b0c0f" />
+	<circle cx="16" cy="16" r="9" fill="none" stroke="#c8f56a" stroke-width="2" />
+	<path d="M16 7a9 9 0 0 1 0 18z" fill="#c8f56a" />
+</svg>
