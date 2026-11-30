@@ -8,12 +8,72 @@
  * the containers runner).
  *
  *   MOCK_PORT=18098 node scripts/mock_sse.cjs
+ *   MOCK_MODE=orchestrator MOCK_PORT=18098 node scripts/mock_sse.cjs
+ *
+ * MOCK_MODE=orchestrator answers like the front agent: turn one asks for the
+ * run_cost_model tool, turn two (the request already carries a tool result)
+ * returns the JSON object the orchestrator's output schema requires. That makes
+ * the inference path provable end to end without a provider key.
  */
 "use strict";
 
 const http = require("node:http");
 
 const port = Number(process.env.MOCK_PORT || 18098);
+const orchestrate = process.env.MOCK_MODE === "orchestrator";
+
+const TOOL_CALL = {
+	choices: [
+		{
+			delta: {
+				tool_calls: [
+					{
+						index: 0,
+						id: "call_stub_1",
+						function: {
+							name: "run_cost_model",
+							arguments: JSON.stringify({
+								id: "stub-1",
+								method: "computePlan",
+								params: {
+									sql: "SELECT * FROM orders WHERE total_cents = 4999",
+									catalog: {
+										tables: [
+											{
+												name: "orders",
+												rows: 5000000,
+												pageSize: 8192,
+												columns: [
+													{ name: "id", distinct: 5000000 },
+													{ name: "total_cents", distinct: 900000 }
+												],
+												indexes: [{ name: "pk_orders", columns: ["id"] }]
+											}
+										]
+									}
+								}
+							})
+						}
+					}
+				]
+			}
+		}
+	]
+};
+
+const FINAL_ANSWER = {
+	choices: [
+		{
+			delta: {
+				content: JSON.stringify({
+					plan_summary: "stub router: index scan projected on orders",
+					recommendations: ["stub router: the tool result is the only source of cost numbers"],
+					export_sql: "-- stub router\n"
+				})
+			}
+		}
+	]
+};
 
 const server = http.createServer((req, res) => {
 	if (req.method === "GET" && req.url === "/__ready") {
@@ -27,21 +87,36 @@ const server = http.createServer((req, res) => {
 		return;
 	}
 
-	// The request body is irrelevant to this test: drain it so the connection
-	// is not reset while the proxy is still writing.
-	req.resume();
+	const chunks = [];
+	req.on("data", (chunk) => chunks.push(chunk));
 	req.on("end", () => {
 		res.writeHead(200, {
 			"Content-Type": "text/event-stream",
 			"Cache-Control": "no-store"
 		});
-		for (const frame of [
-			`data: ${JSON.stringify({ choices: [{ delta: { content: "hello" } }] })}`,
-			`data: ${JSON.stringify({ choices: [{ delta: { content: " world" } }] })}`,
-			"data: [DONE]"
-		]) {
-			res.write(`${frame}\n\n`);
+
+		let frames;
+		if (!orchestrate) {
+			frames = [
+				{ choices: [{ delta: { content: "hello" } }] },
+				{ choices: [{ delta: { content: " world" } }] }
+			];
+		} else {
+			// A request that already carries a tool result is the second turn.
+			let hasToolResult = false;
+			try {
+				const body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+				hasToolResult = (body.messages ?? []).some((message) => message.role === "tool");
+			} catch {
+				hasToolResult = false;
+			}
+			frames = [hasToolResult ? FINAL_ANSWER : TOOL_CALL];
 		}
+
+		for (const frame of frames) {
+			res.write(`data: ${JSON.stringify(frame)}\n\n`);
+		}
+		res.write("data: [DONE]\n\n");
 		res.end();
 	});
 });

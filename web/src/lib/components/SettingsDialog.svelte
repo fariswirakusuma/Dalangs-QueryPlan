@@ -42,10 +42,11 @@
 					<label for="router-endpoint">Router endpoint</label>
 					<input id="router-endpoint" bind:value={form.routerEndpoint} />
 				</div>
-				<div>
-					<label for="router-model">Model</label>
-					<input id="router-model" bind:value={form.routerModel} />
-				</div>
+				<p class="small muted" style="margin: 0">
+					The model is chosen by the proxy (<code>UPSTREAM_MODEL</code>) so a visitor cannot point the server key at an
+					arbitrary model. Save probes <code>/healthz</code>; if the proxy holds no key it reports
+					<code>upstream: unset</code> and the app stays in deterministic mode.
+				</p>
 			{:else}
 				<div>
 					<label for="byok-endpoint">OpenAI-compatible endpoint</label>

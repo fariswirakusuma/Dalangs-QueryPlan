@@ -415,6 +415,7 @@ func TestInvalidBodiesAreRejected(t *testing.T) {
 		"unknown field":     `{"messages":[{"role":"user","content":"x"}],"model":"gpt"}`,
 		"temperature":       `{"messages":[{"role":"user","content":"x"}],"temperature":9}`,
 		"too many messages": `{"messages":[` + strings.Repeat(`{"role":"user","content":"x"},`, 65) + `{"role":"user","content":"x"}]}`,
+		"tool without id":   `{"messages":[{"role":"tool","content":"{}"}]}`,
 	}
 	for name, body := range cases {
 		resp, payload := call(t, app, http.MethodPost, "/api/chat", body, map[string]string{"Origin": testOrigin})

@@ -117,6 +117,7 @@ step "browser e2e"
 # Opt-in like the others: needs docker for the stack plus a Playwright Chromium.
 if [ "${VERIFY_E2E:-0}" = "1" ] && [ -d web/node_modules ]; then
   ./scripts/e2e.sh || fail_one "browser e2e"
+  ./scripts/e2e-inference.sh || fail_one "inference e2e"
 else
   skip "set VERIFY_E2E=1 (needs docker + the Playwright browser)"
 fi

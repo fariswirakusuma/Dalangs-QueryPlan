@@ -90,6 +90,12 @@ jobs:
       - name: Browser end-to-end
         run: ./scripts/e2e.sh
 
+      # Inference mode is a separate stack: the proxy is pointed at a two-turn
+      # stub so the model path (tool call -> worker -> JSON answer) is proven
+      # without a provider key.
+      - name: Inference path against a stub router
+        run: ./scripts/e2e-inference.sh
+
       - uses: actions/upload-artifact@v4
         if: failure()
         with:

@@ -70,8 +70,16 @@ paths:
                     required: [role, content]
                     additionalProperties: false
                     properties:
-                      role: { type: string, enum: [system, user, assistant] }
-                      content: { type: string, minLength: 1, maxLength: 524288 }
+                      role: { type: string, enum: [system, user, assistant, tool] }
+                      # An assistant turn that only requests tools may send "".
+                      content: { type: string, maxLength: 524288 }
+                      tool_call_id:
+                        type: string
+                        description: Required when role is tool
+                      tool_calls:
+                        type: array
+                        items: { type: object }
+                        description: Forwarded verbatim from the model
                 tools:
                   description: OpenAI-compatible tool definitions, forwarded verbatim
                   type: array

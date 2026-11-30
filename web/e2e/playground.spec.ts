@@ -1,4 +1,5 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test } from '@playwright/test';
+import { panel, ready, runPlan } from './support';
 
 // End-to-end coverage of the published app: the contracts load and validate,
 // the Wasm module runs in its worker, a plan is projected, a catalog is parsed,
@@ -6,23 +7,6 @@ import { expect, test, type Page } from '@playwright/test';
 //
 // Everything here crosses real HTTP against the built image; unit tests already
 // cover the runtime in isolation.
-
-/** Waits until the app has loaded the network and the worker is usable. */
-async function ready(page: Page) {
-	await page.goto('/');
-	await expect(page.getByText('network validated')).toBeVisible();
-	await expect(page.getByRole('button', { name: 'Run plan' })).toBeEnabled();
-}
-
-// Match on the panel heading, not on any text: "Run a query…" in the plan panel
-// would otherwise collide with the Query panel.
-const panel = (page: Page, heading: string) =>
-	page.locator('section.panel').filter({ has: page.getByRole('heading', { name: heading, exact: true }) });
-
-async function runPlan(page: Page) {
-	await page.getByRole('button', { name: 'Run plan' }).click();
-	await expect(page.getByRole('button', { name: 'Cancel' })).toHaveCount(0);
-}
 
 test('loads the published network and reports the inference mode', async ({ page }) => {
 	await ready(page);

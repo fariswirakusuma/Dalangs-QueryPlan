@@ -39,4 +39,5 @@ fi
 
 echo "e2e: $base"
 cd web
-DALANGS_E2E_BASE="$base" exec npx playwright test "$@"
+# No `exec`: replacing the shell would skip the EXIT trap and leak the stack.
+DALANGS_E2E_BASE="$base" npx playwright test "$@"

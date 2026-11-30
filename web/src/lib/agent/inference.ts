@@ -31,7 +31,8 @@ export type InferenceMode = 'router' | 'byok';
 export interface InferenceConfig {
 	mode: InferenceMode;
 	endpoint: string;
-	model: string;
+	/** BYOK only: the default router owns its upstream model. */
+	model?: string;
 	key?: string;
 }
 
@@ -39,7 +40,6 @@ export interface InferenceConfig {
 export interface InferenceSettings {
 	mode: InferenceMode;
 	routerEndpoint: string;
-	routerModel: string;
 	byokEndpoint: string;
 	byokModel: string;
 	byokKey: string;

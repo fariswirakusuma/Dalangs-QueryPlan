@@ -71,6 +71,9 @@ Judges evaluate **technical conformance to the Worldwide Agentic Web MVP (Profil
      - Browser end-to-end (`VERIFY_E2E=1`, always in CI): the built image loads the
        published network, computes a plan in the Wasm worker, parses DDL, and the
        consent gate blocks a cross-origin peer call.
+     - Inference end-to-end (`VERIFY_E2E=1`, always in CI): with the proxy pointed at
+       `scripts/mock_sse.cjs`, a model turn requests `run_cost_model`, the worker runs
+       it, and the returned JSON must pass the orchestrator output schema.
 3. **Preserve Contract Consistency:**
    - Do not arbitrarily rename JSON schema fields, `sly_data` rules, or consent dialog behaviors without updating the spec validator and corresponding tests.
 

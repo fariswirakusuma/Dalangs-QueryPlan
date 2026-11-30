@@ -37,6 +37,9 @@ services:
       UPSTREAM_KEY: ${UPSTREAM_KEY:-}
       RATE_LIMIT_RPM: ${RATE_LIMIT_RPM:-30}
       MAX_BODY_BYTES: ${MAX_BODY_BYTES:-1048576}
+    # Lets a local stub (scripts/mock_sse.cjs) stand in for the provider.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     healthcheck:
       test: ["CMD", "/server", "-healthcheck"]
       interval: 5s

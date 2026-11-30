@@ -45,6 +45,8 @@ sam build --template deploy/template.yaml && sam deploy --guided
 
 `scripts/e2e.sh` drives Chromium against the built image (Playwright): it checks that the published network validates, that a plan is computed in the Wasm worker and projected to an index, that DDL parses into a new catalog, that an out-of-catalog query reports a source position, and that denying consent leaves the peer call refused. Run it alone, or through `VERIFY_E2E=1 ./scripts/verify.sh`; CI always runs it against the composed stack.
 
+`scripts/e2e-inference.sh` proves the inference path without a provider key: it points the proxy at `scripts/mock_sse.cjs` in orchestrator mode, so the model turn requests `run_cost_model`, the browser executes it in the worker, and the second turn's JSON must pass the orchestrator's output schema. That is the guard for the `/inference` dialog being real rather than decorative.
+
 `scripts/check_image.sh`, the smoke guard, the browser E2E, and the compose healthcheck are exercised by `VERIFY_CONTAINERS=1` / `VERIFY_E2E=1`; plain `./scripts/verify.sh` stays daemon-free.
 
 ## Browser runtime

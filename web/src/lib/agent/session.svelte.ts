@@ -33,7 +33,6 @@ const apiBase = (import.meta.env.VITE_API_BASE ?? '').replace(/\/$/, '');
 const DEFAULT_SETTINGS: InferenceSettings = {
 	mode: 'router',
 	routerEndpoint: `${apiBase}/api/chat`,
-	routerModel: 'gpt-4o-mini',
 	byokEndpoint: 'https://api.openai.com/v1/chat/completions',
 	byokModel: 'gpt-4o-mini',
 	byokKey: ''
@@ -56,7 +55,6 @@ export class PlaygroundSession {
 	mcpNote = $state('');
 	settings = $state<InferenceSettings>({ ...DEFAULT_SETTINGS });
 	inferenceTarget = $state<InferenceTarget>('none');
-	modelLabel = $state('');
 
 	#bridge?: WasmBridge;
 	#telemetry?: Telemetry;
@@ -215,7 +213,6 @@ export class PlaygroundSession {
 			inference,
 			peerFallback: peer ? `/peers/${peer.id}/agent-manifest.json` : undefined
 		});
-		this.modelLabel = inference ? (inference.model ?? '') : '';
 	}
 
 	#inferenceConfig(): InferenceConfig | null {
@@ -229,7 +226,7 @@ export class PlaygroundSession {
 			};
 		}
 		if (this.inferenceTarget === 'none') return null;
-		return { mode: 'router', endpoint: this.settings.routerEndpoint, model: this.settings.routerModel };
+		return { mode: 'router', endpoint: this.settings.routerEndpoint };
 	}
 
 	/** The router answers /healthz with upstream=configured when it holds a key. */

@@ -345,8 +345,6 @@ export class AgentRuntime {
 					sql: ctx.input.query,
 					...(ctx.input.candidates ? { candidates: ctx.input.candidates } : {})
 				});
-				ctx.plan = plan;
-
 				const detector = this.#agent('plan_detector');
 				const projector = this.#agent('index_projector');
 
@@ -477,6 +475,10 @@ export class AgentRuntime {
 		if (!call.result || typeof call.result !== 'object') {
 			throw new Error('run_cost_model returned no result');
 		}
+		// Both paths converge here: the deterministic orchestrator and a model
+		// that requested the tool. Recording it in one place is why run() can
+		// require a plan without caring which mode produced it.
+		ctx.plan = call.result;
 		return call.result;
 	}
 

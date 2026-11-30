@@ -27,9 +27,14 @@ type chatRequest struct {
 	MaxTokens   *int              `json:"max_tokens,omitempty"`
 }
 
+// message mirrors the OpenAI chat shape closely enough to keep a tool-calling
+// loop intact: dropping tool_calls or tool_call_id would make the second turn
+// invalid upstream, which is why they are forwarded rather than stripped.
 type message struct {
-	Role    string `json:"role"`
-	Content string `json:"content"`
+	Role       string            `json:"role"`
+	Content    string            `json:"content"`
+	ToolCallID string            `json:"tool_call_id,omitempty"`
+	ToolCalls  []json.RawMessage `json:"tool_calls,omitempty"`
 }
 
 // upstream is the only place that talks to the inference provider. It owns the
@@ -164,10 +169,17 @@ func parseChatRequest(body []byte) (chatRequest, error) {
 	for i, msg := range in.Messages {
 		switch msg.Role {
 		case "system", "user", "assistant":
+		case "tool":
+			// A tool result must say which call it answers, or upstream rejects it.
+			if msg.ToolCallID == "" {
+				return chatRequest{}, fmt.Errorf("messages[%d] with role tool needs tool_call_id", i)
+			}
 		default:
-			return chatRequest{}, fmt.Errorf("messages[%d].role must be system, user, or assistant", i)
+			return chatRequest{}, fmt.Errorf("messages[%d].role must be system, user, assistant, or tool", i)
 		}
-		if msg.Content == "" {
+		// An assistant turn that only requests tools legitimately carries empty
+		// content; every other role must say something.
+		if msg.Content == "" && !(msg.Role == "assistant" && len(msg.ToolCalls) > 0) {
 			return chatRequest{}, fmt.Errorf("messages[%d].content is empty", i)
 		}
 		if len(msg.Content) > MaxMessageChars {
