@@ -43,13 +43,13 @@ func TestIndexScanWinsOnSelectiveFilter(t *testing.T) {
 func TestJoinStrategyFollowsSize(t *testing.T) {
 	bigLeft := SeqScan(bigTable("orders", 1_000_000, false), 1)
 	bigRight := SeqScan(bigTable("customers", 500_000, false), 1)
-	if got := Join(bigLeft, bigRight); got.Op != "HashJoin" {
+	if got := Join(bigLeft, bigRight, 0.1); got.Op != "HashJoin" {
 		t.Fatalf("large/large should hash join, got %s", got.Op)
 	}
 
 	smallLeft := SeqScan(bigTable("lookup", 10, false), 1)
 	smallRight := SeqScan(bigTable("codes", 8, false), 1)
-	if got := Join(smallLeft, smallRight); got.Op != "NestedLoop" {
+	if got := Join(smallLeft, smallRight, 0.1); got.Op != "NestedLoop" {
 		t.Fatalf("tiny/tiny should nested loop, got %s", got.Op)
 	}
 }
@@ -106,5 +106,67 @@ func TestIndexDDL(t *testing.T) {
 	tbl := catalog.Table{Name: "orders"}
 	if got := IndexDDL(tbl, catalog.Index{Name: "idx_a", Columns: []string{"a", "b"}}); got != "CREATE INDEX idx_a ON orders (a, b);" {
 		t.Fatalf("unexpected DDL: %s", got)
+	}
+}
+
+func TestJoinOutputFollowsJoinSelectivity(t *testing.T) {
+	left := SeqScan(bigTable("orders", 1_000_000, false), 0.01)
+	right := SeqScan(bigTable("customers", 500_000, false), 0.01)
+
+	wide := Join(left, right, 0.5)
+	narrow := Join(left, right, 0.001)
+	if wide.Rows <= narrow.Rows {
+		t.Fatalf("join selectivity ignored: wide=%0.f narrow=%0.f", wide.Rows, narrow.Rows)
+	}
+	if wide.Op != narrow.Op {
+		t.Fatalf("cost should not depend on selectivity, only rows: %s vs %s", wide.Op, narrow.Op)
+	}
+}
+
+func TestSuggestIndexesCoversFilterAndJoinKey(t *testing.T) {
+	cat := catalog.Catalog{Tables: []catalog.Table{
+		bigTable("orders", 1_000_000, false),
+		bigTable("customers", 500_000, false),
+	}}
+	q := Query{Table: "orders", FilterColumn: "customer_id", JoinTable: "customers", JoinColumn: "created_at"}
+
+	suggestions := SuggestIndexes(cat, q)
+	if len(suggestions) != 2 {
+		t.Fatalf("want filter and join-key suggestions, got %+v", suggestions)
+	}
+	byTable := map[string]string{}
+	for _, idx := range suggestions {
+		if len(idx.Columns) != 1 {
+			t.Fatalf("composite index suggested, keep it single-column: %+v", idx)
+		}
+		byTable[idx.Table] = idx.Columns[0]
+	}
+	if byTable["orders"] != "customer_id" || byTable["customers"] != "created_at" {
+		t.Fatalf("suggestions attributed to the wrong tables: %+v", byTable)
+	}
+}
+
+func TestProjectAppliesJoinKeyIndexToItsOwnTable(t *testing.T) {
+	cat := catalog.Catalog{Tables: []catalog.Table{
+		bigTable("orders", 1_000_000, false),
+		bigTable("customers", 500_000, false),
+	}}
+	q := Query{
+		Table: "orders", FilterColumn: "customer_id", Selectivity: 0.4,
+		JoinTable: "customers", JoinColumn: "created_at", JoinSelectivity: 0.001,
+	}
+	res, err := Project(cat, q, nil)
+	if err != nil {
+		t.Fatalf("project: %v", err)
+	}
+	if len(res.Recommended) != 1 {
+		t.Fatalf("want exactly one winning index, got %+v", res.Recommended)
+	}
+	winner := res.Recommended[0]
+	if winner.Table != "customers" {
+		t.Fatalf("join-key index should win here, got %+v", winner)
+	}
+	if !strings.Contains(res.ExportSQL, "ON customers (created_at)") {
+		t.Fatalf("DDL must name the join table: %q", res.ExportSQL)
 	}
 }

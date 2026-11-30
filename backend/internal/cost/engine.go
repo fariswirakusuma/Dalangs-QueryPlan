@@ -9,15 +9,20 @@ import (
 	"github.com/fariswirakusuma/Dalangs-QueryPlan-Agentic/internal/catalog"
 )
 
-// Deterministic cost constants. No randomness, no wall clock: the same catalog
-// and query always produce the same plan.
+// Cost constants follow the PostgreSQL planner defaults documented in
+// src/include/optimizer/cost.h (cpu_tuple_cost = 0.01, random_page_cost = 4.0),
+// so an estimate here reads like a PostgreSQL EXPLAIN number rather than an
+// invented score.
 const (
-	CPUPerRow          = 0.01
-	RandomPageCost     = 4.0
-	HashBuildPenalty   = 4.0
-	JoinFanout         = 0.1
-	DefaultSelectivity = 0.01
+	CPUPerRow      = 0.01
+	RandomPageCost = 4.0
 )
+
+// HashBuildPenalty is not from PostgreSQL: it is a fixed startup charge for
+// building the hash table, so a tuple nested loop wins on genuinely tiny inputs.
+const HashBuildPenalty = 4.0
+
+const DefaultSelectivity = 0.01
 
 var ErrUnknownTable = errors.New("cost: table not in catalog")
 
@@ -40,6 +45,7 @@ type Query struct {
 	FilterColumn    string  `json:"filterColumn,omitempty"`
 	Selectivity     float64 `json:"selectivity,omitempty"`
 	JoinTable       string  `json:"joinTable,omitempty"`
+	JoinColumn      string  `json:"joinColumn,omitempty"`
 	JoinSelectivity float64 `json:"joinSelectivity,omitempty"`
 }
 
@@ -95,9 +101,11 @@ func BestScan(t catalog.Table, column string, sel float64) Node {
 	return best
 }
 
-// Join picks between a hash join and a tuple nested loop. The fixed build
-// penalty is what makes the nested loop win on small inputs.
-func Join(left, right Node) Node {
+// Join picks between a hash join and a tuple nested loop and sizes the output
+// with the caller's join selectivity. The fixed build penalty is what makes the
+// nested loop win on small inputs.
+func Join(left, right Node, joinSelectivity float64) Node {
+	sel := selectivity(joinSelectivity)
 	buildSide := math.Min(left.Rows, right.Rows)
 	hash := left.Cost + right.Cost + HashBuildPenalty + (left.Rows+right.Rows+buildSide)*CPUPerRow
 	nested := left.Cost + right.Cost + left.Rows*right.Rows*CPUPerRow
@@ -109,7 +117,7 @@ func Join(left, right Node) Node {
 	return Node{
 		Op:       op,
 		Relation: left.Relation + " ⋈ " + right.Relation,
-		Rows:     math.Max(left.Rows, right.Rows) * JoinFanout,
+		Rows:     math.Max(left.Rows, right.Rows) * sel,
 		Pages:    left.Pages + right.Pages,
 		Cost:     total,
 	}
@@ -127,34 +135,48 @@ func Compute(cat catalog.Catalog, q Query) (Plan, error) {
 		if !ok {
 			return Plan{}, fmt.Errorf("%w: %s", ErrUnknownTable, q.JoinTable)
 		}
-		root = Join(root, BestScan(jt, "", selectivity(q.JoinSelectivity)))
+		joinSel := selectivity(q.JoinSelectivity)
+		root = Join(root, BestScan(jt, q.JoinColumn, joinSel), joinSel)
 	}
 	return Plan{Root: root, Total: root.Cost}, nil
 }
 
-// SuggestIndexes proposes at most one index: on the filtered column, when the
-// current plan has to read the whole table.
+// SuggestIndexes proposes single-column indexes on the filter column and, when
+// a join is present, on the join key. Composite indexes are deliberately out of
+// scope: they would add planning complexity without improving the demo.
 func SuggestIndexes(cat catalog.Catalog, q Query) []catalog.Index {
-	tbl, ok := cat.Table(q.Table)
-	if !ok || q.FilterColumn == "" {
-		return nil
-	}
-	if _, exists := tbl.Column(q.FilterColumn); !exists {
-		return nil
-	}
-	for _, idx := range tbl.Indexes {
-		if len(idx.Columns) > 0 && strings.EqualFold(idx.Columns[0], q.FilterColumn) {
-			return nil
+	var out []catalog.Index
+
+	propose := func(tableName, column string) {
+		if tableName == "" || column == "" {
+			return
 		}
+		tbl, ok := cat.Table(tableName)
+		if !ok {
+			return
+		}
+		if _, ok := tbl.Column(column); !ok {
+			return
+		}
+		for _, idx := range tbl.Indexes {
+			if len(idx.Columns) > 0 && strings.EqualFold(idx.Columns[0], column) {
+				return
+			}
+		}
+		out = append(out, catalog.Index{
+			Name:    "idx_" + tbl.Name + "_" + column,
+			Table:   tbl.Name,
+			Columns: []string{column},
+		})
 	}
-	return []catalog.Index{{
-		Name:    "idx_" + tbl.Name + "_" + q.FilterColumn,
-		Columns: []string{q.FilterColumn},
-	}}
+
+	propose(q.Table, q.FilterColumn)
+	propose(q.JoinTable, q.JoinColumn)
+	return out
 }
 
 // Project is the what-if entry point: recompute the plan with each candidate
-// index and keep the cheapest result.
+// index alone and keep the cheapest result.
 func Project(cat catalog.Catalog, q Query, candidates []catalog.Index) (Result, error) {
 	before, err := Compute(cat, q)
 	if err != nil {
@@ -163,33 +185,42 @@ func Project(cat catalog.Catalog, q Query, candidates []catalog.Index) (Result, 
 	if candidates == nil {
 		candidates = SuggestIndexes(cat, q)
 	}
-	best, bestPlan := before, Plan{}
+
+	best := before
 	var applied []catalog.Index
 	for _, cand := range candidates {
-		tbl, ok := cat.Table(q.Table)
+		tbl, ok := cat.Table(targetTable(cand, q))
 		if !ok {
-			break
+			continue
 		}
 		after, err := Compute(cat.WithTable(tbl.EnsureIndex(cand)), q)
 		if err != nil {
 			return Result{}, err
 		}
 		if after.Total < best.Total {
-			best, bestPlan, applied = after, after, append(applied, cand)
+			best, applied = after, append(applied, cand)
 		}
 	}
+
 	res := Result{Before: before, After: best, Recommended: applied}
-	if bestPlan.Total == 0 {
-		res.After = before
-	}
 	if before.Total > 0 {
 		res.DeltaPercent = (before.Total - best.Total) / before.Total * 100
 	}
 	for _, idx := range applied {
-		tbl, _ := cat.Table(q.Table)
-		res.ExportSQL += IndexDDL(tbl, idx) + "\n"
+		if tbl, ok := cat.Table(targetTable(idx, q)); ok {
+			res.ExportSQL += IndexDDL(tbl, idx) + "\n"
+		}
 	}
 	return res, nil
+}
+
+// targetTable is the table an index belongs to: its own Table when set, else the
+// queried table.
+func targetTable(idx catalog.Index, q Query) string {
+	if idx.Table != "" {
+		return idx.Table
+	}
+	return q.Table
 }
 
 func IndexDDL(t catalog.Table, idx catalog.Index) string {
