@@ -52,7 +52,7 @@ Judges evaluate **technical conformance to the Worldwide Agentic Web MVP (Profil
 - **Language & Compute:** Use **pure Go (`CGO_ENABLED=0`)** for shared packages (`internal/`), WebAssembly modules (`GOOS=js GOARCH=wasm`), and backend proxy (`Go + Fiber` on AWS Lambda Container). **DO NOT** add C/C++, Rust, or distributed consensus protocols such as Raft.
 - **Database:** **DO NOT** use external server databases (PostgreSQL, MySQL, MongoDB) or ORMs such as GORM. Use in-memory catalog structs in Go Wasm, static JSON presets, and local browser storage (`IndexedDB` / JSON export) where needed.
 - **AWS Lambda Role (Go Fiber):** Acts as a *stateless thin proxy* (such as a default LLM router/proxy or lightweight stateless MCP endpoint) behind an origin allowlist and proper CORS policy. Primary simulation and agent orchestration stay in the **browser client**.
-- **Hard artifact boundary (one `go.mod`, two targets):** `cmd/server` must never import `internal/catalog`, `internal/cost`, or `internal/rpc`; `cmd/wasm` must never import Fiber or `net/http`. The proxy is a `GOOS=linux` binary inside the container, the engine is a `GOOS=js GOARCH=wasm` module on the CDN, and `./scripts/verify.sh` asserts both import graphs stay clean.
+- **Hard artifact boundary (one `go.mod`, two targets):** `cmd/server` must never import `internal/catalog`, `internal/cost`, `internal/rpc`, or `internal/sqlparse`; `cmd/wasm` must never import Fiber or `net/http`. The proxy is a `GOOS=linux` binary inside the container, the engine is a `GOOS=js GOARCH=wasm` module on the CDN, and `./scripts/verify.sh` asserts both import graphs stay clean.
 - **Frontend UI (SvelteKit):** Separate presentation components from the browser agent runtime and execute Go Wasm modules inside a **Web Worker** so the UI main thread is not blocked.
 
 ---
@@ -92,6 +92,7 @@ backend/          Go module (go.mod lives here, not at the repo root)
   cmd/wasm        JSON-RPC bridge over the cost engine
   internal/catalog .sql/.csv parsing, 512 KiB input cap, statistics model
   internal/cost    deterministic plan costs, what-if projection, DDL export
+  internal/sqlparse   Lexer -> Scoped AST -> Lowering (SQL text lives only here)
   internal/contracts contract checks for static/ (runs as `go test`)
 static/           served at the origin root: public contracts, presets, schemas,
                   telemetry.json, dalangs_cost.wasm, wasm_exec.js (SvelteKit mounts this later)

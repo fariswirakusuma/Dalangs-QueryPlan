@@ -20,17 +20,10 @@ else
   skip "no backend/go.mod yet"
 fi
 
-step "wasm artifact execution"
-if [ -f static/dalangs_cost.wasm ] && command -v node >/dev/null; then
-  node scripts/test_wasm.cjs || fail_one "wasm artifact execution"
-else
-  skip "no wasm artifact or node"
-fi
-
 step "artifact separation"
 if [ -f backend/go.mod ]; then
   server_deps="$(cd backend && go list -deps ./cmd/server)" || server_deps=""
-  for pkg in internal/cost internal/catalog internal/rpc; do
+  for pkg in internal/cost internal/catalog internal/rpc internal/sqlparse; do
     if printf '%s\n' "$server_deps" | grep -q "$pkg"; then
       fail_one "cmd/server must not link $pkg"
     fi
@@ -45,11 +38,35 @@ else
   skip "no backend/go.mod yet"
 fi
 
+step "toolchain shim"
+if [ -f static/wasm_exec.js ]; then
+  ref=""
+  for candidate in "$(go env GOROOT)/lib/wasm/wasm_exec.js" "$(go env GOROOT)/misc/wasm/wasm_exec.js"; do
+    if [ -f "$candidate" ]; then ref="$candidate"; break; fi
+  done
+  if [ -z "$ref" ]; then
+    skip "wasm_exec.js not found in GOROOT"
+  elif cmp -s static/wasm_exec.js "$ref"; then
+    :
+  else
+    fail_one "static/wasm_exec.js does not match this Go toolchain (run ./scripts/build_wasm.sh)"
+  fi
+else
+  skip "no static/wasm_exec.js yet"
+fi
+
 step "backend: wasm build (GOOS=js GOARCH=wasm)"
 if [ -f backend/go.mod ] && [ -d backend/cmd/wasm ]; then
   ./scripts/build_wasm.sh >/dev/null || fail_one "wasm build"
 else
   skip "no backend/cmd/wasm yet"
+fi
+
+step "wasm artifact execution"
+if [ -f static/dalangs_cost.wasm ] && command -v node >/dev/null; then
+  node scripts/test_wasm.cjs || fail_one "wasm artifact execution"
+else
+  skip "no wasm artifact or node"
 fi
 
 step "public contracts"

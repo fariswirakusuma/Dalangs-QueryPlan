@@ -53,7 +53,10 @@ func TestCheckCatchesBrokenContracts(t *testing.T) {
 	]}`)
 	write("static/telemetry.json", `{
 		"rules": {},
-		"metrics": [{"name": "byok_api_key", "unit": "string", "emitted_by": "runtime", "phase": "consent"}]
+		"metrics": [
+			{"name": "byok_api_key", "unit": "string", "emitted_by": "runtime", "phase": "consent"},
+			{"name": "wasm_gc_total_ms", "unit": "ms", "emitted_by": "wasm_worker", "phase": "local_site_action"}
+		]
 	}`)
 	write("static/leak.json", `{"path": "/home/someone/project"}`)
 	write("contracts/openapi.yaml", "swagger: 2.0\n")
@@ -69,6 +72,7 @@ func TestCheckCatchesBrokenContracts(t *testing.T) {
 		"declares no tools",
 		"no stats",
 		"names a credential",
+		"has no field for it",
 		"missing core metric",
 		"must state the credential rule",
 		"absolute local path leaked",

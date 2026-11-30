@@ -9,11 +9,14 @@ package contracts
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 
 	"github.com/fariswirakusuma/Dalangs-QueryPlan-Agentic/internal/catalog"
+	"github.com/fariswirakusuma/Dalangs-QueryPlan-Agentic/internal/rpc"
 )
 
 // coreMetrics must exist in static/telemetry.json: they are the numbers the
@@ -51,9 +54,9 @@ type agent struct {
 }
 
 type network struct {
-	FrontAgent string   `json:"front_agent"`
-	Agents     []agent  `json:"agents"`
-	Tools      []any    `json:"tools"`
+	FrontAgent string  `json:"front_agent"`
+	Agents     []agent `json:"agents"`
+	Tools      []any   `json:"tools"`
 	Resolution struct {
 		Includes []string `json:"includes"`
 	} `json:"resolution"`
@@ -284,6 +287,54 @@ func checkTelemetry(staticDir string) []string {
 	}
 	if tm.Rules.Credentials == "" {
 		problems = append(problems, "telemetry.json must state the credential rule")
+	}
+	return append(problems, checkTelemetryBridge(tm)...)
+}
+
+// checkTelemetryBridge keeps static/telemetry.json and rpc.Meta from drifting:
+// every wasm_worker metric must exist on Meta, and a live response must carry a
+// finite, non-negative value for each declared field.
+func checkTelemetryBridge(tm telemetry) []string {
+	var problems []string
+
+	declared := map[string]bool{}
+	typ := reflect.TypeOf(rpc.Meta{})
+	for i := 0; i < typ.NumField(); i++ {
+		name := strings.Split(typ.Field(i).Tag.Get("json"), ",")[0]
+		declared[name] = true
+	}
+	for _, metric := range tm.Metrics {
+		if metric.EmittedBy == "wasm_worker" && !declared[metric.Name] {
+			problems = append(problems, fmt.Sprintf(
+				"telemetry.json metric %s is emitted_by wasm_worker but rpc.Meta has no field for it", metric.Name))
+		}
+	}
+
+	probe := rpc.Handle(`{"id":"contract-probe","method":"parseCatalog","params":{"format":"csv","table":"probe","content":"a\n1\n"}}`)
+	var resp rpc.Response
+	if err := json.Unmarshal([]byte(probe), &resp); err != nil {
+		return append(problems, fmt.Sprintf("rpc meta probe: %v", err))
+	}
+	if resp.Meta == nil {
+		return append(problems, "rpc responses carry no meta block")
+	}
+	body, err := json.Marshal(resp.Meta)
+	if err != nil {
+		return append(problems, fmt.Sprintf("rpc meta encode: %v", err))
+	}
+	var values map[string]float64
+	if err := json.Unmarshal(body, &values); err != nil {
+		return append(problems, fmt.Sprintf("rpc meta decode: %v", err))
+	}
+	for name := range declared {
+		value, ok := values[name]
+		if !ok {
+			problems = append(problems, fmt.Sprintf("rpc.Meta field %s is missing from the response", name))
+			continue
+		}
+		if math.IsNaN(value) || math.IsInf(value, 0) || value < 0 {
+			problems = append(problems, fmt.Sprintf("rpc.Meta field %s is not a valid metric: %v", name, value))
+		}
 	}
 	return problems
 }
