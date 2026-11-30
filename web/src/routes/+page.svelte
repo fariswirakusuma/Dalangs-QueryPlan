@@ -2,9 +2,10 @@
 	import { onMount } from 'svelte';
 	import AgentTrace from '#lib/components/AgentTrace.svelte';
 	import CatalogEditor from '#lib/components/CatalogEditor.svelte';
-	import ConsentDialog from '#lib/components/ConsentDialog.svelte';
-	import PlanView from '#lib/components/PlanView.svelte';
+	import ConsentModal from '#lib/components/ConsentModal.svelte';
+	import PlanDiffView from '#lib/components/PlanDiffView.svelte';
 	import SettingsDialog from '#lib/components/SettingsDialog.svelte';
+	import SqlWorkbench from '#lib/components/SqlWorkbench.svelte';
 	import TelemetryPanel from '#lib/components/TelemetryPanel.svelte';
 	import { PlaygroundSession } from '#lib/agent/session.svelte';
 
@@ -25,9 +26,7 @@
 	});
 
 	const runtimeLabel = $derived(
-		session.inferenceTarget === 'none'
-			? 'deterministic · no credential'
-			: `inference · ${session.inferenceTarget}`
+		session.inferenceTarget === 'none' ? 'deterministic · no credential' : `inference · ${session.inferenceTarget}`
 	);
 </script>
 
@@ -45,11 +44,11 @@
 			<span class="mark" aria-hidden="true">◑</span>
 			<div>
 				<h1>Dalangs QueryPlan</h1>
-				<p class="small muted">browser-native multi-agent SQL plan optimizer</p>
+				<p>browser-native multi-agent SQL plan optimizer</p>
 			</div>
 		</div>
-		<div class="row">
-			<span class="tag {session.status === 'ready' ? 'ok' : session.status === 'error' ? 'bad' : ''}">
+		<div class="actions">
+			<span class="tag" class:ok={session.status === 'ready'} class:bad={session.status === 'error'}>
 				{session.status === 'ready' ? 'network validated' : session.status}
 			</span>
 			<span class="tag">{runtimeLabel}</span>
@@ -60,7 +59,7 @@
 
 	{#if session.status === 'error'}
 		<section class="panel">
-			<h2 class="small muted">Fail-closed</h2>
+			<h2 class="panel-title">Fail-closed</h2>
 			<p class="error" role="alert">{session.problem}</p>
 		</section>
 	{:else if session.status === 'loading'}
@@ -69,7 +68,7 @@
 		</section>
 	{:else}
 		<main>
-			<div class="stack">
+			<div class="column">
 				<section class="panel">
 					<div class="panel-head">
 						<h2>Catalog</h2>
@@ -90,49 +89,27 @@
 						<h2>Query</h2>
 						<span class="tag">select · joins · where</span>
 					</div>
-					<label for="sql">SQL is compiled to a plan spec in the Web Worker</label>
-					<textarea id="sql" bind:value={sql} rows="7" spellcheck="false"></textarea>
-					<div class="row" style="margin-top: 0.7rem">
-						<button class="primary" onclick={() => session.run(sql)} disabled={session.running}>Run plan</button>
-						{#if session.running}
-							<button class="ghost" onclick={() => session.cancel()}>Cancel</button>
-						{/if}
-						<button class="ghost" onclick={() => session.askPeer(sql)} disabled={session.running || !session.result}>
-							Ask the peer
-						</button>
-					</div>
-					{#if session.errorText}
-						<p class="error" role="alert">{session.errorText}</p>
-					{/if}
-					{#if session.peerResult}
-						<div class="peer">
-							<span
-								class="tag {session.peerResult.outcome === 'answered'
-									? 'ok'
-									: session.peerResult.outcome === 'unknown_outcome'
-										? 'warn'
-										: 'bad'}"
-							>
-								peer · {session.peerResult.outcome}
-							</span>
-							<span class="small muted">source: {session.peerResult.source}</span>
-							{#if session.peerResult.detail}<p class="small">{session.peerResult.detail}</p>{/if}
-							{#if session.peerResult.body}<pre class="code">{JSON.stringify(session.peerResult.body, null, 2)}</pre>{/if}
-						</div>
-					{/if}
-					{#if session.mcpNote}
-						<p class="small muted">{session.mcpNote}</p>
-					{/if}
+					<SqlWorkbench
+						bind:value={sql}
+						running={session.running}
+						canAsk={Boolean(session.result)}
+						error={session.errorText}
+						peer={session.peerResult}
+						mcpNote={session.mcpNote}
+						onRun={() => session.run(sql)}
+						onCancel={() => session.cancel()}
+						onAsk={() => session.askPeer(sql)}
+					/>
 				</section>
 			</div>
 
-			<div class="stack">
+			<div class="column">
 				<section class="panel">
 					<div class="panel-head">
 						<h2>Estimated plan</h2>
 						{#if session.result}<span class="tag">{session.result.metrics.ms.toFixed(0)} ms</span>{/if}
 					</div>
-					<PlanView result={session.result} />
+					<PlanDiffView result={session.result} />
 				</section>
 
 				<section class="panel">
@@ -159,7 +136,7 @@
 	{/if}
 </div>
 
-<ConsentDialog request={session.consentRequest} onDecide={(decision) => session.decideConsent(decision)} />
+<ConsentModal request={session.consentRequest} onDecide={(decision) => session.decideConsent(decision)} />
 
 {#if settingsOpen}
 	<SettingsDialog
@@ -199,12 +176,14 @@
 	.brand h1 {
 		font-family: var(--serif);
 		font-size: 1.55rem;
-		letter-spacing: -0.02em;
 		font-weight: 500;
+		letter-spacing: -0.02em;
 	}
 
 	.brand p {
 		margin: 0;
+		color: var(--muted);
+		font-size: 12px;
 	}
 
 	.mark {
@@ -218,6 +197,41 @@
 		font-size: 1.1rem;
 	}
 
+	.actions {
+		display: flex;
+		align-items: center;
+		gap: 0.5rem;
+		flex-wrap: wrap;
+	}
+
+	.ghost {
+		background: transparent;
+	}
+
+	.tag {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.35rem;
+		border: 1px solid var(--line-strong);
+		border-radius: 999px;
+		padding: 0.15rem 0.45rem;
+		color: var(--muted);
+		font-family: var(--mono);
+		font-size: 11px;
+		white-space: nowrap;
+	}
+
+	.tag.ok {
+		border-color: rgba(200, 245, 106, 0.45);
+		background: var(--accent-dim);
+		color: var(--accent);
+	}
+
+	.tag.bad {
+		border-color: rgba(255, 107, 107, 0.45);
+		color: var(--bad);
+	}
+
 	main {
 		display: grid;
 		grid-template-columns: minmax(340px, 440px) minmax(0, 1fr);
@@ -225,20 +239,52 @@
 		align-items: start;
 	}
 
+	.column {
+		display: grid;
+		gap: 0.75rem;
+	}
+
+	.panel {
+		border: 1px solid var(--line);
+		border-radius: 10px;
+		background: linear-gradient(180deg, var(--panel), #0f1115);
+		padding: 1rem 1.1rem;
+	}
+
+	.panel-head {
+		display: flex;
+		align-items: baseline;
+		justify-content: space-between;
+		gap: 1rem;
+		margin-bottom: 0.85rem;
+	}
+
+	.panel-head h2,
+	.panel-title {
+		color: var(--muted);
+		font-size: 13px;
+		font-weight: 600;
+		letter-spacing: 0.1em;
+		text-transform: uppercase;
+	}
+
+	.panel-title {
+		margin-bottom: 0.6rem;
+	}
+
 	.telemetry {
 		margin-top: 1rem;
 	}
 
-	.peer {
-		display: grid;
-		gap: 0.4rem;
-		margin-top: 0.8rem;
-		padding-top: 0.8rem;
-		border-top: 1px dashed var(--line);
+	.muted {
+		color: var(--muted);
 	}
 
-	.peer p {
-		margin: 0;
+	.error {
+		color: var(--bad);
+		font-family: var(--mono);
+		font-size: 12px;
+		white-space: pre-wrap;
 	}
 
 	@media (max-width: 980px) {

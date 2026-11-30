@@ -36,62 +36,129 @@
 	}
 </script>
 
-<div class="stack">
-	<div>
-		<label for="preset">Catalog preset</label>
-		<select id="preset" value={presetName} onchange={(event) => onSelectPreset(event.currentTarget.value)}>
-			{#each presets as preset (preset.name)}
-				<option value={preset.name}>{preset.display_name ?? preset.name}</option>
-			{/each}
-			<option value="custom">custom (parsed)</option>
-		</select>
-	</div>
-
-	<div class="scroll-x">
-		<table>
-			<thead>
-				<tr>
-					<th>Table</th>
-					<th class="num">Rows</th>
-					<th class="num">Columns</th>
-					<th class="num">Indexes</th>
-				</tr>
-			</thead>
-			<tbody>
-				{#each catalog.tables as table (table.name)}
-					<tr>
-						<td class="mono">{table.name}</td>
-						<td class="num">{table.rows.toLocaleString('en-US')}</td>
-						<td class="num">{table.columns.length}</td>
-						<td class="num">{table.indexes?.length ?? 0}</td>
-					</tr>
-				{:else}
-					<tr><td colspan="4" class="muted">No tables loaded.</td></tr>
-				{/each}
-			</tbody>
-		</table>
-	</div>
-
-	<form class="stack" onsubmit={submit}>
-		<div class="row">
-			<div style="flex: 1 1 8rem">
-				<label for="format">Replace catalog from DDL or CSV</label>
-				<select id="format" bind:value={format}>
-					<option value="sql">SQL DDL</option>
-					<option value="csv">CSV (one table)</option>
-				</select>
-			</div>
-		</div>
-		<label class="small muted" for="source">
-			Parsed inside the Web Worker. Never sent to a model.
-		</label>
-		<textarea id="source" bind:value={source} placeholder={sample[format]} spellcheck="false"></textarea>
-		<div class="row">
-			<button type="submit" disabled={parsing || busy}>{parsing ? 'Parsing…' : 'Parse catalog'}</button>
-			<button type="button" class="ghost small" onclick={() => (source = sample[format])}>Use sample</button>
-		</div>
-		{#if parseError}
-			<p class="error" role="alert">{parseError}</p>
-		{/if}
-	</form>
+<div>
+	<label for="preset">Catalog preset</label>
+	<select id="preset" value={presetName} onchange={(event) => onSelectPreset(event.currentTarget.value)}>
+		{#each presets as preset (preset.name)}
+			<option value={preset.name}>{preset.display_name ?? preset.name}</option>
+		{/each}
+		<option value="custom">custom (parsed)</option>
+	</select>
 </div>
+
+<div class="table-scroll">
+	<table>
+		<thead>
+			<tr>
+				<th>Table</th>
+				<th class="num">Rows</th>
+				<th class="num">Columns</th>
+				<th class="num">Indexes</th>
+			</tr>
+		</thead>
+		<tbody>
+			{#each catalog.tables as table (table.name)}
+				<tr>
+					<td class="name">{table.name}</td>
+					<td class="num">{table.rows.toLocaleString('en-US')}</td>
+					<td class="num">{table.columns.length}</td>
+					<td class="num">{table.indexes?.length ?? 0}</td>
+				</tr>
+			{:else}
+				<tr><td colspan="4" class="muted">No tables loaded.</td></tr>
+			{/each}
+		</tbody>
+	</table>
+</div>
+
+<form onsubmit={submit}>
+	<label for="format" class="spaced">Replace catalog from DDL or CSV</label>
+	<select id="format" bind:value={format}>
+		<option value="sql">SQL DDL</option>
+		<option value="csv">CSV (one table)</option>
+	</select>
+
+	<p class="hint">Parsed inside the Web Worker. Never sent to a model.</p>
+	<textarea id="source" bind:value={source} placeholder={sample[format]} spellcheck="false"></textarea>
+
+	<div class="actions">
+		<button type="submit" disabled={parsing || busy}>{parsing ? 'Parsing…' : 'Parse catalog'}</button>
+		<button type="button" class="ghost" onclick={() => (source = sample[format])}>Use sample</button>
+	</div>
+
+	{#if parseError}
+		<p class="error" role="alert">{parseError}</p>
+	{/if}
+</form>
+
+<style>
+	.table-scroll {
+		margin: 0.75rem 0;
+		overflow-x: auto;
+	}
+
+	table {
+		width: 100%;
+		border-collapse: collapse;
+		font-size: 13px;
+	}
+
+	th,
+	td {
+		border-bottom: 1px solid var(--line);
+		padding: 0.35rem 0.4rem;
+		text-align: left;
+	}
+
+	th {
+		color: var(--muted);
+		font-size: 11px;
+		font-weight: 600;
+		letter-spacing: 0.07em;
+		text-transform: uppercase;
+	}
+
+	.num {
+		text-align: right;
+		font-family: var(--mono);
+		font-variant-numeric: tabular-nums;
+	}
+
+	.name {
+		font-family: var(--mono);
+	}
+
+	.muted {
+		color: var(--muted);
+	}
+
+	.spaced {
+		margin-top: 0.5rem;
+	}
+
+	.hint {
+		margin: 0.4rem 0;
+		color: var(--muted);
+		font-size: 12px;
+	}
+
+	.actions {
+		display: flex;
+		gap: 0.5rem;
+		flex-wrap: wrap;
+		align-items: center;
+		margin-top: 0.6rem;
+	}
+
+	.ghost {
+		background: transparent;
+		font-size: 12px;
+	}
+
+	.error {
+		color: var(--bad);
+		font-family: var(--mono);
+		font-size: 12px;
+		white-space: pre-wrap;
+	}
+</style>

@@ -1,3 +1,7 @@
+/* Design tokens and a base reset — the only global stylesheet.
+   Everything else lives in each component's scoped <style>: Svelte hashes those
+   selectors, so a rule in a component can never leak into another panel. */
+
 :root {
 	--bg: #0b0c0f;
 	--panel: #111318;
@@ -16,25 +20,29 @@
 	color-scheme: dark;
 }
 
-* {
+*,
+*::before,
+*::after {
 	box-sizing: border-box;
 }
 
 html,
 body {
 	margin: 0;
-	background: var(--bg);
-	color: var(--text);
-	font-family: var(--sans);
-	font-size: 15px;
-	line-height: 1.5;
 }
 
 body {
+	min-height: 100dvh;
+	background-color: var(--bg);
 	background-image:
 		radial-gradient(circle at 12% -10%, rgba(200, 245, 106, 0.07), transparent 45%),
 		radial-gradient(circle at 88% 0%, rgba(90, 130, 255, 0.06), transparent 40%);
 	background-attachment: fixed;
+	color: var(--text);
+	font-family: var(--sans);
+	font-size: 15px;
+	line-height: 1.5;
+	-webkit-font-smoothing: antialiased;
 }
 
 h1,
@@ -49,12 +57,21 @@ a {
 }
 
 code,
-kbd,
 pre,
-.mono {
+kbd {
 	font-family: var(--mono);
 }
 
+label {
+	display: block;
+	margin-bottom: 0.35rem;
+	color: var(--muted);
+	font-size: 12px;
+	letter-spacing: 0.06em;
+	text-transform: uppercase;
+}
+
+/* Base form controls. Component styles add layout and variants only. */
 button,
 input,
 select,
@@ -66,10 +83,9 @@ textarea {
 button {
 	cursor: pointer;
 	border: 1px solid var(--line-strong);
-	background: var(--panel-2);
-	color: var(--text);
-	padding: 0.45rem 0.85rem;
 	border-radius: 6px;
+	background: var(--panel-2);
+	padding: 0.45rem 0.85rem;
 	transition: border-color 120ms ease, background 120ms ease, color 120ms ease;
 }
 
@@ -79,203 +95,29 @@ button:hover:not(:disabled) {
 }
 
 button:disabled {
-	opacity: 0.45;
 	cursor: not-allowed;
-}
-
-button.primary {
-	background: var(--accent);
-	border-color: var(--accent);
-	color: #0b0c0f;
-	font-weight: 650;
-}
-
-button.primary:hover:not(:disabled) {
-	background: #d7ff85;
-	color: #0b0c0f;
-}
-
-button.ghost {
-	background: transparent;
+	opacity: 0.45;
 }
 
 input,
 select,
 textarea {
-	background: var(--bg);
+	width: 100%;
 	border: 1px solid var(--line);
 	border-radius: 6px;
+	background: var(--bg);
 	padding: 0.45rem 0.6rem;
-	width: 100%;
-}
-
-input:focus-visible,
-select:focus-visible,
-textarea:focus-visible,
-button:focus-visible {
-	outline: 2px solid var(--accent);
-	outline-offset: 1px;
 }
 
 textarea {
+	min-height: 120px;
+	resize: vertical;
 	font-family: var(--mono);
 	font-size: 13px;
 	line-height: 1.55;
-	resize: vertical;
-	min-height: 120px;
 }
 
-label {
-	display: block;
-	font-size: 12px;
-	letter-spacing: 0.06em;
-	text-transform: uppercase;
-	color: var(--muted);
-	margin-bottom: 0.35rem;
-}
-
-.panel {
-	background: linear-gradient(180deg, var(--panel), #0f1115);
-	border: 1px solid var(--line);
-	border-radius: 10px;
-	padding: 1rem 1.1rem;
-}
-
-.panel-head {
-	display: flex;
-	align-items: baseline;
-	justify-content: space-between;
-	gap: 1rem;
-	margin-bottom: 0.85rem;
-}
-
-.panel-head h2 {
-	font-size: 13px;
-	letter-spacing: 0.1em;
-	text-transform: uppercase;
-	color: var(--muted);
-	font-weight: 600;
-}
-
-.tag {
-	display: inline-flex;
-	align-items: center;
-	gap: 0.35rem;
-	font-family: var(--mono);
-	font-size: 11px;
-	padding: 0.15rem 0.45rem;
-	border-radius: 999px;
-	border: 1px solid var(--line-strong);
-	color: var(--muted);
-	white-space: nowrap;
-}
-
-.tag.ok {
-	border-color: rgba(200, 245, 106, 0.45);
-	color: var(--accent);
-	background: var(--accent-dim);
-}
-
-.tag.bad {
-	border-color: rgba(255, 107, 107, 0.45);
-	color: var(--bad);
-}
-
-.tag.warn {
-	border-color: rgba(255, 180, 84, 0.45);
-	color: var(--warn);
-}
-
-.row {
-	display: flex;
-	gap: 0.5rem;
-	align-items: center;
-	flex-wrap: wrap;
-}
-
-.stack {
-	display: grid;
-	gap: 0.75rem;
-}
-
-.muted {
-	color: var(--muted);
-}
-
-.small {
-	font-size: 12px;
-}
-
-table {
-	width: 100%;
-	border-collapse: collapse;
-	font-size: 13px;
-}
-
-th,
-td {
-	text-align: left;
-	padding: 0.35rem 0.4rem;
-	border-bottom: 1px solid var(--line);
-}
-
-th {
-	font-size: 11px;
-	letter-spacing: 0.07em;
-	text-transform: uppercase;
-	color: var(--muted);
-	font-weight: 600;
-}
-
-td.num,
-th.num {
-	text-align: right;
-	font-family: var(--mono);
-	font-variant-numeric: tabular-nums;
-}
-
-.scroll-x {
-	overflow-x: auto;
-}
-
-.error {
-	color: var(--bad);
-	font-family: var(--mono);
-	font-size: 12px;
-	white-space: pre-wrap;
-}
-
-.dialog-backdrop {
-	position: fixed;
-	inset: 0;
-	background: rgba(4, 5, 7, 0.72);
-	backdrop-filter: blur(3px);
-	display: grid;
-	place-items: center;
-	padding: 1rem;
-	z-index: 50;
-}
-
-.dialog {
-	width: min(560px, 100%);
-	background: var(--panel);
-	border: 1px solid var(--line-strong);
-	border-radius: 12px;
-	padding: 1.25rem;
-	box-shadow: 0 30px 80px rgba(0, 0, 0, 0.55);
-}
-
-.dialog h2 {
-	font-size: 18px;
-	margin-bottom: 0.5rem;
-}
-
-pre.code {
-	background: var(--bg);
-	border: 1px solid var(--line);
-	border-radius: 6px;
-	padding: 0.7rem;
-	overflow-x: auto;
-	font-size: 12px;
-	margin: 0;
+:focus-visible {
+	outline: 2px solid var(--accent);
+	outline-offset: 1px;
 }
