@@ -1,0 +1,101 @@
+#!/usr/bin/env node
+/*
+ * Executes the built wasm artifact outside the browser.
+ *
+ * The Go tests cover internal/rpc, but they never prove the shipped .wasm loads,
+ * exports dalangsCall, and fails closed. This script does, using the same
+ * wasm_exec.js that the browser will load.
+ */
+"use strict";
+
+const fs = require("fs");
+const path = require("path");
+
+const root = path.resolve(__dirname, "..");
+const wasmPath = process.argv[2] || path.join(root, "static", "dalangs_cost.wasm");
+const execPath = path.join(root, "static", "wasm_exec.js");
+
+let failures = 0;
+function check(name, ok, detail) {
+  console.log(`${ok ? "ok  " : "FAIL"} ${name}${detail ? ` — ${detail}` : ""}`);
+  if (!ok) failures++;
+}
+
+function waitFor(globalName, timeoutMs = 10000) {
+  return new Promise((resolve, reject) => {
+    const started = Date.now();
+    const tick = () => {
+      if (typeof globalThis[globalName] === "function") return resolve();
+      if (Date.now() - started > timeoutMs) return reject(new Error(`${globalName} never appeared`));
+      setTimeout(tick, 20);
+    };
+    tick();
+  });
+}
+
+async function main() {
+  require(execPath);
+
+  const go = new Go();
+  const { instance } = await WebAssembly.instantiate(fs.readFileSync(wasmPath), go.importObject);
+  go.run(instance); // never resolves: main blocks on select{}
+  await waitFor("dalangsCall");
+
+  const call = (payload) => JSON.parse(globalThis.dalangsCall(JSON.stringify(payload)));
+
+  const parsed = call({
+    id: "csv",
+    method: "parseCatalog",
+    params: { format: "csv", table: "orders", content: "id,status\n1,new\n2,new\n3,done\n" },
+  });
+  check("parseCatalog returns a catalog", parsed.error === undefined && parsed.result?.tables?.[0]?.rows === 3,
+    JSON.stringify(parsed).slice(0, 120));
+  check("parseCatalog computes distinct counts", parsed.result?.tables?.[0]?.columns?.[1]?.distinct === 2);
+
+  const plan = call({
+    id: "plan",
+    method: "computePlan",
+    params: {
+      catalog: {
+        tables: [{
+          name: "orders", rows: 1000000, pageSize: 8192,
+          columns: [{ name: "customer_id", distinct: 250000 }],
+          indexes: [],
+        }],
+      },
+      query: { table: "orders", filterColumn: "customer_id", selectivity: 0.001 },
+    },
+  });
+  check("computePlan projects a what-if", plan.error === undefined && plan.result?.deltaPercent > 0,
+    `delta=${plan.result?.deltaPercent}`);
+  check("computePlan exports DDL", String(plan.result?.exportSql || "").includes("CREATE INDEX"),
+    plan.result?.exportSql);
+
+  const unknown = call({ id: "u", method: "dropTables", params: {} });
+  check("unknown method fails closed", /unknown method/.test(unknown.error || ""), unknown.error);
+
+  const big = call({
+    id: "big",
+    method: "computePlan",
+    params: { padding: "a".repeat(512 * 1024 + 16) },
+  });
+  check("oversized payload is rejected", /512 KiB/.test(big.error || ""), big.error);
+
+  const broken = JSON.parse(globalThis.dalangsCall("{not json"));
+  check("malformed json is contained", /invalid request/.test(broken.error || ""), broken.error);
+
+  const after = call({
+    id: "after",
+    method: "parseCatalog",
+    params: { format: "sql", content: "CREATE TABLE t (id BIGINT PRIMARY KEY);" },
+  });
+  check("module still answers after errors", after.error === undefined && after.result?.tables?.[0]?.name === "t");
+
+  console.log(failures === 0 ? "\nwasm: ok" : `\nwasm: ${failures} failure(s)`);
+  process.exit(failures === 0 ? 0 : 1);
+}
+
+main().catch((error) => {
+  console.error(`wasm: ${error.message}`);
+  process.exit(1);
+});

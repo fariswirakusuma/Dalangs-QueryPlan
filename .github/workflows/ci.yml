@@ -20,7 +20,6 @@ jobs:
           go-version: "1.26"
           cache-dependency-path: backend/go.sum
       - uses: actions/setup-node@v4
-        if: hashFiles('package.json') != ''
         with:
           node-version: "20"
           cache: npm

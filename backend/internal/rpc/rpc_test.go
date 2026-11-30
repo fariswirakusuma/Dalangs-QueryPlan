@@ -104,6 +104,13 @@ func TestErrorsStayInEnvelope(t *testing.T) {
 	}
 }
 
+func TestOversizedPayloadIsRejectedBeforeParsing(t *testing.T) {
+	resp := decode(t, Handle(`{"id":"big","method":"computePlan","params":{"pad":"`+strings.Repeat("a", MaxPayloadBytes)+`"}}`))
+	if !strings.Contains(resp.Error, "512 KiB") {
+		t.Fatalf("want payload cap error, got %q", resp.Error)
+	}
+}
+
 func TestOversizedCatalogIsRejectedNotBuffered(t *testing.T) {
 	resp := call(t, map[string]any{
 		"id":     "req-3",

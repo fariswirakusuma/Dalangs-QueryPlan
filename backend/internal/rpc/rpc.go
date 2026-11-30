@@ -18,6 +18,10 @@ const (
 	MethodComputePlan  = "computePlan"
 )
 
+// MaxPayloadBytes bounds the whole envelope before it is parsed, so a huge
+// request is rejected before it allocates inside the visitor's browser tab.
+const MaxPayloadBytes = 512 * 1024
+
 type Request struct {
 	ID     string          `json:"id"`
 	Method string          `json:"method"`
@@ -47,6 +51,9 @@ type planParams struct {
 func Handle(payload string) string {
 	if payload == "" {
 		return encode(Response{Error: "missing request"})
+	}
+	if len(payload) > MaxPayloadBytes {
+		return encode(Response{Error: "payload exceeds 512 KiB"})
 	}
 	var req Request
 	if err := json.Unmarshal([]byte(payload), &req); err != nil {

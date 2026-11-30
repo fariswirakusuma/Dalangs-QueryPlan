@@ -20,6 +20,13 @@ else
   skip "no backend/go.mod yet"
 fi
 
+step "wasm artifact execution"
+if [ -f static/dalangs_cost.wasm ] && command -v node >/dev/null; then
+  node scripts/test_wasm.cjs || fail_one "wasm artifact execution"
+else
+  skip "no wasm artifact or node"
+fi
+
 step "artifact separation"
 if [ -f backend/go.mod ]; then
   server_deps="$(cd backend && go list -deps ./cmd/server)" || server_deps=""
