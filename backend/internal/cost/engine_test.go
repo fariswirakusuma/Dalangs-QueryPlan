@@ -56,7 +56,7 @@ func TestJoinStrategyFollowsSize(t *testing.T) {
 
 func TestProjectRecommendsIndexAndExportsDDL(t *testing.T) {
 	cat := catalog.Catalog{Tables: []catalog.Table{bigTable("orders", 1_000_000, false)}}
-	q := Query{Table: "orders", FilterColumn: "customer_id", Selectivity: 0.001}
+	q := PlanSpec{Table: "orders", FilterColumn: "customer_id", Selectivity: 0.001}
 
 	before, err := Compute(cat, q)
 	if err != nil {
@@ -83,7 +83,7 @@ func TestProjectRecommendsIndexAndExportsDDL(t *testing.T) {
 
 func TestComputeIsDeterministic(t *testing.T) {
 	cat := catalog.Catalog{Tables: []catalog.Table{bigTable("orders", 250_000, true)}}
-	q := Query{Table: "orders", FilterColumn: "customer_id", Selectivity: 0.02, JoinTable: "orders", JoinSelectivity: 0.5}
+	q := PlanSpec{Table: "orders", FilterColumn: "customer_id", Selectivity: 0.02, Joins: []JoinSpec{{Table: "orders", Selectivity: 0.5}}}
 	first, err := Compute(cat, q)
 	if err != nil {
 		t.Fatalf("compute: %v", err)
@@ -97,7 +97,7 @@ func TestComputeIsDeterministic(t *testing.T) {
 }
 
 func TestComputeUnknownTable(t *testing.T) {
-	if _, err := Compute(catalog.Catalog{}, Query{Table: "missing"}); err == nil {
+	if _, err := Compute(catalog.Catalog{}, PlanSpec{Table: "missing"}); err == nil {
 		t.Fatal("want error for unknown table")
 	}
 }
@@ -128,7 +128,7 @@ func TestSuggestIndexesCoversFilterAndJoinKey(t *testing.T) {
 		bigTable("orders", 1_000_000, false),
 		bigTable("customers", 500_000, false),
 	}}
-	q := Query{Table: "orders", FilterColumn: "customer_id", JoinTable: "customers", JoinColumn: "created_at"}
+	q := PlanSpec{Table: "orders", FilterColumn: "customer_id", Joins: []JoinSpec{{Table: "customers", Column: "created_at"}}}
 
 	suggestions := SuggestIndexes(cat, q)
 	if len(suggestions) != 2 {
@@ -151,9 +151,9 @@ func TestProjectAppliesJoinKeyIndexToItsOwnTable(t *testing.T) {
 		bigTable("orders", 1_000_000, false),
 		bigTable("customers", 500_000, false),
 	}}
-	q := Query{
+	q := PlanSpec{
 		Table: "orders", FilterColumn: "customer_id", Selectivity: 0.4,
-		JoinTable: "customers", JoinColumn: "created_at", JoinSelectivity: 0.001,
+		Joins: []JoinSpec{{Table: "customers", Column: "created_at", Selectivity: 0.001}},
 	}
 	res, err := Project(cat, q, nil)
 	if err != nil {

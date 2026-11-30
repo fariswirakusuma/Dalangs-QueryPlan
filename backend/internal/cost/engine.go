@@ -40,25 +40,36 @@ type Plan struct {
 	Total float64 `json:"total"`
 }
 
-type Query struct {
-	Table           string  `json:"table"`
-	FilterColumn    string  `json:"filterColumn,omitempty"`
-	Selectivity     float64 `json:"selectivity,omitempty"`
-	JoinTable       string  `json:"joinTable,omitempty"`
-	JoinColumn      string  `json:"joinColumn,omitempty"`
-	JoinSelectivity float64 `json:"joinSelectivity,omitempty"`
+// JoinSpec is one lowered join: the table, the key column used to reach it, and
+// the fraction of pairs that survive the ON clause.
+type JoinSpec struct {
+	Table       string  `json:"table"`
+	Column      string  `json:"column,omitempty"`
+	Selectivity float64 `json:"selectivity,omitempty"`
 }
 
+// PlanSpec is what lowering produces and what the cost model consumes. It holds
+// no SQL text and no predicate tree: only resolved names and selectivities, so
+// the cost model stays a pure function of numbers.
+type PlanSpec struct {
+	Table        string     `json:"table"`
+	FilterColumn string     `json:"filterColumn,omitempty"`
+	Selectivity  float64    `json:"selectivity,omitempty"`
+	Joins        []JoinSpec `json:"joins,omitempty"`
+}
+
+// Result is the what-if answer returned to the runtime.
 type Result struct {
 	Before       Plan            `json:"before"`
 	After        Plan            `json:"after"`
 	DeltaPercent float64         `json:"deltaPercent"`
 	Recommended  []catalog.Index `json:"recommended"`
 	ExportSQL    string          `json:"exportSql"`
+	Spec         PlanSpec        `json:"spec"`
 }
 
 func selectivity(v float64) float64 {
-	if v <= 0 || v > 1 {
+	if v <= 0 || math.IsNaN(v) || v > 1 {
 		return DefaultSelectivity
 	}
 	return v
@@ -123,28 +134,29 @@ func Join(left, right Node, joinSelectivity float64) Node {
 	}
 }
 
-func Compute(cat catalog.Catalog, q Query) (Plan, error) {
-	tbl, ok := cat.Table(q.Table)
+// Compute folds the scans and joins left-deep: FROM first, then each join.
+func Compute(cat catalog.Catalog, spec PlanSpec) (Plan, error) {
+	tbl, ok := cat.Table(spec.Table)
 	if !ok {
-		return Plan{}, fmt.Errorf("%w: %s", ErrUnknownTable, q.Table)
+		return Plan{}, fmt.Errorf("%w: %s", ErrUnknownTable, spec.Table)
 	}
-	root := BestScan(tbl, q.FilterColumn, selectivity(q.Selectivity))
+	root := BestScan(tbl, spec.FilterColumn, selectivity(spec.Selectivity))
 
-	if q.JoinTable != "" {
-		jt, ok := cat.Table(q.JoinTable)
+	for _, join := range spec.Joins {
+		jt, ok := cat.Table(join.Table)
 		if !ok {
-			return Plan{}, fmt.Errorf("%w: %s", ErrUnknownTable, q.JoinTable)
+			return Plan{}, fmt.Errorf("%w: %s", ErrUnknownTable, join.Table)
 		}
-		joinSel := selectivity(q.JoinSelectivity)
-		root = Join(root, BestScan(jt, q.JoinColumn, joinSel), joinSel)
+		joinSel := selectivity(join.Selectivity)
+		root = Join(root, BestScan(jt, join.Column, joinSel), joinSel)
 	}
 	return Plan{Root: root, Total: root.Cost}, nil
 }
 
-// SuggestIndexes proposes single-column indexes on the filter column and, when
-// a join is present, on the join key. Composite indexes are deliberately out of
-// scope: they would add planning complexity without improving the demo.
-func SuggestIndexes(cat catalog.Catalog, q Query) []catalog.Index {
+// SuggestIndexes proposes single-column indexes on the filter column and on each
+// join key. Composite indexes are deliberately out of scope: they would add
+// planning complexity without improving the demo.
+func SuggestIndexes(cat catalog.Catalog, spec PlanSpec) []catalog.Index {
 	var out []catalog.Index
 
 	propose := func(tableName, column string) {
@@ -170,30 +182,32 @@ func SuggestIndexes(cat catalog.Catalog, q Query) []catalog.Index {
 		})
 	}
 
-	propose(q.Table, q.FilterColumn)
-	propose(q.JoinTable, q.JoinColumn)
+	propose(spec.Table, spec.FilterColumn)
+	for _, join := range spec.Joins {
+		propose(join.Table, join.Column)
+	}
 	return out
 }
 
 // Project is the what-if entry point: recompute the plan with each candidate
 // index alone and keep the cheapest result.
-func Project(cat catalog.Catalog, q Query, candidates []catalog.Index) (Result, error) {
-	before, err := Compute(cat, q)
+func Project(cat catalog.Catalog, spec PlanSpec, candidates []catalog.Index) (Result, error) {
+	before, err := Compute(cat, spec)
 	if err != nil {
 		return Result{}, err
 	}
 	if candidates == nil {
-		candidates = SuggestIndexes(cat, q)
+		candidates = SuggestIndexes(cat, spec)
 	}
 
 	best := before
 	var applied []catalog.Index
 	for _, cand := range candidates {
-		tbl, ok := cat.Table(targetTable(cand, q))
+		tbl, ok := cat.Table(targetTable(cand, spec))
 		if !ok {
 			continue
 		}
-		after, err := Compute(cat.WithTable(tbl.EnsureIndex(cand)), q)
+		after, err := Compute(cat.WithTable(tbl.EnsureIndex(cand)), spec)
 		if err != nil {
 			return Result{}, err
 		}
@@ -202,12 +216,12 @@ func Project(cat catalog.Catalog, q Query, candidates []catalog.Index) (Result, 
 		}
 	}
 
-	res := Result{Before: before, After: best, Recommended: applied}
+	res := Result{Before: before, After: best, Recommended: applied, Spec: spec}
 	if before.Total > 0 {
 		res.DeltaPercent = (before.Total - best.Total) / before.Total * 100
 	}
 	for _, idx := range applied {
-		if tbl, ok := cat.Table(targetTable(idx, q)); ok {
+		if tbl, ok := cat.Table(targetTable(idx, spec)); ok {
 			res.ExportSQL += IndexDDL(tbl, idx) + "\n"
 		}
 	}
@@ -216,11 +230,11 @@ func Project(cat catalog.Catalog, q Query, candidates []catalog.Index) (Result, 
 
 // targetTable is the table an index belongs to: its own Table when set, else the
 // queried table.
-func targetTable(idx catalog.Index, q Query) string {
+func targetTable(idx catalog.Index, spec PlanSpec) string {
 	if idx.Table != "" {
 		return idx.Table
 	}
-	return q.Table
+	return spec.Table
 }
 
 func IndexDDL(t catalog.Table, idx catalog.Index) string {
