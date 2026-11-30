@@ -37,6 +37,9 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
 
       # Both images are built here because neither is exercised by verify.sh:
       # it guards the import graph and the Dockerfile COPY lines, this job proves
@@ -51,6 +54,14 @@ jobs:
         run: |
           ./scripts/check_image.sh dalangs-proxy:dev
           ./scripts/check_image.sh dalangs-proxy:lambda lambda
+
+      # Mandatory: app.Test() runs in memory and never crosses a socket, so the
+      # preflight a browser actually sends and the headers a reverse proxy
+      # forwards are only proven here, against the image CI would ship.
+      - name: Runtime health, CORS and SSE over TCP
+        env:
+          IMAGE: dalangs-proxy:dev
+        run: ./scripts/container_smoke.sh
 
       - name: Compose file is valid and the proxy becomes healthy
         run: |

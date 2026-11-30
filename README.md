@@ -35,7 +35,9 @@ sam build --template deploy/template.yaml && sam deploy --guided
 
 `deploy/template.yaml` deploys the Lambda image behind a Function URL. It sets no function-level CORS on purpose: the Fiber origin guard is the single authority, and two CORS layers would duplicate headers and could answer a preflight the proxy would have refused.
 
-`scripts/check_image.sh` and the compose healthcheck are exercised by `VERIFY_CONTAINERS=1`; plain `./scripts/verify.sh` stays daemon-free.
+`scripts/container_smoke.sh` is the mandatory runtime guard: it starts the built image against `scripts/mock_sse.cjs` and asserts, over TCP, that `/healthz` is 200, that a preflight from the allowlisted origin returns exactly that origin (never `*`), that a foreign origin is refused with 403 and no allow-origin header, and that `/api/chat` streams to `data: [DONE]` under `--read-only --memory=256m`. `app.Test()` cannot prove any of this, so both CI and `VERIFY_CONTAINERS=1` run it; the guard itself is checkable with `SMOKE_ALLOWED_ORIGINS="http://localhost:5173,https://evil.example"`, which must fail.
+
+`scripts/check_image.sh`, the smoke guard, and the compose healthcheck are exercised by `VERIFY_CONTAINERS=1`; plain `./scripts/verify.sh` stays daemon-free.
 
 ## Browser runtime
 

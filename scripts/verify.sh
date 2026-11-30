@@ -95,6 +95,11 @@ if [ "${VERIFY_CONTAINERS:-0}" = "1" ] && command -v docker >/dev/null; then
     fail_one "docker build deploy/Dockerfile.lambda"
   ./scripts/check_image.sh dalangs-proxy:verify || fail_one "proxy image boundary"
   ./scripts/check_image.sh dalangs-proxy:verify-lambda lambda || fail_one "lambda image boundary"
+  # The mandatory runtime guard: health, exact-origin CORS, fail-closed on a
+  # foreign origin, and SSE piped to [DONE] over a real socket under the caps.
+  # app.Test() cannot prove any of that, so this must not be skipped.
+  IMAGE=dalangs-proxy:verify ./scripts/container_smoke.sh ||
+    fail_one "container runtime contract (health/CORS/SSE)"
   docker compose -f deploy/docker-compose.yml config --quiet || fail_one "docker compose config"
   if command -v sam >/dev/null; then
     AWS_DEFAULT_REGION=us-east-1 sam validate --lint --template deploy/template.yaml >/dev/null ||
