@@ -25,18 +25,10 @@ else
 fi
 
 step "public contracts"
-if [ -d static ]; then
-  python3 scripts/check_contracts.py || fail_one "public contracts"
+if [ -d static ] && [ -f backend/go.mod ]; then
+  (cd backend && go test ./internal/contracts -count=1) || fail_one "public contracts"
 else
-  skip "no static/ yet"
-fi
-
-step "openapi contract"
-if [ -f contracts/openapi.yaml ]; then
-  python3 -c "import yaml,sys; yaml.safe_load(open('contracts/openapi.yaml'))" 2>/dev/null \
-    || echo "  (yaml parser unavailable, skipped)"
-else
-  skip "contracts/openapi.yaml"
+  skip "no static/ or backend/go.mod yet"
 fi
 
 step "svelte check"

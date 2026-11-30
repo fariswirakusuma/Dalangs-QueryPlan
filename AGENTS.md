@@ -91,6 +91,7 @@ backend/          Go module (go.mod lives here, not at the repo root)
   cmd/wasm        JSON-RPC bridge over the cost engine
   internal/catalog .sql/.csv parsing, 512 KiB input cap, statistics model
   internal/cost    deterministic plan costs, what-if projection, DDL export
+  internal/contracts contract checks for static/ (runs as `go test`)
 static/           served at the origin root: public contracts, presets, schemas,
                   telemetry.json, dalangs_cost.wasm, wasm_exec.js (SvelteKit mounts this later)
 contracts/        static contract shared by both sides (OpenAPI for the proxy)
