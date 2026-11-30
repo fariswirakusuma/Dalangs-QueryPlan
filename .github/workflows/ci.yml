@@ -29,3 +29,5 @@ jobs:
         if: hashFiles('package.json') != ''
         run: npm ci
       - run: ./scripts/verify.sh
+        env:
+          VERIFY_RACE: "1"

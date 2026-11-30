@@ -12,7 +12,10 @@ fail_one() { printf 'FAIL: %s\n' "$1"; fail=1; }
 
 step "backend: go vet / test"
 if [ -f backend/go.mod ]; then
-  (cd backend && go vet ./... && go test ./...) || fail_one "go vet / go test"
+  # -race is opt-in locally (needs cgo) and always on in CI, where it fits the budget.
+  race=""
+  [ "${VERIFY_RACE:-0}" = "1" ] && race="-race"
+  (cd backend && go vet ./... && go test $race ./...) || fail_one "go vet / go test"
 else
   skip "no backend/go.mod yet"
 fi

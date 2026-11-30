@@ -106,3 +106,15 @@ Go commands run from `backend/`; everything else (scripts, contracts, wasm outpu
 ## 7. Dockerfile Placement and Local Limits
 
 All Dockerfiles live in `deploy/`. Until the Lambda image exists, local development uses `deploy/Dockerfile.backend`, declared in `deploy/docker-compose.yml` and started through `scripts/run_local_proxy.sh` with the Lambda-equivalent caps (`--memory=256m --memory-swap=256m --cpus=0.25 --read-only`) on `localhost:8080`, so OOM and write-to-disk bugs surface on day one.
+
+---
+
+## 8. Concurrency Rules
+
+Three layers, three different failure modes. Do not add mutexes the architecture does not need.
+
+- **Proxy (`backend/cmd/server`):** stateless, so there is no shared state to guard. The one exception — the rate-limit counters — lives inside `fiber`'s limiter storage, which embeds `sync.RWMutex`. Never introduce a package-level map, and never perform network I/O while holding a lock.
+- **Wasm engine (`backend/cmd/wasm`, `backend/internal/*`):** one dedicated Web Worker delivers messages in order and `rpc.Handle` is synchronous. Keep it that way: no goroutines touching catalog or cost state, no package-level mutable state. `TestHandleHoldsNoSharedState` fails under `-race` if that changes.
+- **Browser runtime (`web/`):** JavaScript is single-threaded, but async ordering still races. Every worker request carries a monotonic `id` and the main thread drops any response older than the latest id; every run has one `AbortController` cancelled before a new turn starts; the Run control is disabled while `isRunning` is true.
+
+`VERIFY_RACE=1 ./scripts/verify.sh` runs the Go tests with the race detector. CI always sets it; locally it is opt-in because it needs cgo.
