@@ -1,9 +1,19 @@
-# Keep the container build context small. The frontend build installs its own
-# dependencies inside the image, and the backend images only need backend/ plus
-# deploy/, so none of this belongs in the context.
+# Keep every image's build context small and secret-free.
+#
+# deploy/ is NOT ignored: Dockerfile.frontend copies deploy/nginx.conf.
+# web/static is NOT ignored: the frontend build publishes those contracts.
 .git
 .github
+.opencode
 assets
+contracts
+scripts
+*.md
+**/*_test.go
+.env
+.env.*
+
+# Installed and generated inside the image, never copied in from the host.
 **/node_modules
 web/.svelte-kit
 web/build
