@@ -11,7 +11,10 @@ WORKDIR /src
 COPY backend/go.mod backend/go.sum ./
 RUN go mod download
 COPY backend/cmd/server ./cmd/server
-COPY backend/internal ./internal
+# Only the proxy enters the build context. The WebAssembly cost engine
+# (internal/catalog, cost, rpc, sqlparse) lives exclusively in the browser, so it
+# is not even present here to be compiled into the image by accident.
+COPY backend/internal/proxy ./internal/proxy
 RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o /out/server ./cmd/server
 
 # Distroless rather than scratch: same minimal surface, but already non-root and

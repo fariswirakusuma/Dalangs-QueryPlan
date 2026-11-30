@@ -28,6 +28,21 @@ if [ -f backend/go.mod ]; then
       fail_one "cmd/server must not link $pkg"
     fi
   done
+  # The container build context is the other half of the boundary: the proxy
+  # image must not see the wasm engine, so a stray import fails the image build
+  # instead of silently linking the engine into Lambda.
+  for dockerfile in deploy/Dockerfile.backend deploy/Dockerfile.lambda; do
+    if [ ! -f "$dockerfile" ]; then
+      fail_one "$dockerfile is missing"
+      continue
+    fi
+    if grep -qE '^COPY backend/internal/? ' "$dockerfile"; then
+      fail_one "$dockerfile copies the whole internal tree; only internal/proxy may enter the proxy image"
+    fi
+    if ! grep -qE '^COPY backend/internal/proxy ./internal/proxy$' "$dockerfile"; then
+      fail_one "$dockerfile must copy internal/proxy explicitly"
+    fi
+  done
   wasm_deps="$(cd backend && GOOS=js GOARCH=wasm go list -deps ./cmd/wasm)" || wasm_deps=""
   for pkg in gofiber/fiber net/http; do
     if printf '%s\n' "$wasm_deps" | grep -q "$pkg"; then

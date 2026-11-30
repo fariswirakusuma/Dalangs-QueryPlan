@@ -53,6 +53,7 @@ Judges evaluate **technical conformance to the Worldwide Agentic Web MVP (Profil
 - **Database:** **DO NOT** use external server databases (PostgreSQL, MySQL, MongoDB) or ORMs such as GORM. Use in-memory catalog structs in Go Wasm, static JSON presets, and local browser storage (`IndexedDB` / JSON export) where needed.
 - **AWS Lambda Role (Go Fiber):** Acts as a *stateless thin proxy* (such as a default LLM router/proxy or lightweight stateless MCP endpoint) behind an origin allowlist and proper CORS policy. Primary simulation and agent orchestration stay in the **browser client**.
 - **Hard artifact boundary (one `go.mod`, two targets):** `cmd/server` must never import `internal/catalog`, `internal/cost`, `internal/rpc`, or `internal/sqlparse`; `cmd/wasm` must never import Fiber or `net/http`. The proxy is a `GOOS=linux` binary inside the container, the engine is a `GOOS=js GOARCH=wasm` module on the CDN, and `./scripts/verify.sh` asserts both import graphs stay clean.
+  The container side enforces the same boundary structurally: `deploy/Dockerfile.*` copies only `backend/cmd/server` and `backend/internal/proxy` into the build context, so the Wasm engine is not present in the image at all. A stray import into `cmd/server` fails the image build instead of silently linking the engine into Lambda. `verify.sh` also greps both Dockerfiles to keep that true.
 - **Frontend UI (SvelteKit):** Separate presentation components from the browser agent runtime and execute Go Wasm modules inside a **Web Worker** so the UI main thread is not blocked.
 
 ---
