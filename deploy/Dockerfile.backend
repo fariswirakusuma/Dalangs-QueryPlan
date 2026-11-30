@@ -1,11 +1,21 @@
-# Local-development proxy. Production uses deploy/Dockerfile.lambda.
+# Two artifacts share this one Go module:
+#   cmd/server -> Linux binary, shipped in this image
+#   cmd/wasm   -> static/dalangs_cost.wasm for the Vercel CDN, never built here
+#
+# The builder sees the module, but the linker only compiles cmd/server's import
+# graph, so the cost engine cannot reach this binary. ./scripts/verify.sh proves
+# that with `go list -deps`.
+
 FROM golang:1.26-alpine AS build
 WORKDIR /src
 COPY backend/go.mod backend/go.sum ./
 RUN go mod download
-COPY backend/ ./
-RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/server ./cmd/server
+COPY backend/cmd/server ./cmd/server
+COPY backend/internal ./internal
+RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o /out/server ./cmd/server
 
+# Distroless rather than scratch: same minimal surface, but already non-root and
+# carrying CA certificates for outbound HTTPS to the inference provider.
 FROM gcr.io/distroless/static-debian12:nonroot
 COPY --from=build /out/server /server
 ENV PORT=8080
