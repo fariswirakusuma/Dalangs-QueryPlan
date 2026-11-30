@@ -8,7 +8,11 @@
   "exclude": [
     "static",
     "build",
-    "node_modules"
+    "node_modules",
+    "e2e",
+    "playwright.config.ts",
+    "test-results",
+    "playwright-report"
   ],
   "compilerOptions": {
     "allowJs": true,

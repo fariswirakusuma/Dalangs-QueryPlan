@@ -68,6 +68,9 @@ Judges evaluate **technical conformance to the Worldwide Agentic Web MVP (Profil
      - `go test ./...` (including cost model tests and conformance validation for `agent-manifest.json` and `dalangs_network.json`).
      - WebAssembly build (`GOOS=js GOARCH=wasm`) with zero errors.
      - SvelteKit type/lint check (`npm run check`) with zero new errors.
+     - Browser end-to-end (`VERIFY_E2E=1`, always in CI): the built image loads the
+       published network, computes a plan in the Wasm worker, parses DDL, and the
+       consent gate blocks a cross-origin peer call.
 3. **Preserve Contract Consistency:**
    - Do not arbitrarily rename JSON schema fields, `sly_data` rules, or consent dialog behaviors without updating the spec validator and corresponding tests.
 

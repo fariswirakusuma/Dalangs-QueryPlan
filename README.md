@@ -43,7 +43,9 @@ sam build --template deploy/template.yaml && sam deploy --guided
 
 `scripts/container_smoke.sh` is the mandatory runtime guard: it starts the built image against `scripts/mock_sse.cjs` and asserts, over TCP, that `/healthz` is 200, that a preflight from the allowlisted origin returns exactly that origin (never `*`), that a foreign origin is refused with 403 and no allow-origin header, and that `/api/chat` streams to `data: [DONE]` under `--read-only --memory=256m`. `app.Test()` cannot prove any of this, so both CI and `VERIFY_CONTAINERS=1` run it; the guard itself is checkable with `SMOKE_ALLOWED_ORIGINS="http://localhost:3030,https://evil.example"`, which must fail.
 
-`scripts/check_image.sh`, the smoke guard, and the compose healthcheck are exercised by `VERIFY_CONTAINERS=1`; plain `./scripts/verify.sh` stays daemon-free.
+`scripts/e2e.sh` drives Chromium against the built image (Playwright): it checks that the published network validates, that a plan is computed in the Wasm worker and projected to an index, that DDL parses into a new catalog, that an out-of-catalog query reports a source position, and that denying consent leaves the peer call refused. Run it alone, or through `VERIFY_E2E=1 ./scripts/verify.sh`; CI always runs it against the composed stack.
+
+`scripts/check_image.sh`, the smoke guard, the browser E2E, and the compose healthcheck are exercised by `VERIFY_CONTAINERS=1` / `VERIFY_E2E=1`; plain `./scripts/verify.sh` stays daemon-free.
 
 ## Browser runtime
 

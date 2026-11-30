@@ -79,6 +79,24 @@ jobs:
           curl -fsS http://127.0.0.1:3030/agent-manifest.json > /dev/null
           docker compose -f deploy/docker-compose.yml --profile full down
 
+      - name: Install frontend deps and Chromium
+        run: |
+          npm ci --prefix web
+          (cd web && npx playwright install --with-deps chromium)
+
+      # Browser-level guard against the built image: contracts load, the wasm
+      # worker answers, a plan is projected, DDL is parsed, and the consent gate
+      # blocks a cross-site call. Unit tests cannot observe any of that.
+      - name: Browser end-to-end
+        run: ./scripts/e2e.sh
+
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: playwright-report
+          path: web/playwright-report
+          retention-days: 7
+
       - name: A wildcard origin stops the container at boot
         run: |
           PORT=9092 ALLOWED_ORIGINS='*' docker compose -f deploy/docker-compose.yml up -d

@@ -41,3 +41,7 @@ node_modules/
 .svelte-kit/
 .vercel/
 web/build/
+
+# Playwright E2E artifacts
+web/test-results/
+web/playwright-report/
