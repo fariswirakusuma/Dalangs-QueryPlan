@@ -1,0 +1,114 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { frameData, parseJsonAnswer, splitSSE, streamChat, type ChatMessage } from './inference';
+
+afterEach(() => {
+	vi.unstubAllGlobals();
+});
+
+describe('SSE decoding', () => {
+	it('splits complete frames and keeps the remainder', () => {
+		const { frames, rest } = splitSSE('data: a\n\ndata: b\n\ndata: par');
+		expect(frames).toEqual(['data: a', 'data: b']);
+		expect(rest).toBe('data: par');
+	});
+
+	it('normalises CRLF frames', () => {
+		expect(splitSSE('data: a\r\n\r\n').frames).toEqual(['data: a']);
+	});
+
+	it('joins multiple data lines and ignores comments', () => {
+		expect(frameData(': keep-alive\ndata: one\ndata: two')).toBe('one\ntwo');
+		expect(frameData(': keep-alive')).toBeNull();
+	});
+});
+
+describe('parseJsonAnswer', () => {
+	it('reads a fenced JSON block', () => {
+		expect(parseJsonAnswer('here:\n```json\n{"a":1}\n```')).toEqual({ a: 1 });
+	});
+
+	it('reads JSON embedded in prose', () => {
+		expect(parseJsonAnswer('result {"bottleneck":"none"} done')).toEqual({ bottleneck: 'none' });
+	});
+
+	it('returns null when there is no JSON', () => {
+		expect(parseJsonAnswer('no json here')).toBeNull();
+	});
+});
+
+function sseResponse(chunks: string[]): Response {
+	const encoder = new TextEncoder();
+	const stream = new ReadableStream<Uint8Array>({
+		start(controller) {
+			for (const chunk of chunks) controller.enqueue(encoder.encode(chunk));
+			controller.close();
+		}
+	});
+	return new Response(stream, { status: 200, headers: { 'Content-Type': 'text/event-stream' } });
+}
+
+describe('streamChat', () => {
+	const messages: ChatMessage[] = [{ role: 'user', content: 'plan this' }];
+
+	it('accumulates text and terminates on [DONE]', async () => {
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async () =>
+				sseResponse([
+					'data: {"choices":[{"delta":{"content":"hello"}}]}\n\n',
+					'data: {"choices":[{"delta":{"content":" world"}}]}\n\n',
+					'data: [DONE]\n\n'
+				])
+			)
+		);
+
+		const result = await streamChat({ mode: 'router', endpoint: '/api/chat', model: 'm' }, messages, []);
+		expect(result.text).toBe('hello world');
+		expect(result.toolCalls).toEqual([]);
+		expect(result.ttftMs).toBeGreaterThanOrEqual(0);
+	});
+
+	it('reassembles streamed tool-call arguments', async () => {
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async () =>
+				sseResponse([
+					'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1","function":{"name":"run_cost_model","arguments":"{\\"params\\":"}}]}}]}\n\n',
+					'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{}}"}}]}}]}\n\n',
+					'data: [DONE]\n\n'
+				])
+			)
+		);
+
+		const result = await streamChat({ mode: 'router', endpoint: '/api/chat', model: 'm' }, messages, []);
+		expect(result.toolCalls).toHaveLength(1);
+		expect(result.toolCalls[0].function.name).toBe('run_cost_model');
+		expect(JSON.parse(result.toolCalls[0].function.arguments)).toEqual({ params: {} });
+	});
+
+	it('never sends an Authorization header through the default router', async () => {
+		const spy = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => sseResponse(['data: [DONE]\n\n']));
+		vi.stubGlobal('fetch', spy);
+
+		await streamChat({ mode: 'router', endpoint: '/api/chat', model: 'm' }, messages, []);
+		const init = spy.mock.calls[0][1];
+		expect((init?.headers as Record<string, string>).Authorization).toBeUndefined();
+	});
+
+	it('sends the BYOK key only to the visitor endpoint', async () => {
+		const spy = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => sseResponse(['data: [DONE]\n\n']));
+		vi.stubGlobal('fetch', spy);
+
+		await streamChat({ mode: 'byok', endpoint: 'https://example.test/v1', model: 'm', key: 'sk-test' }, messages, []);
+		const init = spy.mock.calls[0][1];
+		expect((init?.headers as Record<string, string>).Authorization).toBe('Bearer sk-test');
+		expect(JSON.stringify(init?.body)).not.toContain('sk-test');
+	});
+
+	it('surfaces the provider status instead of swallowing it', async () => {
+		vi.stubGlobal('fetch', vi.fn(async () => new Response('{"error":"no_inference_credential"}', { status: 503 })));
+		await expect(
+			streamChat({ mode: 'router', endpoint: '/api/chat', model: 'm' }, messages, [])
+		).rejects.toThrow(/no_inference_credential/);
+	});
+});

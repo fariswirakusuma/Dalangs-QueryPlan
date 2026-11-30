@@ -39,20 +39,20 @@ else
 fi
 
 step "toolchain shim"
-if [ -f static/wasm_exec.js ]; then
+if [ -f web/static/wasm_exec.js ]; then
   ref=""
   for candidate in "$(go env GOROOT)/lib/wasm/wasm_exec.js" "$(go env GOROOT)/misc/wasm/wasm_exec.js"; do
     if [ -f "$candidate" ]; then ref="$candidate"; break; fi
   done
   if [ -z "$ref" ]; then
     skip "wasm_exec.js not found in GOROOT"
-  elif cmp -s static/wasm_exec.js "$ref"; then
+  elif cmp -s web/static/wasm_exec.js "$ref"; then
     :
   else
-    fail_one "static/wasm_exec.js does not match this Go toolchain (run ./scripts/build_wasm.sh)"
+    fail_one "web/static/wasm_exec.js does not match this Go toolchain (run ./scripts/build_wasm.sh)"
   fi
 else
-  skip "no static/wasm_exec.js yet"
+  skip "no web/static/wasm_exec.js yet"
 fi
 
 step "backend: wasm build (GOOS=js GOARCH=wasm)"
@@ -63,17 +63,24 @@ else
 fi
 
 step "wasm artifact execution"
-if [ -f static/dalangs_cost.wasm ] && command -v node >/dev/null; then
+if [ -f web/static/dalangs_cost.wasm ] && command -v node >/dev/null; then
   node scripts/test_wasm.cjs || fail_one "wasm artifact execution"
 else
   skip "no wasm artifact or node"
 fi
 
 step "public contracts"
-if [ -d static ] && [ -f backend/go.mod ]; then
+if [ -d web/static ] && [ -f backend/go.mod ]; then
   (cd backend && go test ./internal/contracts -count=1) || fail_one "public contracts"
 else
-  skip "no static/ or backend/go.mod yet"
+  skip "no web/static/ or backend/go.mod yet"
+fi
+
+step "web: unit tests"
+if [ -f web/package.json ] && [ -d web/node_modules ]; then
+  (cd web && npm run test --silent) || fail_one "web unit tests"
+else
+  skip "npm install first (no web/node_modules)"
 fi
 
 step "svelte check"
@@ -83,6 +90,18 @@ elif [ -f web/package.json ]; then
   skip "npm install first (no web/node_modules)"
 else
   skip "no web/package.json yet"
+fi
+
+step "web: static build"
+if [ -f web/package.json ] && [ -d web/node_modules ]; then
+  npm --prefix web run build --silent >/dev/null || fail_one "npm run build"
+  if [ -f web/build/dalangs_cost.wasm ] && [ -f web/build/agent-manifest.json ]; then
+    :
+  else
+    fail_one "web/build is missing the published contracts or the wasm artifact"
+  fi
+else
+  skip "npm install first (no web/node_modules)"
 fi
 
 printf '\n'
