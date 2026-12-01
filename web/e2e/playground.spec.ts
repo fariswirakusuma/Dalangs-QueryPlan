@@ -48,13 +48,24 @@ test('computes the plan in the worker and projects a missing index', async ({ pa
 	await expect(plan).toContainText('CREATE INDEX idx_orders_total_cents');
 	await expect(plan).toContainText('"filterColumn": "total_cents"');
 
-	await expect(panel(page, 'Agent loop')).toContainText('local plan · no agents called');
+	await expect(panel(page, 'Agent loop')).toContainText('0 invocations · local Wasm only');
+	await expect(page.getByRole('heading', { name: 'Architectural Rationale & Trade-Offs', exact: true })).toHaveCount(0);
 
 	// The panel is contract-driven: a wasm_worker metric with a real value.
 	await openTab(page, 'Telemetry & Audit');
 	const execRow = panel(page, 'Wasm telemetry').getByRole('row', { name: /wasm_exec_duration_ms/ });
 	await expect(execRow).toBeVisible();
 	await expect(execRow).not.toContainText('—');
+});
+
+test('runs the agentic optimizer with 3 agents and shows rationale', async ({ page }) => {
+	await ready(page);
+	await page.getByRole('button', { name: 'Run Agentic Optimizer' }).click();
+	await expect(page.getByRole('button', { name: 'Stop' })).toHaveCount(0);
+	await expect(page.getByRole('button', { name: 'Run Agentic Optimizer' })).toBeEnabled();
+
+	await expect(panel(page, 'Agent loop')).toContainText('3 invocations');
+	await expect(page.getByRole('heading', { name: 'Architectural Rationale & Trade-Offs', exact: true })).toBeVisible();
 });
 
 test('every preset example query runs against its own catalog', async ({ page }) => {

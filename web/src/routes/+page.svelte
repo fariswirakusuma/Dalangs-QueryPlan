@@ -66,6 +66,20 @@
 		return n.toFixed(2);
 	}
 
+	const uniq = (arr: unknown): string[] => {
+		const seen = new Set<string>();
+		const out: string[] = [];
+		if (!Array.isArray(arr)) return out;
+		for (const v of arr) {
+			if (typeof v !== 'string') continue;
+			const s = v.trim();
+			if (!s || seen.has(s)) continue;
+			seen.add(s);
+			out.push(s);
+		}
+		return out;
+	};
+
 	const limits = $derived(
 		session.network
 			? [
@@ -333,16 +347,16 @@
 						<PlanDiffView result={session.result} />
 					</section>
 
-					<section class="panel">
-						<div class="panel-head">
-							<h2>Architectural Rationale &amp; Trade-Offs</h2>
-							{#if session.result}
+					{#if session.result && session.result.trace.length > 0}
+						{@const tradeoffs = uniq(session.result?.summary.tradeoffs).filter((t) => t !== session.result?.projection.write_overhead_tradeoff)}
+						{@const verifySteps = uniq(session.result?.summary.verification_steps)}
+						<section class="panel">
+							<div class="panel-head">
+								<h2>Architectural Rationale &amp; Trade-Offs</h2>
 								<span class="tag" class:llm-tag={session.result.mode !== 'deterministic'} class:det-tag={session.result.mode === 'deterministic'}>
 									{session.result.mode === 'deterministic' ? 'Deterministic' : session.result.mode === 'mixed' ? 'Mixed' : 'LLM'}
 								</span>
-							{/if}
-						</div>
-						{#if session.result}
+							</div>
 							<div class="rationale">
 								<h3>Executive diagnosis</h3>
 								<p>{session.result.summary.executive_diagnosis}</p>
@@ -367,9 +381,9 @@
 
 								<h3>Write-amplification trade-offs</h3>
 								<p>{session.result.projection.write_overhead_tradeoff}</p>
-								{#if session.result.summary.tradeoffs.length > 0}
+								{#if tradeoffs.length > 0}
 									<ul>
-										{#each session.result.summary.tradeoffs as t}
+										{#each tradeoffs as t}
 											<li>{t}</li>
 										{/each}
 									</ul>
@@ -380,19 +394,17 @@
 									<p>{session.result.projection.query_rewrite_suggestion}</p>
 								{/if}
 
-								{#if session.result.summary.verification_steps.length > 0}
+								{#if verifySteps.length > 0}
 									<h3>Verification steps</h3>
 									<ul>
-										{#each session.result.summary.verification_steps as step}
+										{#each verifySteps as step}
 											<li>{step}</li>
 										{/each}
 									</ul>
 								{/if}
 							</div>
-						{:else}
-							<p class="muted small">Run the agentic optimizer to see diagnosis, index rationale, and trade-offs.</p>
-						{/if}
-					</section>
+						</section>
+					{/if}
 
 					<section class="panel">
 						<div class="panel-head">
@@ -402,7 +414,7 @@
 									{session.result.metrics.invocations} invocations · {session.result.metrics.toolCalls} tools
 								</span>
 							{:else}
-								<span class="tag">local plan · no agents called</span>
+								<span class="tag">0 invocations · local Wasm only</span>
 							{/if}
 						</div>
 						<AgentPipeline agents={session.agentNames} status={session.agentStatus} />

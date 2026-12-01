@@ -9,6 +9,9 @@
 		unknown?: string[];
 	} = $props();
 
+	type Group = 'all' | 'wasm' | 'agent' | 'security';
+	let group = $state<Group>('all');
+
 	function show(value: MetricValue | undefined): string {
 		if (value === undefined) return '—';
 		if (typeof value === 'number') {
@@ -16,7 +19,107 @@
 		}
 		return value;
 	}
+
+	const num = (name: string): number => {
+		const v = rows.find((r) => r.definition.name === name)?.value;
+		return typeof v === 'number' && Number.isFinite(v) ? v : 0;
+	};
+
+	const groups: { id: Group; label: string; phases: Set<string> }[] = [
+		{ id: 'all', label: 'All', phases: new Set() },
+		{ id: 'wasm', label: 'Wasm', phases: new Set(['local_site_action', 'wasm_internals', 'os_env', 'io_ipc']) },
+		{ id: 'agent', label: 'Agent Loop', phases: new Set(['agent_loop', 'io_network', 'render']) },
+		{ id: 'security', label: 'Security & Consent', phases: new Set(['consent', 'trust_boundary', 'outcome']) }
+	];
+
+	const visible = $derived.by(() => {
+		if (group === 'all') return rows;
+		const phases = groups.find((g) => g.id === group)?.phases ?? new Set();
+		return rows.filter((r) => phases.has(r.definition.phase) && r.value !== undefined);
+	});
+
+	const latency = $derived.by(() => {
+		const wasm = num('wasm_exec_duration_ms');
+		const bridge = num('js_wasm_bridge_overhead_ms');
+		const llm = num('llm_ttft_ms') + num('llm_stream_duration_ms');
+		const totalAgent = num('agent_loop_total_ms');
+		const orch = Math.max(0, totalAgent - wasm - bridge - llm);
+		const total = Math.max(wasm + bridge + llm + orch, 0.001);
+		return {
+			parts: [
+				{ label: 'Wasm Compute', ms: wasm, color: '#0D9488' },
+				{ label: 'JS-Wasm Bridge', ms: bridge, color: '#64748B' },
+				{ label: 'LLM Inference', ms: llm, color: '#7C3AED' },
+				{ label: 'Orchestration Overhead', ms: orch, color: '#F59E0B' }
+			],
+			total
+		};
+	});
+
+	const memory = $derived.by(() => {
+		const budget = 256 * 1024 * 1024;
+		const wasmLinear = num('wasm_linear_memory_pages') * 64 * 1024;
+		const wasmHeap = num('wasm_heap_alloc_bytes');
+		const jsHeap = num('js_heap_used_bytes');
+		return {
+			budget,
+			parts: [
+				{ label: 'Wasm linear', bytes: wasmLinear, color: '#0D9488' },
+				{ label: 'Wasm heap', bytes: wasmHeap, color: '#14B8A6' },
+				{ label: 'JS heap', bytes: jsHeap, color: '#6366F1' }
+			]
+		};
+	});
+
+	const fmtMs = (n: number) => `${n.toFixed(1)} ms`;
+	const fmtMb = (n: number) => `${(n / (1024 * 1024)).toFixed(1)} MB`;
 </script>
+
+<div class="viz-grid">
+	<section class="viz-card">
+		<div class="viz-head">
+			<h3>Execution Latency Breakdown</h3>
+			<span class="viz-total num">{fmtMs(latency.total === 0.001 ? 0 : latency.total)}</span>
+		</div>
+		<div class="bar-track" role="img" aria-label="Execution latency breakdown">
+			{#each latency.parts as p}
+				{#if p.ms > 0}
+					<div class="seg" style="width:{(p.ms / latency.total) * 100}%;background:{p.color}" title="{p.label}: {fmtMs(p.ms)}"></div>
+				{/if}
+			{/each}
+		</div>
+		<div class="legend">
+			{#each latency.parts as p}
+				<span class="legend-item"><i style="background:{p.color}"></i>{p.label} <span class="num">{fmtMs(p.ms)}</span></span>
+			{/each}
+		</div>
+	</section>
+
+	<section class="viz-card">
+		<div class="viz-head">
+			<h3>Memory Footprint Gauge</h3>
+			<span class="viz-total num">budget 256 MB</span>
+		</div>
+		<div class="bar-track" role="img" aria-label="Memory footprint against 256 MB budget">
+			{#each memory.parts as p}
+				{#if p.bytes > 0}
+					<div class="seg" style="width:{Math.min((p.bytes / memory.budget) * 100, 100)}%;background:{p.color}" title="{p.label}: {fmtMb(p.bytes)}"></div>
+				{/if}
+			{/each}
+		</div>
+		<div class="legend">
+			{#each memory.parts as p}
+				<span class="legend-item"><i style="background:{p.color}"></i>{p.label} <span class="num">{fmtMb(p.bytes)}</span></span>
+			{/each}
+		</div>
+	</section>
+</div>
+
+<div class="filters" role="tablist" aria-label="Telemetry phase filter">
+	{#each groups as g}
+		<button class="pill" class:active={group === g.id} role="tab" aria-selected={group === g.id} onclick={() => (group = g.id)}>{g.label}</button>
+	{/each}
+</div>
 
 <div class="table-scroll">
 	<table>
@@ -26,81 +129,56 @@
 				<th>Metric</th>
 				<th>Emitter</th>
 				<th>Unit</th>
-				<th class="num font-mono tabular-nums">Value</th>
+				<th class="num">Value</th>
 			</tr>
 		</thead>
 		<tbody>
-			{#each rows as row (row.definition.name)}
+			{#each visible as row (row.definition.name)}
 				<tr>
 					<td class="dim">{row.definition.phase}</td>
 					<td class="metric">{row.definition.name}</td>
 					<td class="dim">{row.definition.emitted_by}</td>
 					<td class="dim">{row.definition.unit}</td>
-					<td class="num font-mono tabular-nums">{show(row.value)}</td>
+					<td class="num">{show(row.value)}</td>
 				</tr>
 			{/each}
+			{#if visible.length === 0}
+				<tr><td colspan="5" class="dim empty">No active metrics in this phase yet.</td></tr>
+			{/if}
 		</tbody>
 	</table>
 </div>
 
 {#if unknown.length > 0}
-	<p class="error" role="alert">
-		Metrics emitted without a declaration in telemetry.json: {unknown.join(', ')}
-	</p>
+	<p class="error" role="alert">Metrics emitted without a declaration in telemetry.json: {unknown.join(', ')}</p>
 {/if}
 
 <style>
-	.table-scroll {
-		overflow-x: auto;
-		border: 1px solid var(--border-crisp);
-		border-radius: 6px;
-	}
+	.viz-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: 0.75rem; margin-bottom: 0.85rem; }
+	.viz-card { box-sizing: border-box; min-width: 0; border: 1px solid var(--border-crisp); border-radius: 8px; background: var(--bg-subtle); padding: 0.7rem 0.8rem; }
+	.viz-head { display: flex; justify-content: space-between; gap: 0.5rem; align-items: baseline; margin-bottom: 0.45rem; }
+	.viz-head h3 { margin: 0; font-size: 11px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-muted); }
+	.viz-total { font-size: 11px; color: var(--text-muted); }
+	.bar-track { display: flex; width: 100%; height: 12px; border-radius: 6px; overflow: hidden; background: #E2E8F0; }
+	.seg { height: 100%; min-width: 0; transition: width 200ms ease; }
+	.legend { display: flex; flex-wrap: wrap; gap: 0.35rem 0.75rem; margin-top: 0.45rem; font-size: 11px; color: var(--text-muted); }
+	.legend-item { display: inline-flex; align-items: center; gap: 0.3rem; }
+	.legend-item i { width: 8px; height: 8px; border-radius: 2px; display: inline-block; }
+	.num { font-family: var(--mono); font-variant-numeric: tabular-nums; }
 
-	table {
-		width: 100%;
-		border-collapse: collapse;
-		font-size: 13px;
-	}
+	.filters { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-bottom: 0.65rem; }
+	.pill { border: 1px solid var(--border-crisp); background: var(--bg-surface); color: var(--text-muted); border-radius: 999px; padding: 0.3rem 0.65rem; font-size: 11px; font-weight: 600; cursor: pointer; }
+	.pill.active { color: #0F766E; background: #F0FDFA; border-color: #99F6E4; }
 
-	th,
-	td {
-		border-bottom: 1px solid var(--border-crisp);
-		padding: 0.35rem 0.5rem;
-		text-align: left;
-	}
-
-	tbody tr:last-child td {
-		border-bottom: 0;
-	}
-
-	th {
-		background: var(--bg-subtle);
-		color: var(--text-muted);
-		font-size: 10.5px;
-		font-weight: 700;
-		letter-spacing: 0.07em;
-		text-transform: uppercase;
-	}
-
-	.num {
-		text-align: right;
-		font-family: var(--mono);
-		font-variant-numeric: tabular-nums;
-	}
-
-	.metric {
-		font-family: var(--mono);
-	}
-
-	.dim {
-		color: var(--text-muted);
-		font-size: 12px;
-	}
-
-	.error {
-		color: var(--danger);
-		font-family: var(--mono);
-		font-size: 12px;
-		white-space: pre-wrap;
-	}
+	.table-scroll { overflow-x: auto; border: 1px solid var(--border-crisp); border-radius: 6px; }
+	table { width: 100%; border-collapse: collapse; font-size: 13px; }
+	th, td { border-bottom: 1px solid var(--border-crisp); padding: 0.35rem 0.5rem; text-align: left; }
+	tbody tr:last-child td { border-bottom: 0; }
+	th { background: var(--bg-subtle); color: var(--text-muted); font-size: 10.5px; font-weight: 700; letter-spacing: 0.07em; text-transform: uppercase; }
+	.num { text-align: right; }
+	td.num, th.num { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+	.metric { font-family: var(--mono); }
+	.dim { color: var(--text-muted); font-size: 12px; }
+	.empty { text-align: center; padding: 0.8rem; }
+	.error { color: var(--danger); font-family: var(--mono); font-size: 12px; white-space: pre-wrap; }
 </style>

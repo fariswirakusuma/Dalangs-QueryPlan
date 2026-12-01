@@ -42,9 +42,16 @@ export const RUNTIME_METRICS = [
 	'wasm_linear_memory_pages',
 	'wasm_heap_alloc_bytes',
 	'wasm_gc_pause_ms',
+	'wasm_cold_boot_ms',
+	'wasm_parse_lower_ms',
+	'wasm_cost_solve_ms',
+	'go_heap_inuse_bytes',
+	'go_gc_cycles',
+	'go_goroutines',
 	'js_wasm_bridge_overhead_ms',
 	'os_logical_cores',
 	'js_heap_limit_bytes',
+	'js_heap_used_bytes',
 	'worker_ipc_bytes_in',
 	'worker_ipc_bytes_out',
 	'proxy_sse_chunks',
@@ -646,12 +653,13 @@ export class AgentRuntime {
 		}
 	}
 
-	/** OS/browser facts that never change mid-run, recorded once per run. */
+	/** OS/browser facts recorded once per run. */
 	#recordEnvironment(): void {
 		const cores = (navigator as Navigator & { hardwareConcurrency?: number }).hardwareConcurrency;
 		if (typeof cores === 'number') this.#metrics.record('os_logical_cores', cores);
-		const limit = (performance as Performance & { memory?: { jsHeapSizeLimit: number } }).memory?.jsHeapSizeLimit;
-		if (typeof limit === 'number') this.#metrics.record('js_heap_limit_bytes', limit);
+		const mem = (performance as Performance & { memory?: { jsHeapSizeLimit: number; usedJSHeapSize: number } }).memory;
+		if (typeof mem?.jsHeapSizeLimit === 'number') this.#metrics.record('js_heap_limit_bytes', mem.jsHeapSizeLimit);
+		if (typeof mem?.usedJSHeapSize === 'number') this.#metrics.record('js_heap_used_bytes', mem.usedJSHeapSize);
 	}
 
 	async #runAgent(ctx: RunContext, agent: NetworkDefinition['agents'][number], content: string): Promise<unknown> {
@@ -841,6 +849,12 @@ export class AgentRuntime {
 		this.#metrics.record('wasm_linear_memory_pages', call.meta.wasm_linear_memory_pages);
 		this.#metrics.record('wasm_heap_alloc_bytes', call.meta.wasm_heap_alloc_bytes);
 		this.#metrics.record('wasm_gc_pause_ms', call.meta.wasm_gc_pause_ms);
+		this.#metrics.record('wasm_cold_boot_ms', call.meta.wasm_cold_boot_ms);
+		this.#metrics.record('wasm_parse_lower_ms', call.meta.wasm_parse_lower_ms);
+		this.#metrics.record('wasm_cost_solve_ms', call.meta.wasm_cost_solve_ms);
+		this.#metrics.record('go_heap_inuse_bytes', call.meta.go_heap_inuse_bytes);
+		this.#metrics.record('go_gc_cycles', call.meta.go_gc_cycles);
+		this.#metrics.record('go_goroutines', call.meta.go_goroutines);
 		this.#metrics.record('js_wasm_bridge_overhead_ms', call.bridgeOverheadMs);
 		this.#metrics.record('worker_ipc_bytes_in', call.ipcBytesIn);
 		this.#metrics.record('worker_ipc_bytes_out', call.ipcBytesOut);
@@ -908,15 +922,18 @@ export class AgentRuntime {
 		const base = composeSummary(plan, bottleneck, projection);
 		if (!orchestratorOutput || typeof orchestratorOutput !== 'object') return base;
 		const out = orchestratorOutput as Partial<OrchestratorResult>;
+		const uniq = (arr: string[]): string[] => [...new Set(arr.map((s) => s.trim()).filter(Boolean))];
 		const asStringArray = (v: unknown): string[] =>
-			Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string' && x.trim() !== '') : [];
+			uniq(Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
+		const tradeoffs = asStringArray(out.tradeoffs);
+		const steps = asStringArray(out.verification_steps);
 		return {
 			plan_summary: typeof out.plan_summary === 'string' && out.plan_summary ? out.plan_summary : base.plan_summary,
 			recommendations: asStringArray(out.recommendations).length > 0 ? asStringArray(out.recommendations) : base.recommendations,
 			export_sql: projection.export_sql ?? base.export_sql,
 			executive_diagnosis: typeof out.executive_diagnosis === 'string' && out.executive_diagnosis ? out.executive_diagnosis : base.executive_diagnosis,
-			tradeoffs: asStringArray(out.tradeoffs).length > 0 ? asStringArray(out.tradeoffs) : base.tradeoffs,
-			verification_steps: asStringArray(out.verification_steps).length > 0 ? asStringArray(out.verification_steps) : base.verification_steps
+			tradeoffs: tradeoffs.length > 0 ? tradeoffs : base.tradeoffs,
+			verification_steps: steps.length > 0 ? steps : base.verification_steps
 		};
 	}
 
@@ -992,7 +1009,7 @@ export function detectBottleneck(plan: PlanResult): BottleneckResult {
 			bottleneck: 'missing_index',
 			detail: `${plan.recommended!.length} index candidate(s) cut estimated cost by ${plan.deltaPercent.toFixed(1)}% (${plan.before.total.toFixed(0)} → ${plan.after.total.toFixed(0)}).`,
 			root_cause: `The planner selected ${plan.before.root.op} because no supporting index covers the filter/join predicate, forcing unnecessary page reads.`,
-			join_and_filter_analysis: `Query touches ${plan.spec.table}${joins ? ` with ${joins} join(s)` : ''}${plan.spec.filterColumn ? `, filtered by ${plan.spec.filterColumn}` : ''}; selectivity ${plan.spec.selectivity ?? 1}.`,
+			join_and_filter_analysis: `Query touches ${plan.spec.table}${joins ? ` with ${joins} join(s)` : ''}${plan.spec.filterColumn ? `, filtered by ${plan.spec.filterColumn}` : ''}; selectivity ${fmtNum(plan.spec.selectivity ?? 1)}.`,
 			anti_patterns: antiPatterns
 		};
 	}
@@ -1102,6 +1119,14 @@ function runMode(trace: TraceStep[]): RuntimeMode {
 function summarise(output: unknown): string {
 	const text = JSON.stringify(output);
 	return text.length > 160 ? `${text.slice(0, 157)}...` : text;
+}
+
+function fmtNum(n: number): string {
+	if (!Number.isFinite(n)) return String(n);
+	if (Number.isInteger(n)) return String(n);
+	const abs = Math.abs(n);
+	if (abs !== 0 && (abs < 0.001 || abs >= 1_000_000)) return n.toExponential(2);
+	return Number(n.toFixed(4)).toString();
 }
 
 function isAbortError(error: unknown): boolean {

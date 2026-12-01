@@ -312,9 +312,15 @@ export class PlaygroundSession {
 			this.#telemetry.record('wasm_linear_memory_pages', call.meta.wasm_linear_memory_pages);
 			this.#telemetry.record('wasm_heap_alloc_bytes', call.meta.wasm_heap_alloc_bytes);
 			this.#telemetry.record('wasm_gc_pause_ms', call.meta.wasm_gc_pause_ms);
-			this.#telemetry.record('js_wasm_bridge_overhead_ms', call.bridgeOverheadMs);
-			this.#telemetry.record('worker_ipc_bytes_in', call.ipcBytesIn);
-			this.#telemetry.record('worker_ipc_bytes_out', call.ipcBytesOut);
+			this.#telemetry.record('wasm_cold_boot_ms', call.meta.wasm_cold_boot_ms || spec.meta.wasm_cold_boot_ms);
+			this.#telemetry.record('wasm_parse_lower_ms', spec.meta.wasm_parse_lower_ms || call.meta.wasm_parse_lower_ms);
+			this.#telemetry.record('wasm_cost_solve_ms', call.meta.wasm_cost_solve_ms);
+			this.#telemetry.record('go_heap_inuse_bytes', call.meta.go_heap_inuse_bytes);
+			this.#telemetry.record('go_gc_cycles', call.meta.go_gc_cycles);
+			this.#telemetry.record('go_goroutines', call.meta.go_goroutines);
+			this.#telemetry.record('js_wasm_bridge_overhead_ms', call.bridgeOverheadMs + spec.bridgeOverheadMs);
+			this.#telemetry.record('worker_ipc_bytes_in', call.ipcBytesIn + spec.ipcBytesIn);
+			this.#telemetry.record('worker_ipc_bytes_out', call.ipcBytesOut + spec.ipcBytesOut);
 			this.#telemetry.record('tool_call_count', 1);
 			this.#telemetry.record('operation_outcome_status', 'success');
 
@@ -531,6 +537,8 @@ export class PlaygroundSession {
 	/** The panel mirrors the telemetry contract, so it is re-read after every emit. */
 	#refreshMetrics(): void {
 		if (!this.#telemetry) return;
+		const used = (performance as Performance & { memory?: { usedJSHeapSize: number } }).memory?.usedJSHeapSize;
+		if (typeof used === 'number') this.#telemetry.record('js_heap_used_bytes', used);
 		this.rows = this.#telemetry.rows();
 		this.unknownMetrics = this.#telemetry.unknownMetrics;
 	}
