@@ -81,19 +81,11 @@
 	<p class="hint">Parsed inside the Web Worker. Never sent to a model.</p>
 	<textarea id="source" bind:value={source} placeholder={sample[format]} spellcheck="false"></textarea>
 
-	<div class="mt-2 flex flex-wrap items-center gap-2">
-		<button
-			type="submit"
-			class="bg-white hover:bg-[#F1F5F9] text-[#1E293B] border border-[#CBD5E1] font-medium px-3 py-2 rounded-[6px] text-xs transition-colors disabled:opacity-55 disabled:cursor-not-allowed"
-			disabled={parsing || busy}
-		>
+	<div class="action-row">
+		<button type="submit" class="btn-soft" disabled={parsing || busy}>
 			{parsing ? 'Parsing…' : 'Parse catalog'}
 		</button>
-		<button
-			type="button"
-			class="bg-white hover:bg-[#F1F5F9] text-[#1E293B] border border-[#CBD5E1] font-medium px-3 py-2 rounded-[6px] text-xs transition-colors"
-			onclick={() => (source = sample[format])}
-		>
+		<button type="button" class="btn-soft" onclick={() => (source = sample[format])}>
 			Use sample
 		</button>
 	</div>
@@ -155,7 +147,7 @@
 		color: var(--text-muted);
 	}
 
-		.spaced {
+	.spaced {
 		margin-top: 0.75rem;
 	}
 
@@ -163,6 +155,35 @@
 		margin: 0.4rem 0;
 		color: var(--text-muted);
 		font-size: 12px;
+	}
+
+	.action-row {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 0.5rem;
+		margin-top: 0.5rem;
+	}
+
+	.action-row button {
+		background-color: #ffffff;
+		color: #1e293b;
+		border: 1px solid #cbd5e1;
+		font-size: 0.75rem;
+		font-weight: 500;
+		padding: 0.5rem 0.75rem;
+		border-radius: 6px;
+		cursor: pointer;
+		transition: background-color 0.15s ease;
+	}
+
+	.action-row button:hover:not(:disabled) {
+		background-color: #f1f5f9;
+	}
+
+	.action-row button:disabled {
+		opacity: 0.55;
+		cursor: not-allowed;
 	}
 
 
