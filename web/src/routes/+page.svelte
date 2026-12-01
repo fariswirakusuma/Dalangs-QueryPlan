@@ -84,13 +84,13 @@
 					{runtimeLabel}
 				</span>
 				<button
-					class="inline-flex items-center border border-[#334155] bg-[#1E293B] text-[#F8FAFC] hover:bg-[#334155] px-3 py-1.5 rounded-[6px] text-xs font-medium transition-colors"
+					class="header-btn"
 					onclick={() => (settingsOpen = true)}
 				>
 					Inference
 				</button>
 				<button
-					class="inline-flex items-center border border-[#334155] bg-[#1E293B] text-[#F8FAFC] hover:bg-[#334155] px-3 py-1.5 rounded-[6px] text-xs font-medium transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+					class="header-btn disabled:opacity-40 disabled:cursor-not-allowed"
 					onclick={() => session.discoverMcp()}
 					disabled={session.status !== 'ready'}
 				>
@@ -371,6 +371,24 @@
 		height: 6px;
 		border-radius: 50%;
 		background: var(--accent);
+	}
+
+	.header-btn {
+		display: inline-flex;
+		align-items: center;
+		background-color: #1e293b;
+		color: #f8fafc;
+		border: 1px solid #334155;
+		padding: 0.375rem 0.75rem;
+		border-radius: 6px;
+		font-size: 0.75rem;
+		font-weight: 500;
+		transition: background-color 0.15s ease;
+		cursor: pointer;
+	}
+
+	.header-btn:hover:not(:disabled) {
+		background-color: #334155;
 	}
 
 	/* Tabs: a segmented instrument switch, not navigation. */

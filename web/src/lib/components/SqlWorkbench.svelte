@@ -46,34 +46,17 @@
 	rows="7"
 ></textarea>
 
-<div class="mt-3 flex flex-wrap items-center gap-2 overflow-visible">
-	<button
-		class="bg-[#0D9488] hover:bg-[#0F766E] text-white font-medium px-3.5 py-2 rounded-[6px] text-xs transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0D9488] disabled:opacity-55 disabled:cursor-not-allowed"
-		onclick={onCompute}
-		disabled={running}
-	>
+<div class="action-row">
+	<button class="btn-compute" onclick={onCompute} disabled={running}>
 		Compute Wasm Plan
 	</button>
-	<button
-		class="bg-[#131C2E] hover:bg-[#1E293B] text-[#F8FAFC] font-medium px-3.5 py-2 rounded-[6px] text-xs transition-colors disabled:opacity-55 disabled:cursor-not-allowed"
-		onclick={onRun}
-		disabled={running}
-	>
+	<button class="btn-agentic" onclick={onRun} disabled={running}>
 		Run Agentic Optimizer
 	</button>
 	{#if running}
-		<button
-			class="bg-[#DC2626] hover:bg-[#B91C1C] text-white font-medium px-3 py-2 rounded-[6px] text-xs transition-colors"
-			onclick={onCancel}
-		>
-			Stop
-		</button>
+		<button class="btn-stop" onclick={onCancel}>Stop</button>
 	{/if}
-	<button
-		class="bg-white hover:bg-[#F1F5F9] text-[#1E293B] border border-[#CBD5E1] font-medium px-3 py-2 rounded-[6px] text-xs transition-colors disabled:opacity-55 disabled:cursor-not-allowed"
-		onclick={onAsk}
-		disabled={running || !canAsk}
-	>
+	<button class="btn-peer" onclick={onAsk} disabled={running || !canAsk}>
 		Ask peer
 	</button>
 </div>
@@ -116,7 +99,76 @@
 	/* Two distinct paths: the local one works offline, the agentic one needs a
 	   provider. The primary colour marks the one that always answers. */
 
+	.action-row {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 0.5rem;
+		margin-top: 0.75rem;
+		overflow: visible;
+	}
 
+	.action-row button {
+		font-size: 0.75rem;
+		font-weight: 500;
+		padding: 0.5rem 0.875rem;
+		border-radius: 6px;
+		border: 1px solid transparent;
+		cursor: pointer;
+		transition:
+			background-color 0.15s ease,
+			color 0.15s ease;
+	}
+
+	.action-row button:disabled {
+		opacity: 0.55;
+		cursor: not-allowed;
+	}
+
+	.btn-compute {
+		background-color: #0d9488;
+		color: #ffffff;
+		border: 1px solid #0f766e;
+	}
+
+	.btn-compute:hover:not(:disabled) {
+		background-color: #0f766e;
+	}
+
+	.btn-compute:focus-visible {
+		outline: 2px solid #0d9488;
+		outline-offset: 2px;
+	}
+
+	.btn-agentic {
+		background-color: #131c2e;
+		color: #f8fafc;
+		border: 1px solid #131c2e;
+	}
+
+	.btn-agentic:hover:not(:disabled) {
+		background-color: #1e293b;
+	}
+
+	.btn-stop {
+		background-color: #dc2626;
+		color: #ffffff;
+		border: 1px solid #b91c1c;
+	}
+
+	.btn-stop:hover:not(:disabled) {
+		background-color: #b91c1c;
+	}
+
+	.btn-peer {
+		background-color: #ffffff;
+		color: #1e293b;
+		border: 1px solid #cbd5e1;
+	}
+
+	.btn-peer:hover:not(:disabled) {
+		background-color: #f1f5f9;
+	}
 
 
 
