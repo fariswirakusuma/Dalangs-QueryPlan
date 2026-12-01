@@ -101,7 +101,9 @@ func TestFromEnvDefaultsAreUsable(t *testing.T) {
 		t.Fatalf("defaults must be usable: %v", err)
 	}
 	// One explicit dev origin, no wildcard, and no credential by default.
-	if len(cfg.AllowedOrigins) != 1 || cfg.AllowedOrigins[0] != testOrigin || cfg.UpstreamKey != "" {
+	// Both loopback spellings are allowed so the proxy works whether the visitor
+	// opened localhost:3030 or 127.0.0.1:3030.
+	if len(cfg.AllowedOrigins) != 2 || cfg.AllowedOrigins[0] != testOrigin || cfg.UpstreamKey != "" {
 		t.Fatalf("unexpected defaults: %+v", cfg)
 	}
 }

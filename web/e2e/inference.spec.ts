@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { panel, ready, runPlan } from './support';
+import { panel, ready } from './support';
 
 // Proves the inference path is real, not a dialog: the proxy is pointed at
 // scripts/mock_sse.cjs running in orchestrator mode, so the model's turn asks
@@ -17,7 +17,9 @@ test('completes an inference-mode run through the router', async ({ page }) => {
 	// silently running deterministically.
 	await expect(page.getByText('inference · router')).toBeVisible();
 
-	await runPlan(page);
+	await page.getByRole('button', { name: 'Run Agentic Optimizer' }).click();
+	await expect(page.getByRole('button', { name: 'Stop' })).toHaveCount(0);
+	await expect(page.getByRole('button', { name: 'Run Agentic Optimizer' })).toBeEnabled();
 
 	const plan = panel(page, 'Plan cost');
 	await expect(plan).toContainText('IndexScan');

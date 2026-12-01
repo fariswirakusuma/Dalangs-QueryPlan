@@ -12,7 +12,7 @@ import (
 const (
 	defaultUpstreamURL    = "https://api.openai.com/v1/chat/completions"
 	defaultUpstreamModel  = "gpt-4o-mini"
-	defaultAllowedOrigins = "http://localhost:3030"
+	defaultAllowedOrigins = "http://localhost:3030,http://127.0.0.1:3030"
 	defaultMaxBodyBytes   = 1 << 20
 	defaultRateLimitRPM   = 30
 	defaultPort           = 8080

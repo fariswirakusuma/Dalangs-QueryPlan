@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { panel, ready, runPlan } from './support';
+import { openTab, panel, ready, runPlan } from './support';
 
 // End-to-end coverage of the published app: the contracts load and validate,
 // the Wasm module runs in its worker, a plan is projected, a catalog is parsed,
@@ -45,9 +45,10 @@ test('computes the plan in the worker and projects a missing index', async ({ pa
 	await expect(plan).toContainText('CREATE INDEX idx_orders_total_cents');
 	await expect(plan).toContainText('"filterColumn": "total_cents"');
 
-	await expect(panel(page, 'Agent loop')).toContainText('3 invocations · 1 tools');
+	await expect(panel(page, 'Agent loop')).toContainText('local plan · no agents called');
 
 	// The panel is contract-driven: a wasm_worker metric with a real value.
+	await openTab(page, 'Telemetry & Audit');
 	const execRow = panel(page, 'Wasm telemetry').getByRole('row', { name: /wasm_exec_duration_ms/ });
 	await expect(execRow).toBeVisible();
 	await expect(execRow).not.toContainText('—');
@@ -107,6 +108,7 @@ test('refuses the cross-site peer call when consent is denied', async ({ page })
 	await expect(dialog).toHaveCount(0);
 	await expect(panel(page, 'Query')).toContainText('peer · refused');
 
+	await openTab(page, 'Telemetry & Audit');
 	const consentRow = panel(page, 'Wasm telemetry').getByRole('row', { name: /consent_decision/ });
 	await expect(consentRow).toContainText('denied');
 });
