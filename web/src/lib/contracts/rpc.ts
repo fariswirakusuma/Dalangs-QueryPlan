@@ -3,7 +3,7 @@
 // backend/internal/cost field for field — including rpc.Meta, which is checked
 // against telemetry.json on the Go side.
 
-export type WasmMethod = 'parseCatalog' | 'computePlan';
+export type WasmMethod = 'parseCatalog' | 'compileSql' | 'computePlan';
 
 export interface WasmRequest {
 	id: string;

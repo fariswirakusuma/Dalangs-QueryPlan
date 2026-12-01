@@ -495,7 +495,23 @@ export class AgentRuntime {
 		const tool = this.#network.tools.find((candidate) => candidate.name === 'run_cost_model');
 		if (!tool) throw new Error('network declares no run_cost_model tool');
 
-		const envelope = { id: `call_${ctx.toolCalls + 1}`, method: 'computePlan', params };
+		// Compile the SQL to a PlanSpec first, so the estimator never sees raw
+		// text and a syntax error is reported before any cost is computed.
+		const catalog = (params as { catalog?: unknown })?.catalog;
+		const sql = (params as { sql?: unknown })?.sql;
+		let query: unknown;
+		if (typeof sql === 'string' && sql.trim() !== '') {
+			const compiled = await this.#actions.call<unknown>('compileSql', { sql, catalog }, ctx.signal);
+			query = compiled.result;
+		} else if ((params as { query?: unknown })?.query !== undefined) {
+			query = (params as { query?: unknown }).query;
+		}
+
+		const envelopeParams = { ...(params as Record<string, unknown>), query };
+		// Drop the raw sql so the estimator receives the lowered spec only.
+		delete (envelopeParams as Record<string, unknown>).sql;
+
+		const envelope = { id: `call_${ctx.toolCalls + 1}`, method: 'computePlan', params: envelopeParams };
 		const validationStarted = performance.now();
 		const problems = validateAgainst(tool.input_schema, envelope);
 		this.#metrics.record('tool_validation_duration_ms', performance.now() - validationStarted);
@@ -504,7 +520,7 @@ export class AgentRuntime {
 		}
 
 		ctx.toolCalls++;
-		const call = await this.#actions.call<PlanResult>('computePlan', params, ctx.signal);
+		const call = await this.#actions.call<PlanResult>('computePlan', envelopeParams, ctx.signal);
 
 		this.#metrics.record('wasm_exec_duration_ms', call.meta.wasm_exec_duration_ms);
 		this.#metrics.record('wasm_linear_memory_pages', call.meta.wasm_linear_memory_pages);

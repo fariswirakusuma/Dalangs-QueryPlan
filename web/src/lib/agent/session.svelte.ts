@@ -273,9 +273,10 @@ export class PlaygroundSession {
 			// $state.snapshot unwraps Svelte's reactive proxies: a proxy cannot be
 			// structured-cloned into the Web Worker.
 			const bridge = await this.#ensureBridge();
+			const spec = await bridge.call<unknown>('compileSql', { sql: this.sql, catalog: $state.snapshot(this.catalog) });
 			const call = await bridge.call<RunResult['plan']>('computePlan', {
 				catalog: $state.snapshot(this.catalog),
-				sql: this.sql
+				query: spec.result
 			});
 
 			this.#telemetry.record('wasm_exec_duration_ms', call.meta.wasm_exec_duration_ms);

@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/fariswirakusuma/Dalangs-QueryPlan-Agentic/internal/catalog"
+	"github.com/fariswirakusuma/Dalangs-QueryPlan-Agentic/internal/cost"
 )
 
 func decode(t *testing.T, raw string) Response {
@@ -267,5 +268,52 @@ func TestComputePlanReportsParseErrorsWithPosition(t *testing.T) {
 	})
 	if !strings.Contains(resp.Error, "line 1, column") || !strings.Contains(resp.Error, "UNION is not supported") {
 		t.Fatalf("want a positioned unsupported-construct error, got %q", resp.Error)
+	}
+}
+
+func TestCompileSqlAndStringQueryProduceAPlan(t *testing.T) {
+	catalog := map[string]any{"tables": []any{
+		map[string]any{"name": "orders", "rows": 1_000_000, "pageSize": 8192, "columns": []any{
+			map[string]any{"name": "id", "distinct": 1_000_000},
+			map[string]any{"name": "total_cents", "distinct": 5000},
+			map[string]any{"name": "customer_id", "distinct": 250_000},
+		}, "indexes": []any{}},
+		map[string]any{"name": "customers", "rows": 500_000, "pageSize": 8192, "columns": []any{
+			map[string]any{"name": "id", "distinct": 500_000},
+			map[string]any{"name": "country", "distinct": 40},
+		}, "indexes": []any{}},
+	}}
+	sql := "SELECT o.id, o.total_cents FROM orders o JOIN customers c ON o.customer_id = c.id WHERE c.country = 'US' AND o.total_cents = 4999"
+
+	compiled := call(t, map[string]any{
+		"id": "c", "method": MethodCompileSQL,
+		"params": map[string]any{"sql": sql, "catalog": catalog},
+	})
+	if compiled.Error != "" {
+		t.Fatalf("compileSql: %s", compiled.Error)
+	}
+	b, _ := json.Marshal(compiled.Result)
+	var spec cost.PlanSpec
+	if err := json.Unmarshal(b, &spec); err != nil {
+		t.Fatalf("compileSql result is not a PlanSpec: %v", err)
+	}
+	if spec.Table != "orders" || len(spec.Joins) != 1 {
+		t.Fatalf("unexpected spec: %+v", spec)
+	}
+
+	viaSpec := call(t, map[string]any{
+		"id": "s", "method": MethodComputePlan,
+		"params": map[string]any{"catalog": catalog, "query": compiled.Result},
+	})
+	if viaSpec.Error != "" {
+		t.Fatalf("computePlan (spec): %s", viaSpec.Error)
+	}
+
+	viaString := call(t, map[string]any{
+		"id": "q", "method": MethodComputePlan,
+		"params": map[string]any{"catalog": catalog, "query": sql},
+	})
+	if viaString.Error != "" {
+		t.Fatalf("computePlan (string query): %s", viaString.Error)
 	}
 }

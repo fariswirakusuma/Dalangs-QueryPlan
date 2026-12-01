@@ -90,6 +90,56 @@ async function main() {
     fromSQL.error === undefined && fromSQL.result?.spec?.table === "orders" && fromSQL.result?.spec?.joins?.length === 1,
     JSON.stringify(fromSQL.result?.spec || fromSQL.error));
 
+  // compileSql returns a PlanSpec that computePlan accepts verbatim.
+  const compiled = call({
+    id: "compile",
+    method: "compileSql",
+    params: { catalog: shop, sql: "SELECT * FROM orders o JOIN customers c ON o.customer_id = c.id WHERE o.customer_id = 42" },
+  });
+  check("compileSql returns a PlanSpec",
+    compiled.error === undefined && compiled.result?.table === "orders" && compiled.result?.joins?.length === 1,
+    JSON.stringify(compiled.result || compiled.error));
+
+  const viaSpec = call({
+    id: "spec",
+    method: "computePlan",
+    params: { catalog: shop, query: compiled.result },
+  });
+  check("computePlan accepts a compiled PlanSpec",
+    viaSpec.error === undefined && viaSpec.result?.deltaPercent > 0,
+    `delta=${viaSpec.result?.deltaPercent}`);
+
+  // A raw SQL string passed as params.query must be compiled, not rejected.
+  const viaString = call({
+    id: "strq",
+    method: "computePlan",
+    params: { catalog: shop, query: "SELECT * FROM orders o JOIN customers c ON o.customer_id = c.id WHERE o.customer_id = 42" },
+  });
+  check("computePlan compiles a string passed as query",
+    viaString.error === undefined && viaString.result?.deltaPercent > 0,
+    viaString.error || `delta=${viaString.result?.deltaPercent}`);
+
+  // Full flow from the issue's SQL, end to end, no unmarshal error.
+  const issueCatalog = {
+    tables: [
+      { name: "orders", rows: 1000000, pageSize: 8192, columns: [
+        { name: "id", distinct: 1000000 }, { name: "total_cents", distinct: 5000 }, { name: "customer_id", distinct: 250000 }
+      ], indexes: [] },
+      { name: "customers", rows: 500000, pageSize: 8192, columns: [
+        { name: "id", distinct: 500000 }, { name: "country", distinct: 40 }
+      ], indexes: [] },
+    ],
+  };
+  const issueSql = "SELECT o.id, o.total_cents FROM orders o JOIN customers c ON o.customer_id = c.id WHERE c.country = 'US' AND o.total_cents = 4999";
+  const issueCompiled = call({ id: "ic", method: "compileSql", params: { catalog: issueCatalog, sql: issueSql } });
+  check("issue SQL compiles to a PlanSpec",
+    issueCompiled.error === undefined && issueCompiled.result?.table === "orders" && issueCompiled.result?.joins?.length === 1,
+    issueCompiled.error || JSON.stringify(issueCompiled.result?.spec || issueCompiled.result));
+  const issuePlan = call({ id: "ip", method: "computePlan", params: { catalog: issueCatalog, query: issueCompiled.result } });
+  check("issue SQL yields a valid PLAN COST",
+    issuePlan.error === undefined && typeof issuePlan.result?.before?.total === "number",
+    issuePlan.error || JSON.stringify(issuePlan.result));
+
   const badSQL = call({ id: "badsql", method: "computePlan", params: { catalog: shop, sql: "SELECT * FROM orders UNION SELECT 1" } });
   check("unsupported SQL is rejected with a position", /line 1, column/.test(badSQL.error || "") && /UNION/.test(badSQL.error || ""),
     badSQL.error);

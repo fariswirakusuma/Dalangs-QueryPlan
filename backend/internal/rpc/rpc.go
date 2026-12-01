@@ -19,6 +19,7 @@ import (
 
 const (
 	MethodParseCatalog = "parseCatalog"
+	MethodCompileSQL   = "compileSql"
 	MethodComputePlan  = "computePlan"
 )
 
@@ -64,12 +65,19 @@ type parseParams struct {
 	Content string `json:"content"`
 }
 
-type planParams struct {
+type compileParams struct {
+	SQL     string          `json:"sql"`
 	Catalog catalog.Catalog `json:"catalog"`
+}
+
+type planParams struct {
+	Catalog    catalog.Catalog `json:"catalog"`
 	// SQL is compiled through Lex -> Parse -> Lower. Query stays available for
-	// callers that already hold a plan spec.
+	// callers that already hold a plan spec; it accepts either a PlanSpec
+	// object or a SQL string, so a model that sends raw SQL never breaks the
+	// unmarshal.
 	SQL        string          `json:"sql,omitempty"`
-	Query      cost.PlanSpec   `json:"query,omitempty"`
+	Query      json.RawMessage `json:"query,omitempty"`
 	Candidates []catalog.Index `json:"candidates,omitempty"`
 }
 
@@ -149,12 +157,43 @@ func dispatch(req Request, timing *dispatchTiming) (any, error) {
 			return nil, fmt.Errorf("invalid params: %w", err)
 		}
 		return catalog.Parse(p.Format, p.Table, []byte(p.Content))
+	case MethodCompileSQL:
+		var p compileParams
+		if err := json.Unmarshal(req.Params, &p); err != nil {
+			return nil, fmt.Errorf("invalid params: %w", err)
+		}
+		started := time.Now()
+		spec, err := sqlparse.Compile(p.SQL, p.Catalog)
+		timing.parseLowerMS = float64(time.Since(started).Nanoseconds()) / 1e6
+		if err != nil {
+			return nil, err
+		}
+		return spec, nil
 	case MethodComputePlan:
 		var p planParams
 		if err := json.Unmarshal(req.Params, &p); err != nil {
 			return nil, fmt.Errorf("invalid params: %w", err)
 		}
-		spec := p.Query
+		spec := cost.PlanSpec{}
+		if len(p.Query) > 0 {
+			// A string is raw SQL that still needs compiling; an object is an
+			// already-lowered PlanSpec. Accepting both keeps a stray string from
+			// breaking the unmarshal.
+			var asSQL string
+			if err := json.Unmarshal(p.Query, &asSQL); err == nil {
+				started := time.Now()
+				lowered, err := sqlparse.Compile(asSQL, p.Catalog)
+				if err != nil {
+					return nil, err
+				}
+				timing.parseLowerMS = float64(time.Since(started).Nanoseconds()) / 1e6
+				spec = lowered
+			} else {
+				if err := json.Unmarshal(p.Query, &spec); err != nil {
+					return nil, fmt.Errorf("invalid params: query must be a SQL string or a plan spec: %w", err)
+				}
+			}
+		}
 		if strings.TrimSpace(p.SQL) != "" {
 			started := time.Now()
 			lowered, err := sqlparse.Compile(p.SQL, p.Catalog)
