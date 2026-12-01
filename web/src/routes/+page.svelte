@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import AgentPipeline from '#lib/components/AgentPipeline.svelte';
 	import AgentTrace from '#lib/components/AgentTrace.svelte';
 	import CatalogEditor from '#lib/components/CatalogEditor.svelte';
 	import ConsentModal from '#lib/components/ConsentModal.svelte';
@@ -44,7 +45,7 @@
 			<span class="mark" aria-hidden="true">◑</span>
 			<div>
 				<h1>Dalangs QueryPlan</h1>
-				<p>browser-native multi-agent SQL plan optimizer</p>
+				<p>Browser-native multi-agent SQL plan optimizer</p>
 			</div>
 		</div>
 		<div class="actions">
@@ -52,8 +53,8 @@
 				{session.status === 'ready' ? 'network validated' : session.status}
 			</span>
 			<span class="tag">{runtimeLabel}</span>
-			<button class="ghost" onclick={() => (settingsOpen = true)}>Inference</button>
-			<button class="ghost" onclick={() => session.discoverMcp()} disabled={session.status !== 'ready'}>MCP</button>
+			<button onclick={() => (settingsOpen = true)}>Inference</button>
+			<button onclick={() => session.discoverMcp()} disabled={session.status !== 'ready'}>MCP</button>
 		</div>
 	</header>
 
@@ -72,7 +73,7 @@
 				<section class="panel">
 					<div class="panel-head">
 						<h2>Catalog</h2>
-						<span class="tag">{session.presetName || 'preset'}</span>
+						<span class="tag"><i class="dot" aria-hidden="true"></i>{session.presetName || 'preset'}</span>
 					</div>
 					<CatalogEditor
 						catalog={session.catalog}
@@ -106,7 +107,7 @@
 			<div class="column">
 				<section class="panel">
 					<div class="panel-head">
-						<h2>Estimated plan</h2>
+						<h2>Plan cost</h2>
 						{#if session.result}<span class="tag">{session.result.metrics.ms.toFixed(0)} ms</span>{/if}
 					</div>
 					<PlanDiffView result={session.result} />
@@ -121,6 +122,7 @@
 							</span>
 						{/if}
 					</div>
+					<AgentPipeline agents={session.agentNames} status={session.agentStatus} />
 					<AgentTrace trace={session.result?.trace ?? []} />
 				</section>
 			</div>
@@ -128,7 +130,7 @@
 
 		<section class="panel telemetry">
 			<div class="panel-head">
-				<h2>Runtime telemetry</h2>
+				<h2>Wasm telemetry</h2>
 				<span class="tag">declared by telemetry.json · values as emitted</span>
 			</div>
 			<TelemetryPanel rows={session.rows} unknown={session.unknownMetrics} />
@@ -162,39 +164,41 @@
 		justify-content: space-between;
 		gap: 1rem;
 		flex-wrap: wrap;
-		padding-bottom: 1.1rem;
-		margin-bottom: 1.1rem;
-		border-bottom: 1px solid var(--line);
+		padding-bottom: 0.9rem;
+		margin-bottom: 1rem;
+		border-bottom: 1px solid var(--border-crisp);
 	}
 
 	.brand {
 		display: flex;
 		align-items: center;
-		gap: 0.7rem;
+		gap: 0.65rem;
 	}
 
 	.brand h1 {
-		font-family: var(--serif);
-		font-size: 1.55rem;
-		font-weight: 500;
+		font-size: 1.25rem;
+		font-weight: 650;
 		letter-spacing: -0.02em;
 	}
 
 	.brand p {
 		margin: 0;
-		color: var(--muted);
-		font-size: 12px;
+		color: var(--text-muted);
+		font-size: 11px;
+		letter-spacing: 0.04em;
+		text-transform: uppercase;
 	}
 
 	.mark {
 		display: grid;
 		place-items: center;
-		width: 2.1rem;
-		height: 2.1rem;
+		width: 1.9rem;
+		height: 1.9rem;
 		border: 1px solid var(--accent);
 		border-radius: 50%;
 		color: var(--accent);
-		font-size: 1.1rem;
+		font-size: 1rem;
+		line-height: 1;
 	}
 
 	.actions {
@@ -204,32 +208,37 @@
 		flex-wrap: wrap;
 	}
 
-	.ghost {
-		background: transparent;
-	}
-
 	.tag {
 		display: inline-flex;
 		align-items: center;
 		gap: 0.35rem;
-		border: 1px solid var(--line-strong);
+		border: 1px solid var(--border-crisp);
 		border-radius: 999px;
-		padding: 0.15rem 0.45rem;
-		color: var(--muted);
+		background: var(--bg-surface);
+		padding: 0.15rem 0.5rem;
+		color: var(--text-muted);
 		font-family: var(--mono);
 		font-size: 11px;
 		white-space: nowrap;
 	}
 
 	.tag.ok {
-		border-color: rgba(200, 245, 106, 0.45);
-		background: var(--accent-dim);
-		color: var(--accent);
+		border-color: rgba(21, 128, 61, 0.45);
+		background: rgba(21, 128, 61, 0.07);
+		color: var(--ok);
 	}
 
 	.tag.bad {
-		border-color: rgba(255, 107, 107, 0.45);
-		color: var(--bad);
+		border-color: rgba(220, 38, 38, 0.45);
+		background: rgba(220, 38, 38, 0.06);
+		color: var(--danger);
+	}
+
+	.dot {
+		width: 6px;
+		height: 6px;
+		border-radius: 50%;
+		background: var(--accent);
 	}
 
 	main {
@@ -241,13 +250,13 @@
 
 	.column {
 		display: grid;
-		gap: 0.75rem;
+		gap: 1rem;
 	}
 
 	.panel {
-		border: 1px solid var(--line);
-		border-radius: 10px;
-		background: linear-gradient(180deg, var(--panel), #0f1115);
+		border: 1px solid var(--border-crisp);
+		border-radius: 8px;
+		background: var(--bg-surface);
 		padding: 1rem 1.1rem;
 	}
 
@@ -257,14 +266,16 @@
 		justify-content: space-between;
 		gap: 1rem;
 		margin-bottom: 0.85rem;
+		padding-bottom: 0.6rem;
+		border-bottom: 1px solid var(--bg-subtle);
 	}
 
 	.panel-head h2,
 	.panel-title {
-		color: var(--muted);
-		font-size: 13px;
-		font-weight: 600;
-		letter-spacing: 0.1em;
+		color: var(--text-muted);
+		font-size: 11px;
+		font-weight: 700;
+		letter-spacing: 0.08em;
 		text-transform: uppercase;
 	}
 
@@ -277,11 +288,11 @@
 	}
 
 	.muted {
-		color: var(--muted);
+		color: var(--text-muted);
 	}
 
 	.error {
-		color: var(--bad);
+		color: var(--danger);
 		font-family: var(--mono);
 		font-size: 12px;
 		white-space: pre-wrap;

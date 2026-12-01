@@ -52,6 +52,8 @@
 <style>
 	.table-scroll {
 		overflow-x: auto;
+		border: 1px solid var(--border-crisp);
+		border-radius: 6px;
 	}
 
 	table {
@@ -62,15 +64,20 @@
 
 	th,
 	td {
-		border-bottom: 1px solid var(--line);
-		padding: 0.35rem 0.4rem;
+		border-bottom: 1px solid var(--border-crisp);
+		padding: 0.35rem 0.5rem;
 		text-align: left;
 	}
 
+	tbody tr:last-child td {
+		border-bottom: 0;
+	}
+
 	th {
-		color: var(--muted);
-		font-size: 11px;
-		font-weight: 600;
+		background: var(--bg-subtle);
+		color: var(--text-muted);
+		font-size: 10.5px;
+		font-weight: 700;
 		letter-spacing: 0.07em;
 		text-transform: uppercase;
 	}
@@ -86,12 +93,12 @@
 	}
 
 	.dim {
-		color: var(--muted);
+		color: var(--text-muted);
 		font-size: 12px;
 	}
 
 	.error {
-		color: var(--bad);
+		color: var(--danger);
 		font-family: var(--mono);
 		font-size: 12px;
 		white-space: pre-wrap;

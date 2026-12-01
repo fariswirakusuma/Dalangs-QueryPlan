@@ -11,11 +11,12 @@ export const panel = (page: Page, heading: string) =>
 export async function ready(page: Page) {
 	await page.goto('/');
 	await expect(page.getByText('network validated')).toBeVisible();
-	await expect(page.getByRole('button', { name: 'Run plan' })).toBeEnabled();
+	await expect(page.getByRole('button', { name: 'Run execution plan' })).toBeEnabled();
 }
 
-/** Runs the plan and waits for the run to finish (Cancel disappears). */
+/** Runs the plan and waits for the run to finish (the Stop control disappears). */
 export async function runPlan(page: Page) {
-	await page.getByRole('button', { name: 'Run plan' }).click();
-	await expect(page.getByRole('button', { name: 'Cancel' })).toHaveCount(0);
+	await page.getByRole('button', { name: /Run execution plan|Running Wasm/ }).click();
+	await expect(page.getByRole('button', { name: 'Stop' })).toHaveCount(0);
+	await expect(page.getByRole('button', { name: 'Run execution plan' })).toBeEnabled();
 }

@@ -56,6 +56,10 @@ export class PlaygroundSession {
 	settings = $state<InferenceSettings>({ ...DEFAULT_SETTINGS });
 	inferenceTarget = $state<InferenceTarget>('none');
 
+	/** Per-agent pipeline state for the progress indicator. */
+	agentStatus = $state<Record<string, 'active' | 'done' | 'failed'>>({});
+	agentNames = $derived(this.network?.agents.map((agent) => agent.name) ?? []);
+
 	#bridge?: WasmBridge;
 	#telemetry?: Telemetry;
 	#consent?: ConsentGate;
@@ -133,6 +137,7 @@ export class PlaygroundSession {
 		this.running = true;
 		this.errorText = '';
 		this.peerResult = null;
+		this.agentStatus = {};
 		this.#telemetry.reset();
 
 		const meter = new LongTaskMeter();
@@ -148,6 +153,10 @@ export class PlaygroundSession {
 		} catch (error) {
 			this.result = null;
 			this.errorText = error instanceof Error ? error.message : String(error);
+			// Whatever was mid-flight is the one that failed.
+			for (const [name, status] of Object.entries(this.agentStatus)) {
+				if (status === 'active') this.agentStatus = { ...this.agentStatus, [name]: 'failed' };
+			}
 		} finally {
 			meter.stop(this.#telemetry);
 			this.#refreshMetrics();
@@ -211,7 +220,10 @@ export class PlaygroundSession {
 			metrics: this.#telemetry,
 			consent: this.#consent,
 			inference,
-			peerFallback: peer ? `/peers/${peer.id}/agent-manifest.json` : undefined
+			peerFallback: peer ? `/peers/${peer.id}/agent-manifest.json` : undefined,
+			onProgress: ({ agent, status }) => {
+				this.agentStatus = { ...this.agentStatus, [agent]: status };
+			}
 		});
 	}
 

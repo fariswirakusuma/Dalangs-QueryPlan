@@ -23,7 +23,7 @@ test('computes the plan in the worker and projects a missing index', async ({ pa
 	await ready(page);
 	await runPlan(page);
 
-	const plan = panel(page, 'Estimated plan');
+	const plan = panel(page, 'Plan cost');
 	await expect(plan).toContainText('99.9% cheaper');
 	await expect(plan).toContainText('NestedLoop');
 	// The DDL is exported from the Wasm result untouched.
@@ -33,7 +33,7 @@ test('computes the plan in the worker and projects a missing index', async ({ pa
 	await expect(panel(page, 'Agent loop')).toContainText('3 invocations · 1 tools');
 
 	// The panel is contract-driven: a wasm_worker metric with a real value.
-	const execRow = panel(page, 'Runtime telemetry').getByRole('row', { name: /wasm_exec_duration_ms/ });
+	const execRow = panel(page, 'Wasm telemetry').getByRole('row', { name: /wasm_exec_duration_ms/ });
 	await expect(execRow).toBeVisible();
 	await expect(execRow).not.toContainText('—');
 });
@@ -54,7 +54,7 @@ test('parses DDL into the catalog inside the worker', async ({ page }) => {
 test('refuses the cross-site peer call when consent is denied', async ({ page }) => {
 	await ready(page);
 	await runPlan(page);
-	await page.getByRole('button', { name: 'Ask the peer' }).click();
+	await page.getByRole('button', { name: 'Ask peer' }).click();
 
 	// The dialog must name the exact target and the fields that would travel.
 	const dialog = page.getByRole('alertdialog');
@@ -67,7 +67,7 @@ test('refuses the cross-site peer call when consent is denied', async ({ page })
 	await expect(dialog).toHaveCount(0);
 	await expect(panel(page, 'Query')).toContainText('peer · refused');
 
-	const consentRow = panel(page, 'Runtime telemetry').getByRole('row', { name: /consent_decision/ });
+	const consentRow = panel(page, 'Wasm telemetry').getByRole('row', { name: /consent_decision/ });
 	await expect(consentRow).toContainText('denied');
 });
 
@@ -80,5 +80,5 @@ test('reports an out-of-catalog query with a source position', async ({ page }) 
 	const alert = page.getByRole('alert').filter({ hasText: 'catalog' });
 	await expect(alert).toBeVisible();
 	await expect(alert).toContainText('line 1, column');
-	await expect(panel(page, 'Estimated plan')).toContainText('Run a query');
+	await expect(panel(page, 'Plan cost')).toContainText('Run a query');
 });

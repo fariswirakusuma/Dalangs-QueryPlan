@@ -81,17 +81,29 @@
 		display: grid;
 		place-items: center;
 		padding: 1rem;
-		background: rgba(4, 5, 7, 0.72);
-		backdrop-filter: blur(3px);
+		background: rgba(17, 24, 39, 0.45);
+		backdrop-filter: blur(2px);
 	}
 
 	.modal {
 		width: min(560px, 100%);
-		border: 1px solid var(--line-strong);
-		border-radius: 12px;
-		background: var(--panel);
+		border: 1px solid var(--border-strong);
+		border-radius: 8px;
+		background: var(--bg-surface);
 		padding: 1.25rem;
-		box-shadow: 0 30px 80px rgba(0, 0, 0, 0.55);
+		box-shadow: 0 18px 48px rgba(17, 24, 39, 0.18);
+		animation: enter 140ms ease-out;
+	}
+
+	@keyframes enter {
+		from {
+			transform: scale(0.98);
+			opacity: 0.6;
+		}
+		to {
+			transform: scale(1);
+			opacity: 1;
+		}
 	}
 
 	form {
@@ -105,7 +117,7 @@
 
 	.detail {
 		margin: 0;
-		color: var(--muted);
+		color: var(--text-muted);
 		font-size: 12px;
 	}
 
@@ -120,7 +132,7 @@
 
 	.modes legend {
 		margin-bottom: 0.35rem;
-		color: var(--muted);
+		color: var(--text-muted);
 		font-size: 12px;
 		letter-spacing: 0.06em;
 		text-transform: uppercase;
@@ -147,7 +159,7 @@
 
 	.hint {
 		margin: 0;
-		color: var(--muted);
+		color: var(--text-muted);
 		font-size: 12px;
 	}
 
@@ -168,19 +180,17 @@
 		gap: 0.5rem;
 	}
 
-	.ghost {
-		background: transparent;
-	}
-
 	.primary {
-		border-color: var(--accent);
+		border: 1px solid var(--accent);
+		border-bottom: 2px solid var(--accent-edge);
 		background: var(--accent);
-		color: var(--bg);
-		font-weight: 650;
+		color: var(--accent-on);
+		font-weight: 600;
 	}
 
 	.primary:hover:not(:disabled) {
-		background: #d7ff85;
-		color: var(--bg);
+		border-color: var(--accent-hover);
+		background: var(--accent-hover);
+		color: var(--accent-on);
 	}
 </style>

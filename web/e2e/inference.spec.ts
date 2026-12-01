@@ -19,7 +19,7 @@ test('completes an inference-mode run through the router', async ({ page }) => {
 
 	await runPlan(page);
 
-	const plan = panel(page, 'Estimated plan');
+	const plan = panel(page, 'Plan cost');
 	await expect(plan).toContainText('IndexScan');
 	await expect(plan).toContainText('cheaper');
 	// The numbers come from the tool result, not from the model's prose.

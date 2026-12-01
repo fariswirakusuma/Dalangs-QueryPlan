@@ -27,7 +27,7 @@
 <style>
 	.empty {
 		margin: 0;
-		color: var(--muted);
+		color: var(--text-muted);
 		font-size: 12px;
 	}
 
@@ -40,8 +40,12 @@
 	}
 
 	.trace li {
-		border-left: 2px solid var(--line-strong);
+		border-left: 2px solid var(--border-crisp);
 		padding-left: 0.7rem;
+	}
+
+	.trace li:last-child {
+		border-left-color: var(--text-muted);
 	}
 
 	.trace li:first-child {
@@ -67,10 +71,11 @@
 	.tag {
 		display: inline-flex;
 		align-items: center;
-		border: 1px solid var(--line-strong);
+		border: 1px solid var(--border-crisp);
 		border-radius: 999px;
-		padding: 0.15rem 0.45rem;
-		color: var(--muted);
+		background: var(--bg-surface);
+		padding: 0.15rem 0.5rem;
+		color: var(--text-muted);
 		font-family: var(--mono);
 		font-size: 11px;
 		white-space: nowrap;
@@ -79,7 +84,7 @@
 	.summary {
 		margin: 0.2rem 0 0;
 		overflow: hidden;
-		color: var(--muted);
+		color: var(--text-muted);
 		font-family: var(--mono);
 		font-size: 12px;
 		text-overflow: ellipsis;

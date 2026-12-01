@@ -19,8 +19,8 @@
 				<pre>{JSON.stringify(request.arguments, null, 2)}</pre>
 			{/if}
 			<div class="actions">
-				<button class="ghost" onclick={() => onDecide('denied')}>Deny</button>
-				<button class="primary" onclick={() => onDecide('granted')}>Allow once</button>
+				<button class="deny" onclick={() => onDecide('denied')}>Deny</button>
+				<button class="allow" onclick={() => onDecide('granted')}>Allow once</button>
 			</div>
 		</div>
 	</div>
@@ -34,25 +34,39 @@
 		display: grid;
 		place-items: center;
 		padding: 1rem;
-		background: rgba(4, 5, 7, 0.72);
-		backdrop-filter: blur(3px);
+		background: rgba(17, 24, 39, 0.45);
+		backdrop-filter: blur(2px);
 	}
 
+	/* The decision is security-critical: arrive fast, do not bounce. */
 	.modal {
 		width: min(560px, 100%);
-		border: 1px solid var(--line-strong);
-		border-radius: 12px;
-		background: var(--panel);
+		border: 1px solid var(--border-strong);
+		border-radius: 8px;
+		background: var(--bg-surface);
 		padding: 1.25rem;
-		box-shadow: 0 30px 80px rgba(0, 0, 0, 0.55);
+		box-shadow: 0 18px 48px rgba(17, 24, 39, 0.18);
+		animation: enter 140ms ease-out;
+	}
+
+	@keyframes enter {
+		from {
+			transform: scale(0.98);
+			opacity: 0.6;
+		}
+		to {
+			transform: scale(1);
+			opacity: 1;
+		}
 	}
 
 	.kind {
 		display: inline-flex;
 		margin: 0 0 0.5rem;
-		border: 1px solid rgba(255, 180, 84, 0.45);
+		border: 1px solid rgba(180, 83, 9, 0.4);
 		border-radius: 999px;
-		padding: 0.15rem 0.45rem;
+		background: rgba(180, 83, 9, 0.07);
+		padding: 0.15rem 0.5rem;
 		color: var(--warn);
 		font-family: var(--mono);
 		font-size: 11px;
@@ -65,7 +79,7 @@
 
 	.detail {
 		margin: 0 0 0.5rem;
-		color: var(--muted);
+		color: var(--text-muted);
 	}
 
 	.target {
@@ -79,15 +93,17 @@
 
 	.args {
 		margin: 0.5rem 0 0.25rem;
-		color: var(--muted);
-		font-size: 12px;
+		color: var(--text-muted);
+		font-size: 11px;
+		letter-spacing: 0.04em;
+		text-transform: uppercase;
 	}
 
 	pre {
 		margin: 0;
-		border: 1px solid var(--line);
+		border: 1px solid var(--border-crisp);
 		border-radius: 6px;
-		background: var(--bg);
+		background: var(--bg-subtle);
 		padding: 0.7rem;
 		overflow-x: auto;
 		font-size: 12px;
@@ -100,19 +116,42 @@
 		margin-top: 1rem;
 	}
 
-	.ghost {
-		background: transparent;
+	.deny {
+		border-color: var(--danger);
+		border-bottom: 2px solid var(--danger-hover);
+		background: var(--bg-surface);
+		color: var(--danger);
+		font-weight: 600;
 	}
 
-	.primary {
-		border-color: var(--accent);
+	.deny:hover:not(:disabled) {
+		border-color: var(--danger-hover);
+		background: rgba(220, 38, 38, 0.06);
+		color: var(--danger-hover);
+	}
+
+	.allow {
+		border: 1px solid var(--accent);
+		border-bottom: 2px solid var(--accent-edge);
 		background: var(--accent);
-		color: var(--bg);
-		font-weight: 650;
+		color: var(--accent-on);
+		font-weight: 600;
 	}
 
-	.primary:hover:not(:disabled) {
-		background: #d7ff85;
-		color: var(--bg);
+	.allow:hover:not(:disabled) {
+		border-color: var(--accent-hover);
+		background: var(--accent-hover);
+		color: var(--accent-on);
+	}
+
+	.allow:active:not(:disabled) {
+		border-bottom-width: 1px;
+		transform: translateY(1px);
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		.modal {
+			animation: none;
+		}
 	}
 </style>

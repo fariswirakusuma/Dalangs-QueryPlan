@@ -95,6 +95,8 @@
 	.table-scroll {
 		margin: 0.75rem 0;
 		overflow-x: auto;
+		border: 1px solid var(--border-crisp);
+		border-radius: 6px;
 	}
 
 	table {
@@ -105,15 +107,20 @@
 
 	th,
 	td {
-		border-bottom: 1px solid var(--line);
-		padding: 0.35rem 0.4rem;
+		border-bottom: 1px solid var(--border-crisp);
+		padding: 0.4rem 0.5rem;
 		text-align: left;
 	}
 
+	tbody tr:last-child td {
+		border-bottom: 0;
+	}
+
 	th {
-		color: var(--muted);
-		font-size: 11px;
-		font-weight: 600;
+		background: var(--bg-subtle);
+		color: var(--text-muted);
+		font-size: 10.5px;
+		font-weight: 700;
 		letter-spacing: 0.07em;
 		text-transform: uppercase;
 	}
@@ -124,21 +131,25 @@
 		font-variant-numeric: tabular-nums;
 	}
 
+	tbody tr:hover td {
+		background: var(--accent-soft);
+	}
+
 	.name {
 		font-family: var(--mono);
 	}
 
 	.muted {
-		color: var(--muted);
+		color: var(--text-muted);
 	}
 
-	.spaced {
-		margin-top: 0.5rem;
+		.spaced {
+		margin-top: 0.75rem;
 	}
 
 	.hint {
 		margin: 0.4rem 0;
-		color: var(--muted);
+		color: var(--text-muted);
 		font-size: 12px;
 	}
 
@@ -156,7 +167,7 @@
 	}
 
 	.error {
-		color: var(--bad);
+		color: var(--danger);
 		font-family: var(--mono);
 		font-size: 12px;
 		white-space: pre-wrap;

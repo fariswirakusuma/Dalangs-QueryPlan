@@ -1,0 +1,110 @@
+<script lang="ts">
+	let {
+		agents,
+		status
+	}: { agents: string[]; status: Record<string, 'active' | 'done' | 'failed'> } = $props();
+</script>
+
+<ol class="pipeline" aria-label="Agent pipeline">
+	{#each agents as agent, index (agent)}
+		<li class="node" data-status={status[agent] ?? 'pending'}>
+			<span class="dot" aria-hidden="true"></span>
+			<span class="name">{agent}</span>
+			{#if index < agents.length - 1}
+				<span class="edge" aria-hidden="true">→</span>
+			{/if}
+		</li>
+	{/each}
+</ol>
+
+<style>
+	.pipeline {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 0.4rem;
+		list-style: none;
+		margin: 0 0 0.85rem;
+		padding: 0;
+	}
+
+	.node {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.4rem;
+	}
+
+	.name {
+		border: 1px solid var(--border-crisp);
+		border-radius: 999px;
+		background: var(--bg-surface);
+		padding: 0.15rem 0.5rem;
+		color: var(--text-muted);
+		font-family: var(--mono);
+		font-size: 11px;
+		transition:
+			color 120ms ease,
+			border-color 120ms ease,
+			background-color 120ms ease;
+	}
+
+	.dot {
+		width: 7px;
+		height: 7px;
+		border-radius: 50%;
+		background: var(--border-strong);
+		transition: background-color 120ms ease;
+	}
+
+	.edge {
+		color: var(--border-strong);
+		font-size: 11px;
+	}
+
+	/* Active: pulse the dot, tint the pill. Never a jump. */
+	.node[data-status='active'] .dot {
+		background: var(--accent);
+		animation: pulse 1.2s ease-in-out infinite;
+	}
+
+	.node[data-status='active'] .name {
+		border-color: var(--accent);
+		background: var(--accent-soft);
+		color: var(--accent-hover);
+	}
+
+	/* Locked states: colour is the result, not decoration. */
+	.node[data-status='done'] .dot {
+		background: var(--ok);
+	}
+
+	.node[data-status='done'] .name {
+		border-color: rgba(21, 128, 61, 0.4);
+		color: var(--ok);
+	}
+
+	.node[data-status='failed'] .dot {
+		background: var(--warn);
+	}
+
+	.node[data-status='failed'] .name {
+		border-color: rgba(180, 83, 9, 0.4);
+		color: var(--warn);
+	}
+
+	@keyframes pulse {
+		0%,
+		100% {
+			opacity: 1;
+		}
+		50% {
+			opacity: 0.4;
+		}
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		.node[data-status='active'] .dot {
+			animation: none;
+		}
+	}
+</style>

@@ -86,6 +86,11 @@ export interface PeerResult {
 	detail?: string;
 }
 
+export interface AgentProgress {
+	agent: string;
+	status: 'active' | 'done';
+}
+
 export interface RuntimeOptions {
 	network: NetworkDefinition;
 	actions: ActionClient;
@@ -95,6 +100,8 @@ export interface RuntimeOptions {
 	/** Demo fallback served from the same origin when the peer host is absent. */
 	peerFallback?: string;
 	peerTimeoutMs?: number;
+	/** Fired as each agent starts and finishes, for the pipeline indicator. */
+	onProgress?: (event: AgentProgress) => void;
 }
 
 interface RunContext {
@@ -119,6 +126,7 @@ export class AgentRuntime {
 	#inference: InferenceConfig | null;
 	#peerFallback?: string;
 	#peerTimeoutMs: number;
+	#onProgress?: (event: AgentProgress) => void;
 	#controller: AbortController | null = null;
 	#remoteCalls = 0;
 
@@ -134,6 +142,7 @@ export class AgentRuntime {
 		this.#inference = options.inference ?? null;
 		this.#peerFallback = options.peerFallback;
 		this.#peerTimeoutMs = options.peerTimeoutMs ?? 8000;
+		this.#onProgress = options.onProgress;
 	}
 
 	get mode(): RuntimeMode {
@@ -315,10 +324,12 @@ export class AgentRuntime {
 		ctx.maxDepth = Math.max(ctx.maxDepth, ctx.depth);
 
 		const started = performance.now();
+		this.#onProgress?.({ agent: agent.name, status: 'active' });
 		const output =
 			ctx.mode === 'deterministic'
 				? await this.#deterministicAgent(ctx, agent)
 				: await this.#inferenceAgent(ctx, agent, content);
+		this.#onProgress?.({ agent: agent.name, status: 'done' });
 
 		const problems = validateAgainst(agent.output_schema, output);
 		if (problems.length > 0) {

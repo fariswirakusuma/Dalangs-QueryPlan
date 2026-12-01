@@ -8,6 +8,9 @@
 		if (value >= 1) return value.toFixed(2);
 		return value === 0 ? '0' : value.toPrecision(2);
 	};
+
+	// Bars are relative to the more expensive plan so the shrink is the message.
+	const width = (value: number, max: number) => (max <= 0 ? 0 : Math.max(2, (value / max) * 100));
 </script>
 
 {#if !result}
@@ -16,15 +19,32 @@
 	<div class="head">
 		<div class="paths">
 			<span class="tag">{result.plan.before.root.op}</span>
-			<span class="muted">→</span>
+			<span class="arrow" aria-hidden="true">→</span>
 			<span class="tag ok">{result.plan.after.root.op}</span>
 		</div>
-		<span class="tag" class:ok={result.plan.deltaPercent > 0} class:warn={result.plan.deltaPercent <= 0}>
+		<span class="delta" class:down={result.plan.deltaPercent > 0}>
 			{result.plan.deltaPercent.toFixed(1)}% cheaper
 		</span>
 	</div>
 
 	<p class="summary">{result.summary.plan_summary}</p>
+
+	<div class="bars">
+		<div class="bar-row">
+			<span class="bar-label">before</span>
+			<div class="track">
+				<div class="fill before" style="width: {width(result.plan.before.total, result.plan.before.total)}%"></div>
+			</div>
+			<span class="bar-value">{rows(result.plan.before.total)}</span>
+		</div>
+		<div class="bar-row">
+			<span class="bar-label">after</span>
+			<div class="track">
+				<div class="fill after" style="width: {width(result.plan.after.total, result.plan.before.total)}%"></div>
+			</div>
+			<span class="bar-value">{rows(result.plan.after.total)}</span>
+		</div>
+	</div>
 
 	<div class="table-scroll">
 		<table>
@@ -98,40 +118,94 @@
 		gap: 0.5rem;
 	}
 
+	.arrow {
+		color: var(--border-strong);
+	}
+
 	.tag {
 		display: inline-flex;
 		align-items: center;
-		border: 1px solid var(--line-strong);
+		border: 1px solid var(--border-crisp);
 		border-radius: 999px;
-		padding: 0.15rem 0.45rem;
-		color: var(--muted);
+		background: var(--bg-surface);
+		padding: 0.15rem 0.5rem;
+		color: var(--text-muted);
 		font-family: var(--mono);
 		font-size: 11px;
 		white-space: nowrap;
 	}
 
 	.tag.ok {
-		border-color: rgba(200, 245, 106, 0.45);
-		background: var(--accent-dim);
-		color: var(--accent);
+		border-color: rgba(21, 128, 61, 0.45);
+		background: rgba(21, 128, 61, 0.07);
+		color: var(--ok);
 	}
 
-	.tag.warn {
-		border-color: rgba(255, 180, 84, 0.45);
-		color: var(--warn);
+	.delta {
+		color: var(--text-muted);
+		font-family: var(--mono);
+		font-size: 12px;
+		font-variant-numeric: tabular-nums;
+	}
+
+	.delta.down {
+		color: var(--ok);
+		font-weight: 600;
 	}
 
 	.summary {
-		margin: 0.6rem 0;
+		margin: 0.6rem 0 0.75rem;
 	}
 
-	.detail {
-		margin: 0.3rem 0 0;
-		font-size: 12px;
+	/* Cost comparison: the shrink is the story, so it animates on one easing. */
+	.bars {
+		display: grid;
+		gap: 0.35rem;
+		margin-bottom: 0.9rem;
+	}
+
+	.bar-row {
+		display: grid;
+		grid-template-columns: 3.5rem minmax(0, 1fr) 6.5rem;
+		align-items: center;
+		gap: 0.5rem;
+	}
+
+	.bar-label,
+	.bar-value {
+		color: var(--text-muted);
+		font-family: var(--mono);
+		font-size: 11px;
+		font-variant-numeric: tabular-nums;
+	}
+
+	.bar-value {
+		color: var(--text-primary);
+		text-align: right;
+	}
+
+	.track {
+		height: 8px;
+		border-radius: 2px;
+		background: var(--bg-subtle);
+		overflow: hidden;
+	}
+
+	.fill {
+		height: 100%;
+		transition: width 280ms cubic-bezier(0.16, 1, 0.3, 1);
+	}
+
+	.fill.before {
+		background: var(--border-strong);
+	}
+
+	.fill.after {
+		background: var(--accent);
 	}
 
 	.muted {
-		color: var(--muted);
+		color: var(--text-muted);
 	}
 
 	.table-scroll {
@@ -141,20 +215,20 @@
 	table {
 		width: 100%;
 		border-collapse: collapse;
-		font-size: 13px;
+		font-size: 12.5px;
 	}
 
 	th,
 	td {
-		border-bottom: 1px solid var(--line);
+		border-bottom: 1px solid var(--border-crisp);
 		padding: 0.35rem 0.4rem;
 		text-align: left;
 	}
 
 	th {
-		color: var(--muted);
-		font-size: 11px;
-		font-weight: 600;
+		color: var(--text-muted);
+		font-size: 10.5px;
+		font-weight: 700;
 		letter-spacing: 0.07em;
 		text-transform: uppercase;
 	}
@@ -169,19 +243,25 @@
 		font-family: var(--mono);
 	}
 
+	.detail {
+		margin: 0.3rem 0 0;
+		font-size: 12px;
+	}
+
 	h3 {
 		margin: 0.9rem 0 0.3rem;
-		color: var(--muted);
-		font-size: 12px;
-		letter-spacing: 0.06em;
+		color: var(--text-muted);
+		font-size: 11px;
+		font-weight: 700;
+		letter-spacing: 0.07em;
 		text-transform: uppercase;
 	}
 
 	pre {
 		margin: 0;
-		border: 1px solid var(--line);
+		border: 1px solid var(--border-crisp);
 		border-radius: 6px;
-		background: var(--bg);
+		background: var(--bg-subtle);
 		padding: 0.7rem;
 		overflow-x: auto;
 		font-size: 12px;
@@ -191,5 +271,11 @@
 		margin: 0.3rem 0 0;
 		padding-left: 1.1rem;
 		font-size: 12px;
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		.fill {
+			transition: none;
+		}
 	}
 </style>

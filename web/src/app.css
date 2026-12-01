@@ -1,23 +1,37 @@
-/* Design tokens and a base reset — the only global stylesheet.
-   Everything else lives in each component's scoped <style>: Svelte hashes those
-   selectors, so a rule in a component can never leak into another panel. */
+/* Industrial Light / Swiss Instrument.
+   Tokens and a base reset only — every component owns its scoped <style>.
+   Light, precise, one accent, no decoration: the numbers are the interface. */
 
 :root {
-	--bg: #0b0c0f;
-	--panel: #111318;
-	--panel-2: #161920;
-	--line: #242932;
-	--line-strong: #33394a;
-	--text: #e8eaed;
-	--muted: #8d95a1;
-	--accent: #c8f56a;
-	--accent-dim: rgba(200, 245, 106, 0.12);
-	--warn: #ffb454;
-	--bad: #ff6b6b;
-	--mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
-	--sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
-	--serif: ui-serif, "Iowan Old Style", Georgia, serif;
-	color-scheme: dark;
+	--bg-canvas: #f6f7f9;
+	--bg-surface: #ffffff;
+	--bg-subtle: #eceef2;
+
+	--border-crisp: #d0d5dd;
+	--border-strong: #98a2b3;
+
+	--text-primary: #111827;
+	--text-muted: #4b5563;
+
+	--accent: #ea580c;
+	--accent-hover: #c2410c;
+	--accent-edge: #9a3412;
+	--accent-on: #ffffff;
+	--accent-soft: rgba(234, 88, 12, 0.1);
+
+	--danger: #dc2626;
+	--danger-hover: #b91c1c;
+	--ok: #15803d;
+	--warn: #b45309;
+	--info: #0052cc;
+
+	--mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+	--sans: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+
+	--ease-tactile: cubic-bezier(0.2, 0, 0, 1);
+	--ease-out-soft: cubic-bezier(0.16, 1, 0.3, 1);
+
+	color-scheme: light;
 }
 
 *,
@@ -33,14 +47,10 @@ body {
 
 body {
 	min-height: 100dvh;
-	background-color: var(--bg);
-	background-image:
-		radial-gradient(circle at 12% -10%, rgba(200, 245, 106, 0.07), transparent 45%),
-		radial-gradient(circle at 88% 0%, rgba(90, 130, 255, 0.06), transparent 40%);
-	background-attachment: fixed;
-	color: var(--text);
+	background: var(--bg-canvas);
+	color: var(--text-primary);
 	font-family: var(--sans);
-	font-size: 15px;
+	font-size: 14px;
 	line-height: 1.5;
 	-webkit-font-smoothing: antialiased;
 }
@@ -50,28 +60,31 @@ h2,
 h3 {
 	margin: 0;
 	font-weight: 600;
+	letter-spacing: -0.01em;
 }
 
 a {
-	color: var(--accent);
+	color: var(--info);
 }
 
 code,
 pre,
 kbd {
 	font-family: var(--mono);
+	font-variant-numeric: tabular-nums;
 }
 
 label {
 	display: block;
 	margin-bottom: 0.35rem;
-	color: var(--muted);
-	font-size: 12px;
+	color: var(--text-muted);
+	font-size: 11px;
+	font-weight: 600;
 	letter-spacing: 0.06em;
 	text-transform: uppercase;
 }
 
-/* Base form controls. Component styles add layout and variants only. */
+/* Base controls: components add variants and layout only. */
 button,
 input,
 select,
@@ -82,42 +95,71 @@ textarea {
 
 button {
 	cursor: pointer;
-	border: 1px solid var(--line-strong);
+	border: 1px solid var(--border-strong);
 	border-radius: 6px;
-	background: var(--panel-2);
+	background: var(--bg-surface);
 	padding: 0.45rem 0.85rem;
-	transition: border-color 120ms ease, background 120ms ease, color 120ms ease;
+	font-weight: 500;
+	transition:
+		transform 80ms var(--ease-tactile),
+		background-color 120ms ease,
+		border-color 120ms ease,
+		color 120ms ease;
 }
 
 button:hover:not(:disabled) {
-	border-color: var(--accent);
-	color: var(--accent);
+	border-color: var(--text-muted);
+}
+
+button:active:not(:disabled) {
+	transform: translateY(1px);
 }
 
 button:disabled {
 	cursor: not-allowed;
-	opacity: 0.45;
+	opacity: 0.55;
 }
 
 input,
 select,
 textarea {
 	width: 100%;
-	border: 1px solid var(--line);
+	border: 1px solid var(--border-crisp);
 	border-radius: 6px;
-	background: var(--bg);
+	background: var(--bg-surface);
 	padding: 0.45rem 0.6rem;
+}
+
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+	border-color: var(--accent);
+	outline: 2px solid var(--accent-soft);
+	outline-offset: 0;
 }
 
 textarea {
 	min-height: 120px;
 	resize: vertical;
 	font-family: var(--mono);
-	font-size: 13px;
-	line-height: 1.55;
+	font-size: 12.5px;
+	line-height: 1.6;
+	font-variant-numeric: tabular-nums;
 }
 
 :focus-visible {
 	outline: 2px solid var(--accent);
 	outline-offset: 1px;
+}
+
+/* Functional motion is opt-out, never decorative. */
+@media (prefers-reduced-motion: reduce) {
+	*,
+	*::before,
+	*::after {
+		animation-duration: 0.001ms !important;
+		animation-iteration-count: 1 !important;
+		transition-duration: 0.001ms !important;
+		scroll-behavior: auto !important;
+	}
 }
