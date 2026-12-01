@@ -14,11 +14,6 @@
 	// PlaygroundSession, which talks to the wasm bridge and the agent runtime.
 	const session = new PlaygroundSession();
 
-	// total_cents is deliberately unindexed in the e-commerce preset, so the
-	// default query shows a real projection instead of a flat 0%.
-	let sql = $state(
-		"SELECT o.id, o.total_cents FROM orders o JOIN customers c ON o.customer_id = c.id WHERE c.country = 'US' AND o.total_cents = 4999"
-	);
 	let settingsOpen = $state(false);
 
 	onMount(() => {
@@ -93,15 +88,16 @@
 						<span class="tag">select · joins · where</span>
 					</div>
 					<SqlWorkbench
-						bind:value={sql}
+						value={session.sql}
+						oninput={(value) => (session.sql = value)}
 						running={session.running}
 						canAsk={Boolean(session.result)}
 						error={session.errorText}
 						peer={session.peerResult}
 						mcpNote={session.mcpNote}
-						onRun={() => session.run(sql)}
+						onRun={() => session.run()}
 						onCancel={() => session.cancel()}
-						onAsk={() => session.askPeer(sql)}
+						onAsk={() => session.askPeer()}
 					/>
 				</section>
 			</div>

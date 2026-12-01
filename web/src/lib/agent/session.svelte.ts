@@ -20,6 +20,7 @@ import { WasmBridge } from '#lib/wasm/bridge';
 import { ConsentGate, type ConsentDecision, type ConsentRequest } from './consent';
 import type { InferenceConfig, InferenceMode, InferenceSettings } from './inference';
 import { AgentRuntime, type PeerResult, type RunResult } from './runtime';
+import { exampleQuery } from './examples';
 import { validateContractSet } from './validator';
 
 export type SessionStatus = 'loading' | 'ready' | 'error';
@@ -46,6 +47,8 @@ export class PlaygroundSession {
 	catalog = $state<Catalog>({ tables: [] });
 	presets = $state<Preset[]>([]);
 	presetName = $state('');
+	/** The query is part of the catalog context: it changes with the preset. */
+	sql = $state('');
 	result = $state<RunResult | null>(null);
 	running = $state(false);
 	errorText = $state('');
@@ -96,6 +99,9 @@ export class PlaygroundSession {
 			if (this.presets.length > 0) {
 				this.presetName = this.presets[0].name;
 				this.catalog = { tables: this.presets[0].tables };
+				this.sql = exampleQuery(this.presetName, this.catalog);
+			} else {
+				this.sql = 'SELECT 1';
 			}
 
 			await this.#rebuildRuntime();
@@ -114,10 +120,12 @@ export class PlaygroundSession {
 		this.#bridge?.terminate();
 	}
 
+	/** Switching the catalog also switches the example query, never a stale one. */
 	selectPreset(name: string): void {
 		this.presetName = name;
 		const preset = this.presets.find((candidate) => candidate.name === name);
 		if (preset) this.catalog = { tables: preset.tables };
+		this.sql = exampleQuery(this.presetName, this.catalog);
 	}
 
 	/** Parses DDL/CSV inside the worker and adopts the result as the catalog. */
@@ -128,6 +136,8 @@ export class PlaygroundSession {
 			if (!call.result?.tables?.length) return 'no tables were parsed from that input';
 			this.catalog = call.result;
 			this.presetName = 'custom';
+			// A parsed catalog has no curated example: scan its first table.
+			this.sql = exampleQuery('custom', this.catalog);
 			this.#refreshMetrics();
 			return null;
 		} catch (error) {
@@ -135,7 +145,7 @@ export class PlaygroundSession {
 		}
 	}
 
-	async run(sql: string): Promise<void> {
+	async run(): Promise<void> {
 		if (!this.#runtime || !this.#telemetry || this.running) return;
 		this.running = true;
 		this.errorText = '';
@@ -149,7 +159,7 @@ export class PlaygroundSession {
 			// $state.snapshot unwraps Svelte's reactive proxies: a proxy cannot be
 			// structured-cloned into the Web Worker.
 			this.result = await this.#runtime.run({
-				query: sql,
+				query: this.sql,
 				catalog: $state.snapshot(this.catalog),
 				preset: this.presetName
 			});
@@ -171,11 +181,11 @@ export class PlaygroundSession {
 		this.#runtime?.cancel();
 	}
 
-	async askPeer(sql: string): Promise<void> {
+	async askPeer(): Promise<void> {
 		if (!this.#runtime || !this.result) return;
 		this.peerResult = null;
 		this.peerResult = await this.#runtime.callPeer({
-			query: sql,
+			query: this.sql,
 			planSummary: this.result.summary.plan_summary,
 			preset: this.presetName
 		});

@@ -53,6 +53,31 @@ test('computes the plan in the worker and projects a missing index', async ({ pa
 	await expect(execRow).not.toContainText('—');
 });
 
+test('every preset example query runs against its own catalog', async ({ page }) => {
+	await ready(page);
+
+	for (const preset of ['E-Commerce Scale', 'Airlines Scale', 'Campus Scale']) {
+		await page.locator('#preset').selectOption({ label: preset });
+		await runPlan(page);
+		await expect(page.getByRole('alert')).toHaveCount(0);
+		await expect(panel(page, 'Plan cost')).toContainText('% cheaper');
+	}
+});
+
+test('parsing a catalog replaces the query with one that fits it', async ({ page }) => {
+	await ready(page);
+
+	// The sample DDL creates "events"; the example query must follow the catalog
+	// instead of still asking for the e-commerce tables.
+	await page.getByRole('button', { name: 'Use sample' }).click();
+	await page.getByRole('button', { name: 'Parse catalog' }).click();
+	await expect(panel(page, 'Catalog')).toContainText('events');
+	await expect(page.locator('#sql')).toHaveValue('SELECT * FROM events');
+
+	await runPlan(page);
+	await expect(page.getByRole('alert')).toHaveCount(0);
+});
+
 test('parses DDL into the catalog inside the worker', async ({ page }) => {
 	await ready(page);
 

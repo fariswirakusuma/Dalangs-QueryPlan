@@ -2,7 +2,8 @@
 	import type { PeerResult } from '#lib/agent/runtime';
 
 	let {
-		value = $bindable(''),
+		value,
+		oninput,
 		running,
 		canAsk,
 		error,
@@ -12,7 +13,8 @@
 		onCancel,
 		onAsk
 	}: {
-		value?: string;
+		value: string;
+		oninput: (value: string) => void;
 		running: boolean;
 		canAsk: boolean;
 		error: string;
@@ -25,7 +27,13 @@
 </script>
 
 <label for="sql">SQL → plan spec (compiled in the Web Worker)</label>
-<textarea id="sql" bind:value spellcheck="false" rows="7"></textarea>
+<textarea
+	id="sql"
+	value={value}
+	oninput={(event) => oninput(event.currentTarget.value)}
+	spellcheck="false"
+	rows="7"
+></textarea>
 
 <div class="actions">
 	<button class="primary" onclick={onRun} disabled={running}>
