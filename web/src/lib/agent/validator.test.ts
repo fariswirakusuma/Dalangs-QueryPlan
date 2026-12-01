@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { findCycle, longestChain, validateAgainst, validateNetwork } from './validator';
+import { findCycle, longestChain, validateAgainst, validateContractSet, validateManifest, validateNetwork } from './validator';
 import type { NetworkDefinition } from '#lib/contracts/network';
 import network from '../../../static/dalangs_network.json';
+import manifest from '../../../static/agent-manifest.json';
 
 function published(): NetworkDefinition {
 	return structuredClone(network) as unknown as NetworkDefinition;
@@ -63,6 +64,55 @@ describe('validateNetwork', () => {
 		const def = clone();
 		def.sly_data.policy = 'allow_all';
 		expect(validateNetwork(def).join()).toContain('deny_by_default');
+	});
+});
+
+describe('the contract set gate', () => {
+	const publishedManifest = () => structuredClone(manifest) as unknown as Record<string, any>;
+
+	it('accepts the published manifest and network together', () => {
+		expect(validateManifest(manifest)).toEqual([]);
+		expect(validateContractSet(manifest, published())).toEqual([]);
+	});
+
+	it('rejects a manifest that is not a JSON object', () => {
+		expect(validateManifest(null)).toEqual(['agent-manifest.json must be a JSON object']);
+	});
+
+	it('rejects a front_agent that disagrees with the network', () => {
+		const doc = publishedManifest();
+		doc.network.front_agent = 'plan_detector';
+		expect(validateContractSet(doc, published()).join()).toContain('front_agent disagrees');
+	});
+
+	it('rejects limits that disagree with the network', () => {
+		const doc = publishedManifest();
+		doc.execution.limits.max_delegation_depth = 9;
+		expect(validateContractSet(doc, published()).join()).toContain('limit max_delegation_depth disagrees');
+	});
+
+	it('rejects an artifact that disagrees with the network tool', () => {
+		const doc = publishedManifest();
+		doc.execution.local_site_actions[0].artifact = '/other.wasm';
+		expect(validateContractSet(doc, published()).join()).toContain('artifact disagrees');
+	});
+
+	it('rejects peer lists that disagree', () => {
+		const doc = publishedManifest();
+		doc.peers = [];
+		expect(validateContractSet(doc, published()).join()).toContain('peer ids disagree');
+	});
+
+	it('rejects a manifest that does not publish what the app fetches', () => {
+		const doc = publishedManifest();
+		doc.cors.documents = ['/agent-manifest.json'];
+		expect(validateContractSet(doc, published()).join()).toContain('cors.documents must publish /dalangs_network.json');
+	});
+
+	it('rejects a manifest that claims the credential leaves memory', () => {
+		const doc = publishedManifest();
+		doc.inference.byok.credential_storage = 'local_storage';
+		expect(validateContractSet(doc, published()).join()).toContain('credential_storage must be "memory_only"');
 	});
 });
 

@@ -1,8 +1,4 @@
-// Pre-execution validation. Nothing in this file talks to a model: the runtime
-// calls validateNetwork() before the first turn and validateAgainst() before any
-// tool result reaches an agent, so a malformed network or a wrong-shaped call is
-// rejected locally.
-
+import type { AgentManifest } from '#lib/contracts/manifest';
 import type { AgentDefinition, NetworkDefinition } from '#lib/contracts/network';
 import { schemaProblems, validateSchema } from './json-schema';
 
@@ -22,6 +18,113 @@ function isObject(value: unknown): value is Record<string, unknown> {
 
 function positiveInt(value: unknown): boolean {
 	return typeof value === 'number' && Number.isInteger(value) && value > 0;
+}
+
+const LIMIT_KEYS = ['max_delegation_depth', 'max_agent_invocations', 'max_turns', 'max_remote_calls'] as const;
+
+/**
+ * The manifest is the public KTP: identity, capabilities, and the policy claims
+ * an external agent or a judge reads without executing anything. It is validated
+ * on its own here, then cross-checked against the network by validateContractSet.
+ */
+export function validateManifest(manifest: unknown): string[] {
+	if (!isObject(manifest)) return ['agent-manifest.json must be a JSON object'];
+	const doc = manifest as unknown as Partial<AgentManifest>;
+	const problems: string[] = [];
+
+	if (typeof doc.manifest_version !== 'string' || doc.manifest_version.trim() === '') {
+		problems.push('agent-manifest.json is missing manifest_version');
+	}
+	if (!isObject(doc.network)) {
+		problems.push('agent-manifest.json is missing the network block');
+	} else {
+		if (typeof doc.network.front_agent !== 'string' || doc.network.front_agent === '') {
+			problems.push('agent-manifest.json is missing network.front_agent');
+		}
+		if (typeof doc.network.network_definition !== 'string' || !doc.network.network_definition.startsWith('/')) {
+			problems.push('network.network_definition must be an absolute path');
+		}
+	}
+	if (!isObject(doc.execution)) {
+		problems.push('agent-manifest.json is missing the execution block');
+	} else {
+		if (doc.execution.validation?.when !== 'pre_execution') {
+			problems.push('execution.validation.when must be "pre_execution"');
+		}
+		if (!Array.isArray(doc.execution.local_site_actions) || doc.execution.local_site_actions.length === 0) {
+			problems.push('execution.local_site_actions is empty');
+		}
+		if (!isObject(doc.execution.limits)) problems.push('execution.limits is missing');
+	}
+	if (!isObject(doc.inference)) {
+		problems.push('agent-manifest.json is missing the inference block');
+	} else if (doc.inference.byok?.credential_storage !== 'memory_only') {
+		problems.push('inference.byok.credential_storage must be "memory_only"');
+	}
+	if (!Array.isArray(doc.cors?.documents)) {
+		problems.push('cors.documents must list the published documents');
+	}
+	return problems;
+}
+
+/**
+ * The single gate. Four files carry four responsibilities, but the app may not
+ * run while they disagree: a stale manifest would advertise a front agent, a
+ * limit, or an artifact the network no longer has. Fails closed on any mismatch.
+ */
+export function validateContractSet(manifest: unknown, network: unknown): string[] {
+	const problems = [...validateManifest(manifest), ...validateNetwork(network)];
+	if (!isObject(manifest) || !isObject(network)) return problems;
+
+	const doc = manifest as unknown as AgentManifest;
+	const def = network as unknown as NetworkDefinition;
+
+	if (doc.network?.front_agent && def.front_agent && doc.network.front_agent !== def.front_agent) {
+		problems.push(
+			`front_agent disagrees: manifest says ${doc.network.front_agent}, network says ${def.front_agent}`
+		);
+	}
+
+	for (const key of LIMIT_KEYS) {
+		const published = doc.execution?.limits?.[key];
+		const enforced = def.limits?.[key];
+		if (published !== enforced) {
+			problems.push(`limit ${key} disagrees: manifest ${String(published)} vs network ${String(enforced)}`);
+		}
+	}
+
+	// The local site action the manifest advertises must be the tool the network
+	// actually calls, with the same artifact and transport.
+	const action = doc.execution?.local_site_actions?.find((entry) => entry.name === 'run_cost_model');
+	const tool = def.tools?.find((entry) => entry.name === 'run_cost_model');
+	if (!action || !tool) {
+		problems.push('run_cost_model must be declared by both the manifest actions and the network tools');
+	} else {
+		if (action.artifact !== tool.artifact) {
+			problems.push(`run_cost_model artifact disagrees: manifest ${action.artifact} vs network ${String(tool.artifact)}`);
+		}
+		if (action.transport !== tool.transport) {
+			problems.push(
+				`run_cost_model transport disagrees: manifest ${action.transport} vs network ${String(tool.transport)}`
+			);
+		}
+	}
+
+	const manifestPeers = (doc.peers ?? []).map((peer) => peer.id).sort();
+	const networkPeers = (def.peers ?? []).map((peer) => peer.id).sort();
+	if (manifestPeers.join(',') !== networkPeers.join(',')) {
+		problems.push(`peer ids disagree: manifest [${manifestPeers.join(', ')}] vs network [${networkPeers.join(', ')}]`);
+	}
+
+	// Whatever the app fetches at boot must be on the published CORS list.
+	const documents = doc.cors?.documents ?? [];
+	for (const required of [doc.network?.network_definition, '/agent-manifest.json']) {
+		if (required && !documents.includes(required)) {
+			problems.push(`cors.documents must publish ${required}`);
+		}
+	}
+
+	return problems;
 }
 
 /**
@@ -52,7 +155,7 @@ export function validateNetwork(definition: unknown): string[] {
 	}
 
 	const limits = def.limits;
-	for (const field of ['max_delegation_depth', 'max_agent_invocations', 'max_turns', 'max_remote_calls'] as const) {
+	for (const field of LIMIT_KEYS) {
 		if (!isObject(limits) || !positiveInt(limits[field])) problems.push(`limits.${field} must be a positive integer`);
 	}
 

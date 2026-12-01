@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"sort"
 	"strings"
 
 	"github.com/fariswirakusuma/Dalangs-QueryPlan-Agentic/internal/catalog"
@@ -41,9 +42,26 @@ type manifest struct {
 		FrontAgent        string `json:"front_agent"`
 		NetworkDefinition string `json:"network_definition"`
 	} `json:"network"`
+	Execution struct {
+		Limits           map[string]int `json:"limits"`
+		LocalSiteActions []struct {
+			Name      string `json:"name"`
+			Artifact  string `json:"artifact"`
+			Transport string `json:"transport"`
+		} `json:"local_site_actions"`
+	} `json:"execution"`
+	Inference struct {
+		BYOK struct {
+			CredentialStorage string `json:"credential_storage"`
+		} `json:"byok"`
+	} `json:"inference"`
 	Cors struct {
-		AllowOrigin string `json:"access_control_allow_origin"`
+		AllowOrigin string   `json:"access_control_allow_origin"`
+		Documents   []string `json:"documents"`
 	} `json:"cors"`
+	Peers []struct {
+		ID string `json:"id"`
+	} `json:"peers"`
 }
 
 type agent struct {
@@ -56,7 +74,15 @@ type agent struct {
 type network struct {
 	FrontAgent string  `json:"front_agent"`
 	Agents     []agent `json:"agents"`
-	Tools      []any   `json:"tools"`
+	Tools      []struct {
+		Name      string `json:"name"`
+		Artifact  string `json:"artifact"`
+		Transport string `json:"transport"`
+	} `json:"tools"`
+	Limits map[string]int `json:"limits"`
+	Peers  []struct {
+		ID string `json:"id"`
+	} `json:"peers"`
 	Resolution struct {
 		Includes []string `json:"includes"`
 	} `json:"resolution"`
@@ -91,11 +117,114 @@ func Check(rootDir string) []string {
 	}
 	problems = append(problems, checkManifest(staticDir)...)
 	problems = append(problems, checkNetwork(staticDir)...)
+	problems = append(problems, checkContractSet(staticDir)...)
 	problems = append(problems, checkPresets(staticDir)...)
 	problems = append(problems, checkTelemetry(staticDir)...)
 	problems = append(problems, checkOpenAPI(rootDir)...)
 	problems = append(problems, checkHygiene(staticDir)...)
 	return problems
+}
+
+// checkContractSet is the Go half of the single validation gate. The four files
+// carry separate responsibilities, but the app may not ship while they disagree:
+// a stale manifest would advertise a front agent, limit, or artifact the network
+// no longer has.
+func checkContractSet(staticDir string) []string {
+	var problems []string
+
+	var doc manifest
+	if err := readJSON(filepath.Join(staticDir, "agent-manifest.json"), &doc); err != nil {
+		return []string{err.Error()}
+	}
+	var def network
+	if err := readJSON(filepath.Join(staticDir, "dalangs_network.json"), &def); err != nil {
+		return []string{err.Error()}
+	}
+
+	if doc.Network.FrontAgent != def.FrontAgent {
+		problems = append(problems, fmt.Sprintf(
+			"front_agent disagrees: manifest %q vs network %q", doc.Network.FrontAgent, def.FrontAgent))
+	}
+
+	for _, key := range []string{"max_delegation_depth", "max_agent_invocations", "max_turns", "max_remote_calls"} {
+		if doc.Execution.Limits[key] != def.Limits[key] {
+			problems = append(problems, fmt.Sprintf(
+				"limit %s disagrees: manifest %d vs network %d", key, doc.Execution.Limits[key], def.Limits[key]))
+		}
+	}
+
+	var actionArtifact, actionTransport string
+	for _, action := range doc.Execution.LocalSiteActions {
+		if action.Name == "run_cost_model" {
+			actionArtifact, actionTransport = action.Artifact, action.Transport
+		}
+	}
+	var toolArtifact, toolTransport string
+	found := false
+	for _, tool := range def.Tools {
+		if tool.Name == "run_cost_model" {
+			toolArtifact, toolTransport, found = tool.Artifact, tool.Transport, true
+		}
+	}
+	if actionArtifact == "" || !found {
+		problems = append(problems, "run_cost_model must be declared by both the manifest actions and the network tools")
+	} else {
+		if actionArtifact != toolArtifact {
+			problems = append(problems, fmt.Sprintf(
+				"run_cost_model artifact disagrees: manifest %q vs network %q", actionArtifact, toolArtifact))
+		}
+		if actionTransport != toolTransport {
+			problems = append(problems, fmt.Sprintf(
+				"run_cost_model transport disagrees: manifest %q vs network %q", actionTransport, toolTransport))
+		}
+	}
+
+	manifestPeers := make([]string, 0, len(doc.Peers))
+	for _, peer := range doc.Peers {
+		manifestPeers = append(manifestPeers, peer.ID)
+	}
+	networkPeers := make([]string, 0, len(def.Peers))
+	for _, peer := range def.Peers {
+		networkPeers = append(networkPeers, peer.ID)
+	}
+	sort.Strings(manifestPeers)
+	sort.Strings(networkPeers)
+	if strings.Join(manifestPeers, ",") != strings.Join(networkPeers, ",") {
+		problems = append(problems, fmt.Sprintf(
+			"peer ids disagree: manifest %v vs network %v", manifestPeers, networkPeers))
+	}
+
+	for _, required := range []string{doc.Network.NetworkDefinition, "/agent-manifest.json"} {
+		if required == "" {
+			continue
+		}
+		published := false
+		for _, document := range doc.Cors.Documents {
+			if document == required {
+				published = true
+			}
+		}
+		if !published {
+			problems = append(problems, fmt.Sprintf("cors.documents must publish %s", required))
+		}
+	}
+
+	if doc.Inference.BYOK.CredentialStorage != "memory_only" {
+		problems = append(problems, `inference.byok.credential_storage must be "memory_only"`)
+	}
+
+	return problems
+}
+
+func readJSON(path string, target any) error {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return fmt.Errorf("%s: %w", filepath.Base(path), err)
+	}
+	if err := json.Unmarshal(raw, target); err != nil {
+		return fmt.Errorf("%s: %w", filepath.Base(path), err)
+	}
+	return nil
 }
 
 func checkManifest(staticDir string) []string {

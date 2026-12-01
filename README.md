@@ -49,6 +49,28 @@ sam build --template deploy/template.yaml && sam deploy --guided
 
 `scripts/check_image.sh`, the smoke guard, the browser E2E, and the compose healthcheck are exercised by `VERIFY_CONTAINERS=1` / `VERIFY_E2E=1`; plain `./scripts/verify.sh` stays daemon-free.
 
+## The contract set
+
+Four static files, four responsibilities, one gate. Keeping them separate means a
+change to the agent graph cannot ripple into the HTTP proxy, and vice versa.
+
+| File | Responsibility | Pins |
+| --- | --- | --- |
+| `web/static/agent-manifest.json` | Public identity ("KTP") read by the browser and by any external agent | Network id, front agent, declared limits, local site action, BYOK storage policy, published documents |
+| `web/static/dalangs_network.json` | Topology and orchestration rules read by `validator.ts` and `runtime.ts` before the first model call | The three agents, tool schemas, `max_delegation_depth`, peers, `sly_data` policy |
+| `contracts/openapi.yaml` | HTTP contract between the browser and the Go Fiber proxy | `/healthz`, `/api/chat`, the SSE stream, status codes |
+| `web/static/telemetry.json` | Observability vocabulary for the Wasm worker and the runtime | Exact metric names, units, and who emits each one |
+
+They are validated **together**, not file by file: `validateContractSet()` in the
+browser and `checkContractSet()` in `internal/contracts` refuse the app when the
+manifest and the network disagree on the front agent, a limit, the artifact, or
+the peer list — before any model call or worker boot. CI runs the Go half on
+every commit.
+
+`sly_data` stays deny-by-default across that boundary. The BYOK key lives in tab
+memory only and is explicitly refused by `slydata.ts` if anything tries to place
+it in `sly_data`, telemetry, or storage.
+
 ## Browser runtime
 
 Three layers, each with a contract of its own:

@@ -20,7 +20,7 @@ import { WasmBridge } from '#lib/wasm/bridge';
 import { ConsentGate, type ConsentDecision, type ConsentRequest } from './consent';
 import type { InferenceConfig, InferenceMode, InferenceSettings } from './inference';
 import { AgentRuntime, type PeerResult, type RunResult } from './runtime';
-import { validateNetwork } from './validator';
+import { validateContractSet } from './validator';
 
 export type SessionStatus = 'loading' | 'ready' | 'error';
 export type InferenceTarget = InferenceMode | 'none';
@@ -80,12 +80,13 @@ export class PlaygroundSession {
 			const manifest = await getJson<AgentManifest>('/agent-manifest.json');
 			const definition = await getJson<NetworkDefinition>(manifest.network.network_definition);
 
-			// Pre-execution validation: a broken graph is refused before any model
-			// call, not discovered halfway through a delegation.
-			const problems = validateNetwork(definition);
+			// One gate for the whole contract set: the manifest and the network are
+			// refused as a pair if they disagree (front agent, limits, artifact,
+			// peers), before any model call or worker boot.
+			const problems = validateContractSet(manifest, definition);
 			if (problems.length > 0) {
 				this.status = 'error';
-				this.problem = `The published network was rejected before any execution:\n- ${problems.join('\n- ')}`;
+				this.problem = `The published contracts were rejected before any execution:\n- ${problems.join('\n- ')}`;
 				return;
 			}
 

@@ -1,6 +1,7 @@
 package contracts
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -88,6 +89,64 @@ func TestCheckCatchesBrokenContracts(t *testing.T) {
 func TestCheckRejectsMissingStaticDir(t *testing.T) {
 	if problems := Check(t.TempDir()); len(problems) == 0 {
 		t.Fatal("want a problem for a repo without web/static/")
+	}
+}
+
+// The set gate must catch a manifest that drifts from the network, not just a
+// structurally broken file. Mutating one field of the published pair is the
+// cheapest way to prove it.
+func TestCheckCatchesContractDrift(t *testing.T) {
+	cases := map[string]func(doc map[string]any){
+		"front_agent": func(doc map[string]any) {
+			doc["network"].(map[string]any)["front_agent"] = "plan_detector"
+		},
+		"limit": func(doc map[string]any) {
+			doc["execution"].(map[string]any)["limits"].(map[string]any)["max_delegation_depth"] = 9.0
+		},
+		"artifact": func(doc map[string]any) {
+			actions := doc["execution"].(map[string]any)["local_site_actions"].([]any)
+			actions[0].(map[string]any)["artifact"] = "/other.wasm"
+		},
+		"peers": func(doc map[string]any) {
+			doc["peers"] = []any{}
+		},
+	}
+
+	for name, mutate := range cases {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			static := filepath.Join(dir, "web", "static")
+			if err := os.MkdirAll(static, 0o755); err != nil {
+				t.Fatalf("mkdir: %v", err)
+			}
+
+			raw, err := os.ReadFile(filepath.Join(repoRoot(t), "web", "static", "agent-manifest.json"))
+			if err != nil {
+				t.Fatalf("read manifest: %v", err)
+			}
+			var doc map[string]any
+			if err := json.Unmarshal(raw, &doc); err != nil {
+				t.Fatalf("parse manifest: %v", err)
+			}
+			mutate(doc)
+			mutated, _ := json.Marshal(doc)
+			if err := os.WriteFile(filepath.Join(static, "agent-manifest.json"), mutated, 0o644); err != nil {
+				t.Fatalf("write manifest: %v", err)
+			}
+
+			networkRaw, err := os.ReadFile(filepath.Join(repoRoot(t), "web", "static", "dalangs_network.json"))
+			if err != nil {
+				t.Fatalf("read network: %v", err)
+			}
+			if err := os.WriteFile(filepath.Join(static, "dalangs_network.json"), networkRaw, 0o644); err != nil {
+				t.Fatalf("write network: %v", err)
+			}
+
+			problems := strings.Join(Check(dir), "\n")
+			if !strings.Contains(problems, "disagree") {
+				t.Fatalf("want a disagreement for %s, got:\n%s", name, problems)
+			}
+		})
 	}
 }
 
