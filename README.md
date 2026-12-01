@@ -1,5 +1,7 @@
 # Dalangs-QueryPlan-Agentic
 
+![Dalangs logo](assets/svg/logo.svg)
+
 A browser-native SQL execution plan optimizer with a deterministic Go/WebAssembly cost model and a three-agent orchestration runtime, built against the Worldwide Agentic Web MVP (Profile 0.3) specification.
 
 The cost model runs inside the visitor's browser as a Local Site Action in a Web Worker. A stateless Go Fiber proxy provides optional default inference. Agent orchestration, schema validation, and tool invocation execute client-side; the proxy persists no query text, catalog statistics, or credentials.

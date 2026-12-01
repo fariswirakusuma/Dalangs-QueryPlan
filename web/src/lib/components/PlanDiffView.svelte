@@ -52,9 +52,9 @@
 				<tr>
 					<th>Plan</th>
 					<th>Access path</th>
-					<th class="num">Rows</th>
-					<th class="num">Pages</th>
-					<th class="num">Cost</th>
+					<th class="num font-mono tabular-nums">Rows</th>
+					<th class="num font-mono tabular-nums">Pages</th>
+					<th class="num font-mono tabular-nums">Cost</th>
 				</tr>
 			</thead>
 			<tbody>
@@ -64,9 +64,9 @@
 						{result.plan.before.root.op} · {result.plan.before.root.relation}
 						{#if result.plan.before.root.index}<span class="muted"> on {result.plan.before.root.index}</span>{/if}
 					</td>
-					<td class="num">{rows(result.plan.before.root.rows)}</td>
-					<td class="num">{rows(result.plan.before.root.pages)}</td>
-					<td class="num">{rows(result.plan.before.total)}</td>
+					<td class="num font-mono tabular-nums">{rows(result.plan.before.root.rows)}</td>
+					<td class="num font-mono tabular-nums">{rows(result.plan.before.root.pages)}</td>
+					<td class="num font-mono tabular-nums">{rows(result.plan.before.total)}</td>
 				</tr>
 				<tr>
 					<td>after</td>
@@ -74,9 +74,9 @@
 						{result.plan.after.root.op} · {result.plan.after.root.relation}
 						{#if result.plan.after.root.index}<span class="muted"> on {result.plan.after.root.index}</span>{/if}
 					</td>
-					<td class="num">{rows(result.plan.after.root.rows)}</td>
-					<td class="num">{rows(result.plan.after.root.pages)}</td>
-					<td class="num">{rows(result.plan.after.total)}</td>
+					<td class="num font-mono tabular-nums">{rows(result.plan.after.root.rows)}</td>
+					<td class="num font-mono tabular-nums">{rows(result.plan.after.root.pages)}</td>
+					<td class="num font-mono tabular-nums">{rows(result.plan.after.total)}</td>
 				</tr>
 			</tbody>
 		</table>

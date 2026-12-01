@@ -26,7 +26,7 @@
 				<th>Metric</th>
 				<th>Emitter</th>
 				<th>Unit</th>
-				<th class="num">Value</th>
+				<th class="num font-mono tabular-nums">Value</th>
 			</tr>
 		</thead>
 		<tbody>
@@ -36,7 +36,7 @@
 					<td class="metric">{row.definition.name}</td>
 					<td class="dim">{row.definition.emitted_by}</td>
 					<td class="dim">{row.definition.unit}</td>
-					<td class="num">{show(row.value)}</td>
+					<td class="num font-mono tabular-nums">{show(row.value)}</td>
 				</tr>
 			{/each}
 		</tbody>

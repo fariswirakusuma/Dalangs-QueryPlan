@@ -84,13 +84,13 @@
 					{runtimeLabel}
 				</span>
 				<button
-					class="inline-flex items-center rounded-md border border-[#334155] bg-transparent px-3 py-1.5 text-xs font-medium text-[#E2E8F0] transition-colors hover:bg-[#1E293B]"
+					class="inline-flex items-center border border-[#334155] bg-[#1E293B] text-[#F8FAFC] hover:bg-[#334155] px-3 py-1.5 rounded-[6px] text-xs font-medium transition-colors"
 					onclick={() => (settingsOpen = true)}
 				>
 					Inference
 				</button>
 				<button
-					class="inline-flex items-center rounded-md border border-[#334155] bg-transparent px-3 py-1.5 text-xs font-medium text-[#E2E8F0] transition-colors hover:bg-[#1E293B] disabled:opacity-40 disabled:cursor-not-allowed"
+					class="inline-flex items-center border border-[#334155] bg-[#1E293B] text-[#F8FAFC] hover:bg-[#334155] px-3 py-1.5 rounded-[6px] text-xs font-medium transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
 					onclick={() => session.discoverMcp()}
 					disabled={session.status !== 'ready'}
 				>
@@ -399,8 +399,9 @@
 	}
 
 	.tabs button.active {
-		border-bottom-color: var(--accent);
-		color: var(--accent-hover);
+		border-bottom-color: #0D9488;
+		color: #0F766E;
+		font-weight: 600;
 	}
 
 	.cards {

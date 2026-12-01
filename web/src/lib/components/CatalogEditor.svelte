@@ -51,18 +51,18 @@
 		<thead>
 			<tr>
 				<th>Table</th>
-				<th class="num">Rows</th>
-				<th class="num">Columns</th>
-				<th class="num">Indexes</th>
+				<th class="num font-mono tabular-nums">Rows</th>
+				<th class="num font-mono tabular-nums">Columns</th>
+				<th class="num font-mono tabular-nums">Indexes</th>
 			</tr>
 		</thead>
 		<tbody>
 			{#each catalog.tables as table (table.name)}
 				<tr>
 					<td class="name">{table.name}</td>
-					<td class="num">{table.rows.toLocaleString('en-US')}</td>
-					<td class="num">{table.columns.length}</td>
-					<td class="num">{table.indexes?.length ?? 0}</td>
+					<td class="num font-mono tabular-nums">{table.rows.toLocaleString('en-US')}</td>
+					<td class="num font-mono tabular-nums">{table.columns.length}</td>
+					<td class="num font-mono tabular-nums">{table.indexes?.length ?? 0}</td>
 				</tr>
 			{:else}
 				<tr><td colspan="4" class="muted">No tables loaded.</td></tr>
@@ -81,9 +81,21 @@
 	<p class="hint">Parsed inside the Web Worker. Never sent to a model.</p>
 	<textarea id="source" bind:value={source} placeholder={sample[format]} spellcheck="false"></textarea>
 
-	<div class="actions">
-		<button type="submit" disabled={parsing || busy}>{parsing ? 'Parsing…' : 'Parse catalog'}</button>
-		<button type="button" class="ghost" onclick={() => (source = sample[format])}>Use sample</button>
+	<div class="mt-2 flex flex-wrap items-center gap-2">
+		<button
+			type="submit"
+			class="bg-white hover:bg-[#F1F5F9] text-[#1E293B] border border-[#CBD5E1] font-medium px-3 py-2 rounded-[6px] text-xs transition-colors disabled:opacity-55 disabled:cursor-not-allowed"
+			disabled={parsing || busy}
+		>
+			{parsing ? 'Parsing…' : 'Parse catalog'}
+		</button>
+		<button
+			type="button"
+			class="bg-white hover:bg-[#F1F5F9] text-[#1E293B] border border-[#CBD5E1] font-medium px-3 py-2 rounded-[6px] text-xs transition-colors"
+			onclick={() => (source = sample[format])}
+		>
+			Use sample
+		</button>
 	</div>
 
 	{#if parseError}
@@ -153,18 +165,7 @@
 		font-size: 12px;
 	}
 
-	.actions {
-		display: flex;
-		gap: 0.5rem;
-		flex-wrap: wrap;
-		align-items: center;
-		margin-top: 0.6rem;
-	}
 
-	.ghost {
-		background: transparent;
-		font-size: 12px;
-	}
 
 	.error {
 		color: var(--danger);

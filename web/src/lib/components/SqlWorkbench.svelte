@@ -36,17 +36,46 @@
 	id="sql"
 	value={value}
 	oninput={(event) => oninput(event.currentTarget.value)}
+	onkeydown={(event) => {
+		if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
+			event.preventDefault();
+			onCompute();
+		}
+	}}
 	spellcheck="false"
 	rows="7"
 ></textarea>
 
-<div class="actions">
-	<button class="primary" onclick={onCompute} disabled={running}>Compute Wasm Plan</button>
-	<button class="agentic" onclick={onRun} disabled={running}>Run Agentic Optimizer</button>
+<div class="mt-3 flex flex-wrap items-center gap-2 overflow-visible">
+	<button
+		class="bg-[#0D9488] hover:bg-[#0F766E] text-white font-medium px-3.5 py-2 rounded-[6px] text-xs transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0D9488] disabled:opacity-55 disabled:cursor-not-allowed"
+		onclick={onCompute}
+		disabled={running}
+	>
+		Compute Wasm Plan
+	</button>
+	<button
+		class="bg-[#131C2E] hover:bg-[#1E293B] text-[#F8FAFC] font-medium px-3.5 py-2 rounded-[6px] text-xs transition-colors disabled:opacity-55 disabled:cursor-not-allowed"
+		onclick={onRun}
+		disabled={running}
+	>
+		Run Agentic Optimizer
+	</button>
 	{#if running}
-		<button class="stop" onclick={onCancel}>Stop</button>
+		<button
+			class="bg-[#DC2626] hover:bg-[#B91C1C] text-white font-medium px-3 py-2 rounded-[6px] text-xs transition-colors"
+			onclick={onCancel}
+		>
+			Stop
+		</button>
 	{/if}
-	<button class="secondary" onclick={onAsk} disabled={running || !canAsk}>Ask peer</button>
+	<button
+		class="bg-white hover:bg-[#F1F5F9] text-[#1E293B] border border-[#CBD5E1] font-medium px-3 py-2 rounded-[6px] text-xs transition-colors disabled:opacity-55 disabled:cursor-not-allowed"
+		onclick={onAsk}
+		disabled={running || !canAsk}
+	>
+		Ask peer
+	</button>
 </div>
 
 {#if error}
@@ -83,63 +112,16 @@
 {/if}
 
 <style>
-	.actions {
-		display: flex;
-		gap: 0.5rem;
-		flex-wrap: wrap;
-		align-items: center;
-		margin-top: 0.7rem;
-	}
 
 	/* Two distinct paths: the local one works offline, the agentic one needs a
 	   provider. The primary colour marks the one that always answers. */
-	.primary {
-		border: 1px solid var(--accent);
-		border-bottom: 2px solid var(--accent-edge);
-		background: var(--accent);
-		color: var(--accent-on);
-		font-weight: 600;
-	}
 
-	.primary:hover:not(:disabled) {
-		border-color: var(--accent-hover);
-		border-bottom-color: var(--accent-edge);
-		background: var(--accent-hover);
-	}
 
-	.primary:active:not(:disabled) {
-		border-bottom-width: 1px;
-		transform: translateY(1px);
-	}
 
-	.agentic {
-		border-color: var(--border-strong);
-		background: var(--bg-surface);
-		font-weight: 600;
-	}
 
-	.agentic:hover:not(:disabled) {
-		border-color: var(--accent);
-		color: var(--accent-hover);
-	}
 
-	.stop {
-		border-color: var(--danger);
-		border-bottom: 2px solid var(--danger-hover);
-		background: var(--danger);
-		color: #fff;
-		font-weight: 600;
-	}
 
-	.stop:hover:not(:disabled) {
-		border-color: var(--danger-hover);
-		background: var(--danger-hover);
-		color: #fff;
-	}
 
-	.secondary {
-		background: var(--bg-surface);
-	}
 
 	.error {
 		margin-top: 0.75rem;
