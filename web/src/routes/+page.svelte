@@ -14,6 +14,8 @@
 	// PlaygroundSession, which talks to the wasm bridge and the agent runtime.
 	const session = new PlaygroundSession();
 
+	type Tab = 'overview' | 'optimization' | 'telemetry';
+	let tab = $state<Tab>('optimization');
 	let settingsOpen = $state(false);
 
 	onMount(() => {
@@ -25,6 +27,28 @@
 		session.inferenceTarget === 'none'
 			? 'deterministic · no credential'
 			: `inference · ${session.inferenceTarget}${session.agentSlotCount > 0 ? ` · ${session.agentSlotCount} slot${session.agentSlotCount === 1 ? '' : 's'}` : ''}`
+	);
+
+	const tabs: { id: Tab; label: string }[] = [
+		{ id: 'overview', label: 'Overview' },
+		{ id: 'optimization', label: 'Query Optimization' },
+		{ id: 'telemetry', label: 'Telemetry & Audit' }
+	];
+
+	function launchPreset(name: string) {
+		session.selectPreset(name);
+		tab = 'optimization';
+	}
+
+	const limits = $derived(
+		session.network
+			? [
+					['max_delegation_depth', session.network.limits.max_delegation_depth],
+					['max_agent_invocations', session.network.limits.max_agent_invocations],
+					['max_turns', session.network.limits.max_turns],
+					['max_remote_calls', session.network.limits.max_remote_calls]
+				]
+			: []
 	);
 </script>
 
@@ -65,74 +89,229 @@
 			<p class="muted">Loading the published network, telemetry contract, and presets…</p>
 		</section>
 	{:else}
-		<main>
-			<div class="column">
-				<section class="panel">
-					<div class="panel-head">
-						<h2>Catalog</h2>
-						<span class="tag"><i class="dot" aria-hidden="true"></i>{session.presetName || 'preset'}</span>
-					</div>
-					<CatalogEditor
-						catalog={session.catalog}
-						presets={session.presets}
-						presetName={session.presetName}
-						busy={session.running}
-						onSelectPreset={(name) => session.selectPreset(name)}
-						onParse={(format, content) => session.parseCatalog(format, content)}
-					/>
-				</section>
+		<div class="tabs" role="tablist" aria-label="Workspace">
+			{#each tabs as entry (entry.id)}
+				<button
+					role="tab"
+					id={`tab-${entry.id}`}
+					aria-selected={tab === entry.id}
+					aria-controls={`panel-${entry.id}`}
+					class:active={tab === entry.id}
+					onclick={() => (tab = entry.id)}
+				>
+					{entry.label}
+				</button>
+			{/each}
+		</div>
 
-				<section class="panel">
-					<div class="panel-head">
-						<h2>Query</h2>
-						<span class="tag">select · joins · where</span>
-					</div>
-					<SqlWorkbench
-						value={session.sql}
-						oninput={(value) => (session.sql = value)}
-						running={session.running}
-						canAsk={Boolean(session.result)}
-						error={session.errorText}
-						peer={session.peerResult}
-						mcpNote={session.mcpNote}
-						onRun={() => session.run()}
-						onCancel={() => session.cancel()}
-						onAsk={() => session.askPeer()}
-					/>
-				</section>
-			</div>
+		<div id="panel-overview" role="tabpanel" aria-labelledby="tab-overview" hidden={tab !== 'overview'}>
+			<div class="cards">
+				<article class="panel">
+					<div class="panel-head"><h2>Contract set</h2></div>
+					<p class="status" class:ok={session.contractOk}>
+						{session.contractOk
+							? 'agent-manifest.json and dalangs_network.json agree'
+							: `${session.contractChecks.length} contract check(s) failed`}
+					</p>
+					{#if !session.contractOk}
+						<ul class="problems">
+							{#each session.contractChecks as problem}
+								<li>{problem}</li>
+							{/each}
+						</ul>
+					{/if}
+					<dl class="facts">
+						<dt>front agent</dt>
+						<dd>{session.network?.front_agent}</dd>
+						<dt>agents</dt>
+						<dd>{session.agentNames.join(', ')}</dd>
+						{#each limits as [name, value]}
+							<dt>{name}</dt>
+							<dd>{value}</dd>
+						{/each}
+					</dl>
+				</article>
 
-			<div class="column">
-				<section class="panel">
-					<div class="panel-head">
-						<h2>Plan cost</h2>
-						{#if session.result}<span class="tag">{session.result.metrics.ms.toFixed(0)} ms</span>{/if}
-					</div>
-					<PlanDiffView result={session.result} />
-				</section>
-
-				<section class="panel">
-					<div class="panel-head">
-						<h2>Agent loop</h2>
-						{#if session.result}
-							<span class="tag">
-								{session.result.metrics.invocations} invocations · {session.result.metrics.toolCalls} tools
-							</span>
-						{/if}
-					</div>
+				<article class="panel">
+					<div class="panel-head"><h2>Agent graph</h2></div>
 					<AgentPipeline agents={session.agentNames} status={session.agentStatus} />
-					<AgentTrace trace={session.result?.trace ?? []} />
-				</section>
-			</div>
-		</main>
+					<ul class="agents">
+						{#each session.network?.agents ?? [] as agent (agent.name)}
+							<li>
+								<span class="agent-name">{agent.name}</span>
+								<span class="agent-role">{agent.role}</span>
+								<span class="agent-links">
+									{agent.allow_delegation.length > 0
+										? `→ ${agent.allow_delegation.join(', ')}`
+										: 'no delegation'}
+								</span>
+							</li>
+						{/each}
+					</ul>
+				</article>
 
-		<section class="panel telemetry">
-			<div class="panel-head">
-				<h2>Wasm telemetry</h2>
-				<span class="tag">declared by telemetry.json · values as emitted</span>
+				<article class="panel">
+					<div class="panel-head">
+						<h2>Wasm worker</h2>
+						<span class="tag" class:ok={session.workerReady}>{session.workerReady ? 'ready' : 'booting'}</span>
+					</div>
+					<dl class="facts">
+						<dt>wasm_exec_duration_ms</dt>
+						<dd>{session.metric('wasm_exec_duration_ms') ?? '—'}</dd>
+						<dt>wasm_linear_memory_pages</dt>
+						<dd>{session.metric('wasm_linear_memory_pages') ?? '—'}</dd>
+						<dt>wasm_heap_alloc_bytes</dt>
+						<dd>{session.metric('wasm_heap_alloc_bytes') ?? '—'}</dd>
+						<dt>js_wasm_bridge_overhead_ms</dt>
+						<dd>{session.metric('js_wasm_bridge_overhead_ms') ?? '—'}</dd>
+					</dl>
+					<button class="secondary" onclick={() => (tab = 'telemetry')}>Open telemetry</button>
+				</article>
 			</div>
-			<TelemetryPanel rows={session.rows} unknown={session.unknownMetrics} />
-		</section>
+
+			<article class="panel presets">
+				<div class="panel-head">
+					<h2>Quick launch</h2>
+					<span class="tag">preset → query workspace</span>
+				</div>
+				<div class="preset-buttons">
+					{#each session.presets as preset (preset.name)}
+						<button class="preset" onclick={() => launchPreset(preset.name)}>
+							<span class="preset-name">{preset.display_name ?? preset.name}</span>
+							<span class="preset-meta">{preset.tables.length} tables</span>
+						</button>
+					{/each}
+				</div>
+			</article>
+		</div>
+
+		<div id="panel-optimization" role="tabpanel" aria-labelledby="tab-optimization" hidden={tab !== 'optimization'}>
+			<main>
+				<div class="column">
+					<section class="panel">
+						<div class="panel-head">
+							<h2>Catalog</h2>
+							<span class="tag"><i class="dot" aria-hidden="true"></i>{session.presetName || 'preset'}</span>
+						</div>
+						<CatalogEditor
+							catalog={session.catalog}
+							presets={session.presets}
+							presetName={session.presetName}
+							busy={session.running}
+							onSelectPreset={(name) => session.selectPreset(name)}
+							onParse={(format, content) => session.parseCatalog(format, content)}
+						/>
+					</section>
+
+					<section class="panel">
+						<div class="panel-head">
+							<h2>Query</h2>
+							<span class="tag">select · joins · where</span>
+						</div>
+						<SqlWorkbench
+							value={session.sql}
+							oninput={(value) => (session.sql = value)}
+							running={session.running}
+							canAsk={Boolean(session.result)}
+							error={session.error}
+							peer={session.peerResult}
+							mcpNote={session.mcpNote}
+							onCompute={() => session.computePlan()}
+							onRun={() => session.runAgentic()}
+							onCancel={() => session.cancel()}
+							onAsk={() => session.askPeer()}
+							onOpenSettings={() => (settingsOpen = true)}
+						/>
+					</section>
+				</div>
+
+				<div class="column">
+					<section class="panel">
+						<div class="panel-head">
+							<h2>Plan cost</h2>
+							{#if session.result}<span class="tag">{session.result.metrics.ms.toFixed(0)} ms</span>{/if}
+						</div>
+						<PlanDiffView result={session.result} />
+					</section>
+
+					<section class="panel">
+						<div class="panel-head">
+							<h2>Agent loop</h2>
+							{#if session.result && session.result.trace.length > 0}
+								<span class="tag">
+									{session.result.metrics.invocations} invocations · {session.result.metrics.toolCalls} tools
+								</span>
+							{:else}
+								<span class="tag">local plan · no agents called</span>
+							{/if}
+						</div>
+						<AgentPipeline agents={session.agentNames} status={session.agentStatus} />
+						<AgentTrace trace={session.result?.trace ?? []} />
+					</section>
+				</div>
+			</main>
+		</div>
+
+		<div id="panel-telemetry" role="tabpanel" aria-labelledby="tab-telemetry" hidden={tab !== 'telemetry'}>
+			<section class="panel">
+				<div class="panel-head">
+					<h2>Wasm telemetry</h2>
+					<span class="tag">declared by telemetry.json · values as emitted</span>
+				</div>
+				<TelemetryPanel rows={session.rows} unknown={session.unknownMetrics} />
+			</section>
+
+			<div class="audit">
+				<article class="panel">
+					<div class="panel-head"><h2>sly_data</h2></div>
+					<p class="facts-line">
+						policy <code>{session.network?.sly_data.policy}</code>
+					</p>
+					<table>
+						<thead>
+							<tr><th>field</th><th>scope</th></tr>
+						</thead>
+						<tbody>
+							{#each session.network?.sly_data.fields ?? [] as field (field.name)}
+								<tr><td class="mono">{field.name}</td><td>{field.scope}</td></tr>
+							{/each}
+						</tbody>
+					</table>
+					<p class="facts-line">
+						filtered fields this run
+						<code>{session.metric('sly_data_filtered_fields_count') ?? '—'}</code>
+					</p>
+				</article>
+
+				<article class="panel">
+					<div class="panel-head">
+						<h2>Consent audit</h2>
+						<span class="tag">{session.consentLog.length} decision(s)</span>
+					</div>
+					{#if session.consentLog.length === 0}
+						<p class="muted small">No consent decision has been taken in this tab.</p>
+					{:else}
+						<table>
+							<thead>
+								<tr><th>kind</th><th>target</th><th>decision</th></tr>
+							</thead>
+							<tbody>
+								{#each session.consentLog as entry, index (index)}
+									<tr>
+										<td class="mono">{entry.kind}</td>
+										<td class="target">{entry.target}</td>
+										<td class:denied={entry.decision === 'denied'}>{entry.decision}</td>
+									</tr>
+								{/each}
+							</tbody>
+						</table>
+					{/if}
+					<p class="facts-line">
+						last outcome <code>{session.metric('operation_outcome_status') ?? '—'}</code>
+					</p>
+				</article>
+			</div>
+		</div>
 	{/if}
 </div>
 
@@ -164,7 +343,7 @@
 		gap: 1rem;
 		flex-wrap: wrap;
 		padding-bottom: 0.9rem;
-		margin-bottom: 1rem;
+		margin-bottom: 0.75rem;
 		border-bottom: 1px solid var(--border-crisp);
 	}
 
@@ -240,6 +419,70 @@
 		background: var(--accent);
 	}
 
+	/* Tabs: a segmented instrument switch, not navigation. */
+	.tabs {
+		display: flex;
+		gap: 0.25rem;
+		margin-bottom: 1rem;
+		border-bottom: 1px solid var(--border-crisp);
+	}
+
+	.tabs button {
+		border: 0;
+		border-bottom: 2px solid transparent;
+		border-radius: 0;
+		background: transparent;
+		padding: 0.5rem 0.85rem;
+		color: var(--text-muted);
+		font-size: 12px;
+		font-weight: 600;
+		letter-spacing: 0.04em;
+		text-transform: uppercase;
+	}
+
+	.tabs button:hover:not(.active) {
+		color: var(--text-primary);
+	}
+
+	.tabs button.active {
+		border-bottom-color: var(--accent);
+		color: var(--accent-hover);
+	}
+
+	.cards {
+		display: grid;
+		grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+		gap: 1rem;
+		align-items: start;
+	}
+
+	.presets {
+		margin-top: 1rem;
+	}
+
+	.preset-buttons {
+		display: flex;
+		gap: 0.5rem;
+		flex-wrap: wrap;
+	}
+
+	.preset {
+		display: grid;
+		gap: 0.1rem;
+		text-align: left;
+		padding: 0.5rem 0.75rem;
+	}
+
+	.preset-name {
+		font-weight: 600;
+	}
+
+	.preset-meta {
+		color: var(--text-muted);
+		font-family: var(--mono);
+		font-size: 11px;
+	}
+
 	main {
 		display: grid;
 		grid-template-columns: minmax(340px, 440px) minmax(0, 1fr);
@@ -282,8 +525,140 @@
 		margin-bottom: 0.6rem;
 	}
 
-	.telemetry {
+	.status {
+		margin: 0 0 0.6rem;
+		color: var(--danger);
+		font-family: var(--mono);
+		font-size: 12px;
+	}
+
+	.status.ok {
+		color: var(--ok);
+	}
+
+	.problems {
+		margin: 0 0 0.6rem;
+		padding-left: 1.1rem;
+		color: var(--danger);
+		font-family: var(--mono);
+		font-size: 11px;
+	}
+
+	.facts {
+		display: grid;
+		grid-template-columns: auto minmax(0, 1fr);
+		gap: 0.2rem 0.75rem;
+		margin: 0;
+		font-size: 12px;
+	}
+
+	.facts dt {
+		color: var(--text-muted);
+		font-family: var(--mono);
+		font-size: 11px;
+	}
+
+	.facts dd {
+		margin: 0;
+		font-family: var(--mono);
+		font-variant-numeric: tabular-nums;
+		overflow-wrap: anywhere;
+	}
+
+	.agents {
+		list-style: none;
+		margin: 0;
+		padding: 0;
+		display: grid;
+		gap: 0.4rem;
+	}
+
+	.agents li {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) auto;
+		gap: 0.1rem 0.5rem;
+		border-left: 2px solid var(--border-crisp);
+		padding-left: 0.6rem;
+	}
+
+	.agent-name {
+		font-family: var(--mono);
+		font-size: 12px;
+		font-weight: 600;
+	}
+
+	.agent-role {
+		grid-column: 2;
+		color: var(--text-muted);
+		font-size: 11px;
+	}
+
+	.agent-links {
+		grid-column: 1 / -1;
+		color: var(--text-muted);
+		font-family: var(--mono);
+		font-size: 11px;
+	}
+
+	.audit {
+		display: grid;
+		grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+		gap: 1rem;
 		margin-top: 1rem;
+		align-items: start;
+	}
+
+	table {
+		width: 100%;
+		border-collapse: collapse;
+		font-size: 12px;
+	}
+
+	th,
+	td {
+		border-bottom: 1px solid var(--border-crisp);
+		padding: 0.3rem 0.4rem;
+		text-align: left;
+	}
+
+	th {
+		color: var(--text-muted);
+		font-size: 10.5px;
+		font-weight: 700;
+		letter-spacing: 0.07em;
+		text-transform: uppercase;
+	}
+
+	.mono {
+		font-family: var(--mono);
+	}
+
+	.target {
+		font-family: var(--mono);
+		font-size: 11px;
+		overflow-wrap: anywhere;
+	}
+
+	td.denied {
+		color: var(--danger);
+	}
+
+	.facts-line {
+		margin: 0.6rem 0 0;
+		color: var(--text-muted);
+		font-size: 12px;
+	}
+
+	.facts-line code {
+		color: var(--text-primary);
+	}
+
+	.secondary {
+		background: var(--bg-surface);
+	}
+
+	.small {
+		font-size: 12px;
 	}
 
 	.muted {

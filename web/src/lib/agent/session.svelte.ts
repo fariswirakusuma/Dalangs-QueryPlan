@@ -19,7 +19,8 @@ import {
 import { WasmBridge } from '#lib/wasm/bridge';
 import { ConsentGate, type ConsentDecision, type ConsentRequest } from './consent';
 import type { InferenceConfig, InferenceMode, InferenceSettings } from './inference';
-import { AgentRuntime, type PeerResult, type RunResult } from './runtime';
+import { AgentRuntime, composeSummary, detectBottleneck, projectIndexes, type PeerResult, type RunResult } from './runtime';
+import { toRunError, type RunError } from './errors';
 import { exampleQuery } from './examples';
 import { validateContractSet } from './validator';
 
@@ -51,7 +52,14 @@ export class PlaygroundSession {
 	sql = $state('');
 	result = $state<RunResult | null>(null);
 	running = $state(false);
-	errorText = $state('');
+	/** Structured failure from the last run, with guidance for the visitor. */
+	error = $state<RunError | null>(null);
+	/** Cross-checks between the published manifest and network; empty means pass. */
+	contractChecks = $state<string[]>([]);
+	contractOk = $derived(this.contractChecks.length === 0);
+	workerReady = $state(false);
+	/** Consent decisions taken this session, newest first. */
+	consentLog = $state<{ at: string; kind: string; target: string; decision: string }[]>([]);
 	consentRequest = $state<ConsentRequest | null>(null);
 	rows = $state<{ definition: MetricDefinition; value: MetricValue | undefined }[]>([]);
 	unknownMetrics = $state<string[]>([]);
@@ -74,6 +82,7 @@ export class PlaygroundSession {
 		try {
 			this.#bridge = new WasmBridge();
 			await this.#bridge.ready();
+			this.workerReady = true;
 
 			this.#telemetry = await Telemetry.load();
 			this.#consent = new ConsentGate(this.#telemetry);
@@ -87,6 +96,7 @@ export class PlaygroundSession {
 			// refused as a pair if they disagree (front agent, limits, artifact,
 			// peers), before any model call or worker boot.
 			const problems = validateContractSet(manifest, definition);
+			this.contractChecks = problems;
 			if (problems.length > 0) {
 				this.status = 'error';
 				this.problem = `The published contracts were rejected before any execution:\n- ${problems.join('\n- ')}`;
@@ -145,10 +155,91 @@ export class PlaygroundSession {
 		}
 	}
 
-	async run(): Promise<void> {
-		if (!this.#runtime || !this.#telemetry || this.running) return;
+	/** Reads one metric from the last run, for the status cards. */
+	metric(name: string): MetricValue | undefined {
+		return this.rows.find((row) => row.definition.name === name)?.value;
+	}
+
+	/**
+	 * Local path: one Wasm call, no proxy, no credential. Fills the plan, the
+	 * projection, and the wasm_worker metrics.
+	 */
+	async computePlan(): Promise<void> {
+		if (!this.#bridge || !this.#telemetry || this.running) return;
 		this.running = true;
-		this.errorText = '';
+		this.error = null;
+		this.peerResult = null;
+		this.agentStatus = {};
+		this.#telemetry.reset();
+
+		const meter = new LongTaskMeter();
+		meter.start();
+		const started = performance.now();
+		try {
+			// $state.snapshot unwraps Svelte's reactive proxies: a proxy cannot be
+			// structured-cloned into the Web Worker.
+			const call = await this.#bridge.call<RunResult['plan']>('computePlan', {
+				catalog: $state.snapshot(this.catalog),
+				sql: this.sql
+			});
+
+			this.#telemetry.record('wasm_exec_duration_ms', call.meta.wasm_exec_duration_ms);
+			this.#telemetry.record('wasm_linear_memory_pages', call.meta.wasm_linear_memory_pages);
+			this.#telemetry.record('wasm_heap_alloc_bytes', call.meta.wasm_heap_alloc_bytes);
+			this.#telemetry.record('wasm_gc_pause_ms', call.meta.wasm_gc_pause_ms);
+			this.#telemetry.record('js_wasm_bridge_overhead_ms', call.bridgeOverheadMs);
+			this.#telemetry.record('tool_call_count', 1);
+			this.#telemetry.record('operation_outcome_status', 'success');
+
+			const plan = call.result;
+			const bottleneck = detectBottleneck(plan);
+			const projection = projectIndexes(plan);
+			this.result = {
+				mode: 'deterministic',
+				plan,
+				bottleneck,
+				projection,
+				summary: composeSummary(plan, bottleneck, projection),
+				trace: [],
+				metrics: { invocations: 0, toolCalls: 1, depth: 0, ms: performance.now() - started }
+			};
+		} catch (error) {
+			this.result = null;
+			this.error = toRunError(error);
+			this.#telemetry.record('operation_outcome_status', 'failed');
+		} finally {
+			meter.stop(this.#telemetry);
+			this.#refreshMetrics();
+			this.running = false;
+		}
+	}
+
+	/** True when at least one slot can reach a model. */
+	get hasInference(): boolean {
+		return this.#inferenceConfig() !== null || Object.keys(this.#agentInference()).length > 0;
+	}
+
+	/**
+	 * Agentic path: the bounded loop through the runtime, which calls the router
+	 * or a BYOK endpoint. It never silently falls back to the local computation;
+	 * a missing credential is reported so the visitor can pick a path.
+	 */
+	async runAgentic(): Promise<void> {
+		if (!this.#runtime || !this.#telemetry || this.running) return;
+
+		if (!this.hasInference) {
+			this.error = {
+				kind: 'no-credential',
+				title: 'No inference slot configured',
+				detail: 'Run Agentic Optimizer calls /api/chat or a BYOK endpoint. Neither holds a credential right now.',
+				hint: 'Add a router or BYOK endpoint in Inference settings, or use Compute Wasm Plan, which runs locally.',
+				canComputeLocally: true
+			};
+			return;
+		}
+
+		this.running = true;
+		this.error = null;
 		this.peerResult = null;
 		this.agentStatus = {};
 		this.#telemetry.reset();
@@ -156,8 +247,6 @@ export class PlaygroundSession {
 		const meter = new LongTaskMeter();
 		meter.start();
 		try {
-			// $state.snapshot unwraps Svelte's reactive proxies: a proxy cannot be
-			// structured-cloned into the Web Worker.
 			this.result = await this.#runtime.run({
 				query: this.sql,
 				catalog: $state.snapshot(this.catalog),
@@ -165,7 +254,7 @@ export class PlaygroundSession {
 			});
 		} catch (error) {
 			this.result = null;
-			this.errorText = error instanceof Error ? error.message : String(error);
+			this.error = toRunError(error);
 			// Whatever was mid-flight is the one that failed.
 			for (const [name, status] of Object.entries(this.agentStatus)) {
 				if (status === 'active') this.agentStatus = { ...this.agentStatus, [name]: 'failed' };
@@ -204,6 +293,17 @@ export class PlaygroundSession {
 	}
 
 	decideConsent(decision: ConsentDecision): void {
+		if (this.consentRequest) {
+			this.consentLog = [
+				{
+					at: new Date().toISOString(),
+					kind: this.consentRequest.kind,
+					target: this.consentRequest.target,
+					decision
+				},
+				...this.consentLog
+			].slice(0, 20);
+		}
 		this.#consent?.decide(decision);
 	}
 

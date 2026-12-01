@@ -603,7 +603,7 @@ export function projectIndexes(plan: PlanResult): {
 	};
 }
 
-function composeSummary(
+export function composeSummary(
 	plan: PlanResult,
 	bottleneck: unknown,
 	projection: unknown

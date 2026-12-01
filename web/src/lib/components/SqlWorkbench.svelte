@@ -1,5 +1,6 @@
 <script lang="ts">
 	import type { PeerResult } from '#lib/agent/runtime';
+	import type { RunError } from '#lib/agent/errors';
 
 	let {
 		value,
@@ -9,20 +10,24 @@
 		error,
 		peer,
 		mcpNote,
+		onCompute,
 		onRun,
 		onCancel,
-		onAsk
+		onAsk,
+		onOpenSettings
 	}: {
 		value: string;
 		oninput: (value: string) => void;
 		running: boolean;
 		canAsk: boolean;
-		error: string;
+		error: RunError | null;
 		peer: PeerResult | null;
 		mcpNote: string;
+		onCompute: () => void;
 		onRun: () => void;
 		onCancel: () => void;
 		onAsk: () => void;
+		onOpenSettings: () => void;
 	} = $props();
 </script>
 
@@ -36,9 +41,8 @@
 ></textarea>
 
 <div class="actions">
-	<button class="primary" onclick={onRun} disabled={running}>
-		{running ? 'Running Wasm & Agents…' : 'Run execution plan'}
-	</button>
+	<button class="primary" onclick={onCompute} disabled={running}>Compute Wasm Plan</button>
+	<button class="agentic" onclick={onRun} disabled={running}>Run Agentic Optimizer</button>
 	{#if running}
 		<button class="stop" onclick={onCancel}>Stop</button>
 	{/if}
@@ -46,7 +50,19 @@
 </div>
 
 {#if error}
-	<p class="error" role="alert">{error}</p>
+	<div class="error" role="alert" data-kind={error.kind}>
+		<p class="error-title">{error.title}</p>
+		<p class="error-detail">{error.detail}</p>
+		{#if error.hint}
+			<p class="error-hint">{error.hint}</p>
+		{/if}
+		{#if error.canComputeLocally}
+			<div class="error-actions">
+				<button class="secondary" onclick={onOpenSettings}>Open Inference settings</button>
+				<button class="secondary" onclick={onCompute} disabled={running}>Compute Wasm Plan</button>
+			</div>
+		{/if}
+	</div>
 {/if}
 
 {#if peer}
@@ -75,8 +91,8 @@
 		margin-top: 0.7rem;
 	}
 
-	/* Tactile primary: a physical key, not a pill. The darker bottom edge is what
-	   makes the press read as movement. */
+	/* Two distinct paths: the local one works offline, the agentic one needs a
+	   provider. The primary colour marks the one that always answers. */
 	.primary {
 		border: 1px solid var(--accent);
 		border-bottom: 2px solid var(--accent-edge);
@@ -94,6 +110,17 @@
 	.primary:active:not(:disabled) {
 		border-bottom-width: 1px;
 		transform: translateY(1px);
+	}
+
+	.agentic {
+		border-color: var(--border-strong);
+		background: var(--bg-surface);
+		font-weight: 600;
+	}
+
+	.agentic:hover:not(:disabled) {
+		border-color: var(--accent);
+		color: var(--accent-hover);
 	}
 
 	.stop {
@@ -115,11 +142,49 @@
 	}
 
 	.error {
-		margin: 0.6rem 0 0;
+		margin-top: 0.75rem;
+		border: 1px solid rgba(220, 38, 38, 0.45);
+		border-left: 3px solid var(--danger);
+		border-radius: 6px;
+		background: rgba(220, 38, 38, 0.05);
+		padding: 0.7rem 0.8rem;
+	}
+
+	.error[data-kind='cancelled'] {
+		border-color: var(--border-crisp);
+		border-left-color: var(--border-strong);
+		background: var(--bg-subtle);
+	}
+
+	.error-title {
+		margin: 0;
 		color: var(--danger);
+		font-size: 13px;
+		font-weight: 650;
+	}
+
+	.error[data-kind='cancelled'] .error-title {
+		color: var(--text-muted);
+	}
+
+	.error-detail {
+		margin: 0.25rem 0 0;
 		font-family: var(--mono);
 		font-size: 12px;
 		white-space: pre-wrap;
+	}
+
+	.error-hint {
+		margin: 0.35rem 0 0;
+		color: var(--text-muted);
+		font-size: 12px;
+	}
+
+	.error-actions {
+		display: flex;
+		gap: 0.5rem;
+		flex-wrap: wrap;
+		margin-top: 0.6rem;
 	}
 
 	.peer {
