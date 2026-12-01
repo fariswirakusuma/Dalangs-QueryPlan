@@ -68,7 +68,10 @@ const FINAL_ANSWER = {
 				content: JSON.stringify({
 					plan_summary: "stub router: index scan projected on orders",
 					recommendations: ["stub router: the tool result is the only source of cost numbers"],
-					export_sql: "-- stub router\n"
+					export_sql: "-- stub router\n",
+					executive_diagnosis: "stub router: the query filtered orders without a supporting index; the Wasm-scored index path reduces cost.",
+					tradeoffs: ["stub router: added indexes increase write amplification on INSERT/UPDATE."],
+					verification_steps: ["stub router: run EXPLAIN (ANALYZE, BUFFERS) before and after applying the index."]
 				})
 			}
 		}
