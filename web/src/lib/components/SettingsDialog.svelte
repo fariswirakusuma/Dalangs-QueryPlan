@@ -1,5 +1,7 @@
 <script lang="ts">
+	import { onMount } from 'svelte';
 	import type { InferenceSettings } from '#lib/agent/inference';
+	import { fetchFreeModels, FREE_FALLBACK, formatContext, type FreeModelOption } from '#lib/agent/freeModels';
 
 	let {
 		initial,
@@ -17,6 +19,37 @@
 	// deliberate: later prop changes must not overwrite what the visitor types.
 	// svelte-ignore state_referenced_locally
 	let form = $state<InferenceSettings>({ ...initial, agents: { ...initial.agents } });
+
+	// The catalog lives in this component's memory for as long as the dialog is
+	// open. Nothing is written to storage.
+	let models = $state<FreeModelOption[]>([]);
+	let catalogNote = $state('loading the free catalog…');
+	let loading = $state(false);
+
+	async function loadModels() {
+		loading = true;
+		try {
+			const list = await fetchFreeModels();
+			models = list.length > 0 ? list : FREE_FALLBACK;
+			catalogNote =
+				list.length > 0 ? `${list.length} free models from the catalog` : 'catalog listed no free models';
+		} catch (error) {
+			models = FREE_FALLBACK;
+			catalogNote = `${error instanceof Error ? error.message : String(error)} — built-in list`;
+		} finally {
+			loading = false;
+		}
+	}
+
+	onMount(loadModels);
+
+	// A saved id that is not in the fetched list must stay selectable, never
+	// silently reset to the first option.
+	const options = $derived(
+		form.routerModel === '' || models.some((model) => model.id === form.routerModel)
+			? models
+			: [{ id: form.routerModel, name: form.routerModel, contextLength: 0 }, ...models]
+	);
 
 	// Every agent gets a slot row; "inherit" keeps the default endpoint.
 	// svelte-ignore state_referenced_locally
@@ -54,11 +87,31 @@
 					<label for="router-endpoint">Router endpoint</label>
 					<input id="router-endpoint" bind:value={form.routerEndpoint} />
 				</div>
-				<p class="hint">
-					The model is chosen by the proxy (<code>UPSTREAM_MODEL</code>) so a visitor cannot point the server key at
-					an arbitrary model. Save probes <code>/healthz</code>; if the proxy holds no key it reports
-					<code>upstream: unset</code> and the app stays in deterministic mode.
-				</p>
+
+				<div class="field">
+					<label for="router-model">
+						Model
+						<span class="free-badge">Free tier enforced</span>
+					</label>
+					<div class="model-row">
+						<select id="router-model" bind:value={form.routerModel} disabled={loading && options.length === 0}>
+							<option value="">proxy default</option>
+							{#each options as model (model.id)}
+								<option value={model.id}>
+									{model.name} — {formatContext(model.contextLength)}
+								</option>
+							{/each}
+						</select>
+						<button type="button" class="refresh" onclick={loadModels} disabled={loading}>
+							{loading ? 'Loading…' : 'Refresh'}
+						</button>
+					</div>
+					<p class="hint">
+						<span class="mono">{catalogNote}</span>. Only <code>:free</code> ids are listed and the proxy
+						refuses anything else with <code>400 free_tier_only</code>, so a paid model cannot be spent.
+						The list lives in this tab's memory only.
+					</p>
+				</div>
 			{:else}
 				<div class="field">
 					<label for="byok-endpoint">OpenAI-compatible endpoint</label>
@@ -237,6 +290,62 @@
 		margin: 0;
 		color: var(--text-muted);
 		font-size: 12px;
+	}
+
+	/* The security claim the visitor needs to see, not read. */
+	.free-badge {
+		display: inline-flex;
+		align-items: center;
+		margin-left: 0.4rem;
+		border: 1px solid #99f6e4;
+		border-radius: 999px;
+		background: #f0fdfa;
+		padding: 0.05rem 0.45rem;
+		color: #0f766e;
+		font-family: var(--mono);
+		font-size: 10px;
+		font-weight: 700;
+		letter-spacing: 0.05em;
+		text-transform: uppercase;
+		vertical-align: middle;
+	}
+
+	.model-row {
+		display: flex;
+		gap: 0.4rem;
+		min-width: 0;
+	}
+
+	.model-row select {
+		flex: 1 1 auto;
+		min-width: 0;
+		font-family: var(--mono);
+		font-variant-numeric: tabular-nums;
+		font-size: 12.5px;
+	}
+
+	.refresh {
+		flex: 0 0 auto;
+		border: 1px solid #cbd5e1;
+		border-radius: 6px;
+		background: #ffffff;
+		padding: 0 0.6rem;
+		color: var(--text-primary);
+		font-size: 12px;
+		cursor: pointer;
+	}
+
+	.refresh:hover:not(:disabled) {
+		background: #f1f5f9;
+	}
+
+	.refresh:disabled {
+		opacity: 0.55;
+		cursor: not-allowed;
+	}
+
+	.mono {
+		font-family: var(--mono);
 	}
 
 	code {

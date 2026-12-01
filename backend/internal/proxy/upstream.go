@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
+	"strings"
 	"time"
 
 	"github.com/gofiber/fiber/v2"
@@ -21,6 +23,9 @@ const (
 // chatRequest is the strict body described in the OpenAPI document. Optional
 // fields are forwarded verbatim so the browser can use tool calling.
 type chatRequest struct {
+	// Model is optional: an empty value means "whatever UPSTREAM_MODEL says".
+	// When present on a free-only OpenRouter deployment it must be a free id.
+	Model       string            `json:"model,omitempty"`
 	Messages    []message         `json:"messages"`
 	Tools       []json.RawMessage `json:"tools,omitempty"`
 	Temperature *float64          `json:"temperature,omitempty"`
@@ -43,6 +48,7 @@ type upstream struct {
 	endpoint string
 	key      string
 	model    string
+	freeOnly bool
 	client   *http.Client
 }
 
@@ -66,13 +72,44 @@ func newUpstream(cfg Config) *upstream {
 		endpoint: cfg.UpstreamURL,
 		key:      cfg.UpstreamKey,
 		model:    cfg.UpstreamModel,
+		freeOnly: cfg.FreeOnly,
 		client:   client,
 	}
 }
 
+// isOpenRouter scopes the free-tier gate to the host it belongs to. A mock or
+// self-hosted provider keeps its own model rules.
+func isOpenRouter(endpoint string) bool {
+	parsed, err := url.Parse(endpoint)
+	if err != nil {
+		return false
+	}
+	host := strings.ToLower(parsed.Hostname())
+	return host == "openrouter.ai" || strings.HasSuffix(host, ".openrouter.ai")
+}
+
+// isFreeModel is the whole free-tier rule: the free router, or a catalogue id
+// that carries the :free suffix. Everything else can bill the server key.
+func isFreeModel(model string) bool {
+	return model == defaultFreeModel || strings.HasSuffix(model, ":free")
+}
+
+// modelFor resolves the model this request will spend the server key on and
+// refuses it, fail-closed, when it could cost money.
+func (u *upstream) modelFor(in chatRequest) (string, error) {
+	model := strings.TrimSpace(in.Model)
+	if model == "" {
+		model = u.model
+	}
+	if u.freeOnly && isOpenRouter(u.endpoint) && !isFreeModel(model) {
+		return "", fmt.Errorf("free_tier_only: model must be %s or end with :free", defaultFreeModel)
+	}
+	return model, nil
+}
+
 // stream posts the request and returns the live response. The caller owns the
 // body and must hand it to relay (or close it) — never buffer it.
-func (u *upstream) stream(in chatRequest) (*http.Response, error) {
+func (u *upstream) stream(in chatRequest, model string) (*http.Response, error) {
 	payload, err := json.Marshal(struct {
 		Model       string            `json:"model"`
 		Stream      bool              `json:"stream"`
@@ -80,7 +117,7 @@ func (u *upstream) stream(in chatRequest) (*http.Response, error) {
 		Tools       []json.RawMessage `json:"tools,omitempty"`
 		Temperature *float64          `json:"temperature,omitempty"`
 		MaxTokens   *int              `json:"max_tokens,omitempty"`
-	}{u.model, true, in.Messages, in.Tools, in.Temperature, in.MaxTokens})
+	}{model, true, in.Messages, in.Tools, in.Temperature, in.MaxTokens})
 	if err != nil {
 		return nil, fmt.Errorf("encode upstream payload: %w", err)
 	}
@@ -153,7 +190,7 @@ func parseChatRequest(body []byte) (chatRequest, error) {
 	}
 	for key := range raw {
 		switch key {
-		case "messages", "tools", "temperature", "max_tokens":
+		case "model", "messages", "tools", "temperature", "max_tokens":
 		default:
 			return chatRequest{}, fmt.Errorf("unknown field %q", key)
 		}

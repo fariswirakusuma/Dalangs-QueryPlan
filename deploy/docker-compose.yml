@@ -33,7 +33,11 @@ services:
       # instead of failing closed on every request later.
       ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost:${WEB_PORT:-3030}}
       UPSTREAM_URL: ${UPSTREAM_URL:-https://openrouter.ai/api/v1/chat/completions}
-      UPSTREAM_MODEL: ${UPSTREAM_MODEL:-openai/gpt-4o-mini}
+      # Free tier only: a model that is not `openrouter/free` and does not end
+      # with `:free` is refused with 400 before the server key is spent, and a
+      # paid UPSTREAM_MODEL is replaced by the free router at boot.
+      OPENROUTER_FREE_ONLY: ${OPENROUTER_FREE_ONLY:-true}
+      UPSTREAM_MODEL: ${UPSTREAM_MODEL:-openrouter/free}
       UPSTREAM_KEY: ${UPSTREAM_KEY:-}
       RATE_LIMIT_RPM: ${RATE_LIMIT_RPM:-30}
       MAX_BODY_BYTES: ${MAX_BODY_BYTES:-1048576}

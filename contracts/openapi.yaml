@@ -61,6 +61,15 @@ paths:
               required: [messages]
               additionalProperties: false
               properties:
+                model:
+                  type: string
+                  maxLength: 128
+                  description: |
+                    Optional. Free-tier enforcement: when the upstream is
+                    OpenRouter and OPENROUTER_FREE_ONLY is on, this must be
+                    `openrouter/free` or end with `:free`, otherwise the request
+                    is refused with 400 `free_tier_only` before it leaves the
+                    container. Omit it to use the deployment's UPSTREAM_MODEL.
                 messages:
                   type: array
                   minItems: 1

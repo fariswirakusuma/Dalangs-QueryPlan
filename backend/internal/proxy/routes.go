@@ -146,7 +146,17 @@ func chat(client *upstream) fiber.Handler {
 			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "invalid_body", "hint": err.Error()})
 		}
 
-		resp, err := client.stream(in)
+		// Free-tier enforcement lives here, not in the browser: the model that
+		// decides what the server key pays for is settled before any upstream call.
+		model, err := client.modelFor(in)
+		if err != nil {
+			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+				"error": "free_tier_only",
+				"hint":  err.Error(),
+			})
+		}
+
+		resp, err := client.stream(in, model)
 		if err != nil {
 			return c.Status(fiber.StatusBadGateway).JSON(fiber.Map{"error": "upstream_unreachable"})
 		}

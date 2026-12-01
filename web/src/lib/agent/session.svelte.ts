@@ -35,6 +35,7 @@ const apiBase = (import.meta.env.VITE_API_BASE ?? '').replace(/\/$/, '');
 const DEFAULT_SETTINGS: InferenceSettings = {
 	mode: 'router',
 	routerEndpoint: `${apiBase}/api/chat`,
+	routerModel: 'openrouter/free',
 	byokEndpoint: 'https://api.openai.com/v1/chat/completions',
 	byokModel: 'gpt-4o-mini',
 	byokKey: '',
@@ -450,7 +451,11 @@ export class PlaygroundSession {
 			};
 		}
 		if (this.inferenceTarget === 'none') return null;
-		return { mode: 'router', endpoint: this.settings.routerEndpoint };
+		return {
+			mode: 'router',
+			endpoint: this.settings.routerEndpoint,
+			model: this.settings.routerModel || undefined
+		};
 	}
 
 	/**

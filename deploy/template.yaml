@@ -21,7 +21,15 @@ Parameters:
     Default: https://openrouter.ai/api/v1/chat/completions
   UpstreamModel:
     Type: String
-    Default: openai/gpt-4o-mini
+    Default: openrouter/free
+  FreeOnly:
+    Type: String
+    Default: "true"
+    AllowedValues: ["true", "false"]
+    Description: >
+      Refuse any model that is not openrouter/free or :free-suffixed when the
+      upstream is OpenRouter, and replace a paid UPSTREAM_MODEL with the free
+      router at boot. Off only for a provider that bills per model.
   UpstreamKey:
     Type: String
     NoEcho: true
@@ -55,6 +63,7 @@ Resources:
           ALLOWED_ORIGINS: !Join [",", !Ref AllowedOrigins]
           UPSTREAM_URL: !Ref UpstreamUrl
           UPSTREAM_MODEL: !Ref UpstreamModel
+          OPENROUTER_FREE_ONLY: !Ref FreeOnly
           UPSTREAM_KEY: !Ref UpstreamKey
           RATE_LIMIT_RPM: !Sub "${RateLimitRpm}"
           MAX_BODY_BYTES: "1048576"

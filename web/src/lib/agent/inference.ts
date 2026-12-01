@@ -31,7 +31,7 @@ export type InferenceMode = 'router' | 'byok';
 export interface InferenceConfig {
 	mode: InferenceMode;
 	endpoint: string;
-	/** BYOK only: the default router owns its upstream model. */
+	/** The model to ask for. The router validates it against the free tier. */
 	model?: string;
 	key?: string;
 }
@@ -52,6 +52,8 @@ export interface InferenceSlot {
 export interface InferenceSettings {
 	mode: InferenceMode;
 	routerEndpoint: string;
+	/** Free-tier model id sent to the router; empty means "proxy default". */
+	routerModel: string;
 	byokEndpoint: string;
 	byokModel: string;
 	byokKey: string;
@@ -123,14 +125,18 @@ export async function streamChat(
 		headers.Authorization = `Bearer ${config.key}`;
 	}
 
-	// The default router owns the model and the streaming mode: its published
-	// contract (contracts/openapi.yaml) accepts only messages/tools/temperature/
-	// max_tokens and rejects anything else, including "model". BYOK talks to the
-	// provider directly, so there the visitor's model and stream flag are needed.
+	// The router owns the credential, so the payload stays inside the published
+	// contract (contracts/openapi.yaml): messages/tools plus an optional model id
+	// that the proxy checks against the free tier. BYOK talks to the provider
+	// directly, so there the visitor's model and stream flag are required.
 	const payload =
 		config.mode === 'byok'
 			? { model: config.model, stream: true, messages, ...(tools.length > 0 ? { tools } : {}) }
-			: { messages, ...(tools.length > 0 ? { tools } : {}) };
+			: {
+					...(config.model ? { model: config.model } : {}),
+					messages,
+					...(tools.length > 0 ? { tools } : {})
+				};
 
 	const started = performance.now();
 	const response = await fetch(config.endpoint, {

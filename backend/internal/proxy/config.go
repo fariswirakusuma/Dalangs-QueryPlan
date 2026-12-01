@@ -16,6 +16,9 @@ const (
 	defaultMaxBodyBytes   = 1 << 20
 	defaultRateLimitRPM   = 30
 	defaultPort           = 8080
+	// defaultFreeModel is OpenRouter's own free router: the one id that is free
+	// without naming a specific catalogue entry.
+	defaultFreeModel = "openrouter/free"
 )
 
 // Config is the whole environment of the process, parsed once. Handlers never
@@ -28,6 +31,9 @@ type Config struct {
 	MaxBodyBytes   int
 	RateLimitRPM   int
 	Port           int
+	// FreeOnly refuses any model that could bill the server key. It is scoped
+	// to OpenRouter: a self-hosted or mock provider keeps its own model rules.
+	FreeOnly bool
 	// Client is the outbound HTTP client. Nil means the streaming default from
 	// upstream.go, which has no overall timeout on purpose.
 	Client *http.Client
@@ -37,6 +43,10 @@ type Config struct {
 // allowlist or an unusable upstream URL stops the process at boot rather than
 // failing closed on every request later.
 func FromEnv() (Config, error) {
+	freeOnly, err := envBool("OPENROUTER_FREE_ONLY", true)
+	if err != nil {
+		return Config{}, err
+	}
 	cfg := Config{
 		UpstreamURL:   env("UPSTREAM_URL", defaultUpstreamURL),
 		UpstreamKey:   env("UPSTREAM_KEY", ""),
@@ -44,6 +54,13 @@ func FromEnv() (Config, error) {
 		MaxBodyBytes:  envInt("MAX_BODY_BYTES", defaultMaxBodyBytes),
 		RateLimitRPM:  envInt("RATE_LIMIT_RPM", defaultRateLimitRPM),
 		Port:          envInt("PORT", defaultPort),
+		FreeOnly:      freeOnly,
+	}
+
+	// Fail closed, never silently paid: a paid model on a free-only OpenRouter
+	// deployment is replaced by the free router, so no request can spend.
+	if cfg.FreeOnly && isOpenRouter(cfg.UpstreamURL) && !isFreeModel(cfg.UpstreamModel) {
+		cfg.UpstreamModel = defaultFreeModel
 	}
 
 	origins, err := ParseOrigins(env("ALLOWED_ORIGINS", defaultAllowedOrigins))
@@ -120,6 +137,18 @@ func env(key, fallback string) string {
 		return value
 	}
 	return fallback
+}
+
+func envBool(key string, fallback bool) (bool, error) {
+	value := strings.TrimSpace(os.Getenv(key))
+	if value == "" {
+		return fallback, nil
+	}
+	parsed, err := strconv.ParseBool(value)
+	if err != nil {
+		return false, fmt.Errorf("%s must be true or false, got %q", key, value)
+	}
+	return parsed, nil
 }
 
 func envInt(key string, fallback int) int {

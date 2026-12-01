@@ -101,9 +101,11 @@ describe('streamChat', () => {
 
 		await streamChat({ mode: 'router', endpoint: '/api/chat', model: 'm' }, messages, []);
 		const body = JSON.parse(String(spy.mock.calls[0][1]?.body)) as Record<string, unknown>;
-		// The proxy sets model and stream itself and rejects unknown fields, so a
-		// request carrying either would fail with invalid_body.
-		expect(Object.keys(body).sort()).toEqual(['messages']);
+		// The proxy sets stream itself and rejects unknown fields. A model id is
+		// accepted but validated against the free tier, so `stream` must not leak.
+		expect(Object.keys(body).sort()).toEqual(['messages', 'model']);
+		expect(body.model).toBe('m');
+		expect(body.stream).toBeUndefined();
 	});
 
 	it('sends the BYOK key only to the visitor endpoint', async () => {
