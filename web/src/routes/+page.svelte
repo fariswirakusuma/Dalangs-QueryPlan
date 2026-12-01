@@ -223,7 +223,9 @@
 							onParse={(format, content) => session.parseCatalog(format, content)}
 						/>
 					</section>
+				</div>
 
+				<div class="column">
 					<section class="panel">
 						<div class="panel-head">
 							<h2>Query</h2>
@@ -244,9 +246,7 @@
 							onOpenSettings={() => (settingsOpen = true)}
 						/>
 					</section>
-				</div>
 
-				<div class="column">
 					<section class="panel">
 						<div class="panel-head">
 							<h2>Plan cost</h2>
@@ -370,7 +370,7 @@
 		width: 6px;
 		height: 6px;
 		border-radius: 50%;
-		background: var(--accent);
+		background: #0d9488;
 	}
 
 	.header-btn {
@@ -458,7 +458,7 @@
 
 	main {
 		display: grid;
-		grid-template-columns: minmax(340px, 440px) minmax(0, 1fr);
+		grid-template-columns: minmax(340px, 400px) minmax(0, 1fr);
 		gap: 1rem;
 		align-items: start;
 	}

@@ -14,6 +14,20 @@
 </script>
 
 {#if !result}
+	<div class="kpi-grid">
+		<div class="kpi">
+			<span class="kpi-label">Baseline cost</span>
+			<span class="kpi-value font-mono tabular-nums">—</span>
+		</div>
+		<div class="kpi">
+			<span class="kpi-label">Projected cost</span>
+			<span class="kpi-value font-mono tabular-nums">—</span>
+		</div>
+		<div class="kpi">
+			<span class="kpi-label">Estimated savings</span>
+			<span class="kpi-value font-mono tabular-nums">—</span>
+		</div>
+	</div>
 	<p class="muted">Run a query to see the estimated plan, the projected plan, and where the cost sits.</p>
 {:else}
 	<div class="head">
@@ -206,6 +220,38 @@
 
 	.muted {
 		color: var(--text-muted);
+	}
+
+	.kpi-grid {
+		display: grid;
+		grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+		gap: 0.5rem;
+		margin-bottom: 0.75rem;
+	}
+
+	.kpi {
+		display: flex;
+		flex-direction: column;
+		gap: 0.2rem;
+		border: 1px solid var(--border-crisp);
+		border-radius: 6px;
+		background: var(--bg-subtle);
+		padding: 0.5rem 0.6rem;
+	}
+
+	.kpi-label {
+		color: var(--text-muted);
+		font-size: 10px;
+		font-weight: 700;
+		letter-spacing: 0.07em;
+		text-transform: uppercase;
+	}
+
+	.kpi-value {
+		color: var(--text-primary);
+		font-size: 18px;
+		font-weight: 600;
+		font-variant-numeric: tabular-nums;
 	}
 
 	.table-scroll {

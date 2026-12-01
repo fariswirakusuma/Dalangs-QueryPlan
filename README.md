@@ -1,6 +1,6 @@
 # Dalangs-QueryPlan-Agentic
 
-![Dalangs logo](assets/svg/logo.svg)
+<p align="center"><img src="assets/svg/logo.svg" alt="Dalangs QueryPlan logo" width="200" height="200" /></p>
 
 A browser-native SQL execution plan optimizer with a deterministic Go/WebAssembly cost model and a three-agent orchestration runtime, built against the Worldwide Agentic Web MVP (Profile 0.3) specification.
 

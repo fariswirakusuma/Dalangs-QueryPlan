@@ -59,6 +59,7 @@
 	<button class="btn-peer" onclick={onAsk} disabled={running || !canAsk}>
 		Ask peer
 	</button>
+	<span class="shortcut-hint">Ctrl + Enter runs Compute</span>
 </div>
 
 {#if error}
@@ -113,7 +114,6 @@
 		font-weight: 500;
 		padding: 0.5rem 0.875rem;
 		border-radius: 6px;
-		border: 1px solid transparent;
 		cursor: pointer;
 		transition:
 			background-color 0.15s ease,
@@ -164,10 +164,18 @@
 		background-color: #ffffff;
 		color: #1e293b;
 		border: 1px solid #cbd5e1;
+		padding: 0.5rem 0.75rem;
 	}
 
 	.btn-peer:hover:not(:disabled) {
 		background-color: #f1f5f9;
+	}
+
+	.shortcut-hint {
+		margin-left: auto;
+		color: var(--text-muted);
+		font-family: var(--mono);
+		font-size: 11px;
 	}
 
 
