@@ -87,6 +87,10 @@ export class PlaygroundSession {
 			this.#telemetry = await Telemetry.load();
 			this.#consent = new ConsentGate(this.#telemetry);
 			this.#consent.subscribe((request) => (this.consentRequest = request));
+			const cores = navigator.hardwareConcurrency;
+			if (typeof cores === 'number') this.#telemetry.record('os_logical_cores', cores);
+			const heapLimit = (performance as Performance & { memory?: { jsHeapSizeLimit: number } }).memory?.jsHeapSizeLimit;
+			if (typeof heapLimit === 'number') this.#telemetry.record('js_heap_limit_bytes', heapLimit);
 			this.#refreshMetrics();
 
 			const manifest = await getJson<AgentManifest>('/agent-manifest.json');
@@ -188,6 +192,8 @@ export class PlaygroundSession {
 			this.#telemetry.record('wasm_heap_alloc_bytes', call.meta.wasm_heap_alloc_bytes);
 			this.#telemetry.record('wasm_gc_pause_ms', call.meta.wasm_gc_pause_ms);
 			this.#telemetry.record('js_wasm_bridge_overhead_ms', call.bridgeOverheadMs);
+			this.#telemetry.record('worker_ipc_bytes_in', call.ipcBytesIn);
+			this.#telemetry.record('worker_ipc_bytes_out', call.ipcBytesOut);
 			this.#telemetry.record('tool_call_count', 1);
 			this.#telemetry.record('operation_outcome_status', 'success');
 

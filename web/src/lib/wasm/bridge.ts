@@ -14,6 +14,10 @@ export interface WasmCall<T = unknown> {
 	roundTripMs: number;
 	/** Round trip minus the module's own execution time: postMessage + JSON. */
 	bridgeOverheadMs: number;
+	/** Byte size of the JSON-RPC request posted to the worker. */
+	ipcBytesIn: number;
+	/** Byte size of the JSON-RPC response received from the worker. */
+	ipcBytesOut: number;
 }
 
 export class SupersededError extends Error {
@@ -28,6 +32,7 @@ interface Pending {
 	resolve: (value: WasmCall) => void;
 	reject: (reason: unknown) => void;
 	startedAt: number;
+	ipcBytesIn: number;
 }
 
 /** One request in flight, by contract. */
@@ -73,12 +78,16 @@ export class WasmBridge {
 		this.#latest = id;
 		this.#fail(new SupersededError());
 
+		const envelope = { id: String(id), method, params };
+		const ipcBytesIn = new TextEncoder().encode(JSON.stringify(envelope)).length;
+
 		return new Promise<WasmCall<T>>((resolve, reject) => {
 			this.#pending = {
 				id,
 				startedAt: performance.now(),
 				reject,
-				resolve: resolve as (value: WasmCall) => void
+				resolve: resolve as (value: WasmCall) => void,
+				ipcBytesIn
 			};
 
 			if (signal) {
@@ -93,7 +102,7 @@ export class WasmBridge {
 				);
 			}
 
-			this.#worker.postMessage({ id: String(id), method, params });
+			this.#worker.postMessage(envelope);
 		});
 	}
 
@@ -117,6 +126,7 @@ export class WasmBridge {
 		const pending = this.#pending;
 		if (!pending || pending.id !== id) return;
 
+		const ipcBytesOut = new TextEncoder().encode(JSON.stringify(message)).length;
 		const roundTripMs = performance.now() - pending.startedAt;
 		this.#pending = null;
 
@@ -133,7 +143,9 @@ export class WasmBridge {
 			result: message.result as never,
 			meta,
 			roundTripMs,
-			bridgeOverheadMs: Math.max(0, roundTripMs - meta.wasm_exec_duration_ms)
+			bridgeOverheadMs: Math.max(0, roundTripMs - meta.wasm_exec_duration_ms),
+			ipcBytesIn: pending.ipcBytesIn,
+			ipcBytesOut
 		});
 	}
 

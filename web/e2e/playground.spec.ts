@@ -10,9 +10,12 @@ import { openTab, panel, ready, runPlan } from './support';
 
 test('loads the published network and reports the inference mode', async ({ page }) => {
 	await ready(page);
-	// No credential is configured in the composed stack, so the app must say so
-	// instead of pretending a model ran.
-	await expect(page.getByText('deterministic · no credential')).toBeVisible();
+	// The badge mirrors the proxy's /healthz: a configured router yields
+	// "inference · router", otherwise the honest "deterministic · no credential".
+	// Both are valid, so branch on the proxy rather than assuming a credential.
+	const configured = await (await page.request.get('http://localhost:9090/healthz')).json().then((b: { upstream?: string }) => b.upstream === 'configured');
+	if (configured) await expect(page.getByText('inference · router')).toBeVisible();
+	else await expect(page.getByText('deterministic · no credential')).toBeVisible();
 	await expect(page.locator('section.panel')).toHaveCount(5);
 
 	const catalog = panel(page, 'Catalog');

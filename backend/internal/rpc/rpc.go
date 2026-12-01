@@ -32,7 +32,7 @@ type Request struct {
 	Params json.RawMessage `json:"params,omitempty"`
 }
 
-// Meta carries the metrics web/static/telemetry.json declares as emitted_by
+// Meta carries the metrics static/telemetry.json declares as emitted_by
 // wasm_worker. Emitting them from the module itself is what keeps the published
 // contract and the artifact from drifting apart.
 type Meta struct {
@@ -40,6 +40,15 @@ type Meta struct {
 	WasmLinearMemoryPages int64   `json:"wasm_linear_memory_pages"`
 	WasmHeapAllocBytes    uint64  `json:"wasm_heap_alloc_bytes"`
 	WasmGCPauseMS         float64 `json:"wasm_gc_pause_ms"`
+	// Go runtime internals: evidence that the module is a real runtime, not a
+	// single function call. wasm_cold_boot_ms is measured by the worker and
+	// injected before posting, so Go always reports 0 here.
+	WasmColdBootMS   float64 `json:"wasm_cold_boot_ms"`
+	WasmParseLowerMS float64 `json:"wasm_parse_lower_ms"`
+	WasmCostSolveMS  float64 `json:"wasm_cost_solve_ms"`
+	GoHeapInuseBytes uint64  `json:"go_heap_inuse_bytes"`
+	GoGCCycles       uint64  `json:"go_gc_cycles"`
+	GoGoroutines     int64   `json:"go_goroutines"`
 }
 
 type Response struct {
@@ -64,6 +73,13 @@ type planParams struct {
 	Candidates []catalog.Index `json:"candidates,omitempty"`
 }
 
+// dispatchTiming carries phase durations from dispatch back to readMeta without
+// touching package state, so Handle stays safe to call concurrently.
+type dispatchTiming struct {
+	parseLowerMS float64
+	costSolveMS  float64
+}
+
 // Handle maps one raw request string to one raw response string. One string in,
 // one string out keeps the JS/Wasm bridge overhead measurable and low.
 func Handle(payload string) string {
@@ -72,6 +88,7 @@ func Handle(payload string) string {
 	// Start after the snapshot: sampling memory must not inflate the number it reports.
 	started := time.Now()
 
+	timing := &dispatchTiming{}
 	resp := Response{}
 	switch {
 	case payload == "":
@@ -84,7 +101,7 @@ func Handle(payload string) string {
 			resp.Error = "invalid request: " + err.Error()
 		} else {
 			resp.ID = req.ID
-			result, err := dispatch(req)
+			result, err := dispatch(req, timing)
 			if err != nil {
 				resp.Error = err.Error()
 			} else {
@@ -92,13 +109,13 @@ func Handle(payload string) string {
 			}
 		}
 	}
-	resp.Meta = readMeta(time.Since(started), &before)
+	resp.Meta = readMeta(time.Since(started), &before, timing)
 	return encode(resp)
 }
 
 // readMeta samples the runtime twice per call: the GC pause is reported as a
 // delta so a call without collection reports 0 instead of a lifetime total.
-func readMeta(elapsed time.Duration, before *runtime.MemStats) *Meta {
+func readMeta(elapsed time.Duration, before *runtime.MemStats, timing *dispatchTiming) *Meta {
 	var after runtime.MemStats
 	runtime.ReadMemStats(&after)
 
@@ -113,10 +130,18 @@ func readMeta(elapsed time.Duration, before *runtime.MemStats) *Meta {
 		WasmLinearMemoryPages: int64(after.Sys / (64 << 10)),
 		WasmHeapAllocBytes:    after.HeapAlloc,
 		WasmGCPauseMS:         pauseMS,
+		// Cold boot is measured by the worker and injected before posting, so Go
+		// always reports 0 here; the field exists so the contract stays complete.
+		WasmColdBootMS:   0,
+		WasmParseLowerMS: timing.parseLowerMS,
+		WasmCostSolveMS:  timing.costSolveMS,
+		GoHeapInuseBytes: after.HeapInuse,
+		GoGCCycles:       uint64(after.NumGC - before.NumGC),
+		GoGoroutines:     int64(runtime.NumGoroutine()),
 	}
 }
 
-func dispatch(req Request) (any, error) {
+func dispatch(req Request, timing *dispatchTiming) (any, error) {
 	switch req.Method {
 	case MethodParseCatalog:
 		var p parseParams
@@ -131,13 +156,18 @@ func dispatch(req Request) (any, error) {
 		}
 		spec := p.Query
 		if strings.TrimSpace(p.SQL) != "" {
+			started := time.Now()
 			lowered, err := sqlparse.Compile(p.SQL, p.Catalog)
 			if err != nil {
 				return nil, err
 			}
+			timing.parseLowerMS = float64(time.Since(started).Nanoseconds()) / 1e6
 			spec = lowered
 		}
-		return cost.Project(p.Catalog, spec, p.Candidates)
+		started := time.Now()
+		result, err := cost.Project(p.Catalog, spec, p.Candidates)
+		timing.costSolveMS = float64(time.Since(started).Nanoseconds()) / 1e6
+		return result, err
 	default:
 		return nil, fmt.Errorf("unknown method %q", req.Method)
 	}

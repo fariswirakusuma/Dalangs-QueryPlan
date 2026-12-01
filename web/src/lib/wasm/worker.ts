@@ -11,9 +11,11 @@ type WorkerRequest = { id: string; method: string; params?: unknown };
 const scope = self as unknown as DedicatedWorkerGlobalScope;
 
 let booted: Promise<void> | null = null;
+let coldBootMs = 0;
 
 function boot(): Promise<void> {
 	booted ??= (async () => {
+		const started = performance.now();
 		// wasm_exec.js is a classic script that only assigns to globalThis, so a
 		// dynamic import executes it safely inside a module worker.
 		//
@@ -35,6 +37,7 @@ function boot(): Promise<void> {
 			if (Date.now() > deadline) throw new Error('dalangsCall never appeared');
 			await new Promise((resolve) => setTimeout(resolve, 10));
 		}
+		coldBootMs = performance.now() - started;
 	})();
 	return booted;
 }
@@ -55,7 +58,11 @@ scope.addEventListener('message', async (event: MessageEvent<WorkerRequest>) => 
 	}
 	try {
 		await boot();
-		scope.postMessage(JSON.parse(globalThis.dalangsCall(JSON.stringify({ id, method, params: params ?? {} }))));
+		const envelope = JSON.parse(globalThis.dalangsCall(JSON.stringify({ id, method, params: params ?? {} })));
+		// Go cannot measure the browser-side instantiation, so the worker injects
+		// its own measurement into the meta before posting.
+		if (envelope && envelope.meta) envelope.meta.wasm_cold_boot_ms = coldBootMs;
+		scope.postMessage(envelope);
 	} catch (error) {
 		scope.postMessage({ id, error: error instanceof Error ? error.message : String(error) });
 	}

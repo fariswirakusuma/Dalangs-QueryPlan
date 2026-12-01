@@ -42,7 +42,13 @@ export const RUNTIME_METRICS = [
 	'wasm_linear_memory_pages',
 	'wasm_heap_alloc_bytes',
 	'wasm_gc_pause_ms',
-	'js_wasm_bridge_overhead_ms'
+	'js_wasm_bridge_overhead_ms',
+	'os_logical_cores',
+	'js_heap_limit_bytes',
+	'worker_ipc_bytes_in',
+	'worker_ipc_bytes_out',
+	'proxy_sse_chunks',
+	'proxy_bytes_transferred'
 ] as const;
 
 export interface ActionClient {
@@ -184,6 +190,7 @@ export class AgentRuntime {
 
 		const controller = new AbortController();
 		this.#controller = controller;
+		this.#recordEnvironment();
 		const started = performance.now();
 		const ctx: RunContext = {
 			input,
@@ -325,6 +332,14 @@ export class AgentRuntime {
 		}
 	}
 
+	/** OS/browser facts that never change mid-run, recorded once per run. */
+	#recordEnvironment(): void {
+		const cores = (navigator as Navigator & { hardwareConcurrency?: number }).hardwareConcurrency;
+		if (typeof cores === 'number') this.#metrics.record('os_logical_cores', cores);
+		const limit = (performance as Performance & { memory?: { jsHeapSizeLimit: number } }).memory?.jsHeapSizeLimit;
+		if (typeof limit === 'number') this.#metrics.record('js_heap_limit_bytes', limit);
+	}
+
 	async #runAgent(ctx: RunContext, agent: NetworkDefinition['agents'][number], content: string): Promise<unknown> {
 		const limits = this.#network.limits;
 		if (ctx.invocations >= limits.max_agent_invocations) {
@@ -410,6 +425,8 @@ export class AgentRuntime {
 			const result = await streamChat(slot, messages, tools, { signal: ctx.signal });
 			this.#metrics.record('llm_ttft_ms', result.ttftMs);
 			this.#metrics.record('llm_stream_duration_ms', result.streamMs);
+			this.#metrics.record('proxy_sse_chunks', result.chunkCount);
+			this.#metrics.record('proxy_bytes_transferred', result.bytesTransferred);
 
 			if (result.toolCalls.length === 0) {
 				const output = parseJsonAnswer(result.text);
@@ -494,6 +511,8 @@ export class AgentRuntime {
 		this.#metrics.record('wasm_heap_alloc_bytes', call.meta.wasm_heap_alloc_bytes);
 		this.#metrics.record('wasm_gc_pause_ms', call.meta.wasm_gc_pause_ms);
 		this.#metrics.record('js_wasm_bridge_overhead_ms', call.bridgeOverheadMs);
+		this.#metrics.record('worker_ipc_bytes_in', call.ipcBytesIn);
+		this.#metrics.record('worker_ipc_bytes_out', call.ipcBytesOut);
 
 		if (!call.result || typeof call.result !== 'object') {
 			throw new Error('run_cost_model returned no result');

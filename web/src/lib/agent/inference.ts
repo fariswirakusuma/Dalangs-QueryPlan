@@ -65,6 +65,10 @@ export interface StreamResult {
 	ttftMs: number;
 	streamMs: number;
 	status: number;
+	/** Number of SSE frames received from the proxy. */
+	chunkCount: number;
+	/** Byte size of the SSE body received from the proxy. */
+	bytesTransferred: number;
 }
 
 export class InferenceError extends Error {
@@ -148,6 +152,8 @@ export async function streamChat(
 	let buffer = '';
 	let text = '';
 	let ttftMs = -1;
+	let chunkCount = 0;
+	let bytesTransferred = 0;
 	const calls = new Map<number, { id: string; name: string; arguments: string }>();
 
 	const handle = (payload: string) => {
@@ -180,12 +186,16 @@ export async function streamChat(
 	for (;;) {
 		const { value, done } = await reader.read();
 		if (done) break;
+		bytesTransferred += value.byteLength;
 		buffer += decoder.decode(value, { stream: true });
 		const { frames, rest } = splitSSE(buffer);
 		buffer = rest;
 		for (const frame of frames) {
 			const data = frameData(frame);
-			if (data !== null) handle(data);
+			if (data !== null) {
+				chunkCount++;
+				handle(data);
+			}
 		}
 	}
 	buffer += decoder.decode();
@@ -204,7 +214,15 @@ export async function streamChat(
 			function: { name: call.name, arguments: call.arguments || '{}' }
 		}));
 
-	return { text, toolCalls, ttftMs: ttftMs < 0 ? streamMs : ttftMs, streamMs, status: response.status };
+	return {
+		text,
+		toolCalls,
+		ttftMs: ttftMs < 0 ? streamMs : ttftMs,
+		streamMs,
+		status: response.status,
+		chunkCount,
+		bytesTransferred
+	};
 }
 
 /** Extracts the first JSON object or array from a model answer. */

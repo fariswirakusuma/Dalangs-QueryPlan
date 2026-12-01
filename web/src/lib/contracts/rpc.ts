@@ -17,6 +17,13 @@ export interface WasmMeta {
 	wasm_linear_memory_pages: number;
 	wasm_heap_alloc_bytes: number;
 	wasm_gc_pause_ms: number;
+	// Go runtime internals, measured by rpc.Handle.
+	wasm_cold_boot_ms: number;
+	wasm_parse_lower_ms: number;
+	wasm_cost_solve_ms: number;
+	go_heap_inuse_bytes: number;
+	go_gc_cycles: number;
+	go_goroutines: number;
 }
 
 export interface WasmEnvelope<T = unknown> {
