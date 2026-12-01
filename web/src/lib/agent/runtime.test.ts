@@ -3,6 +3,7 @@ import { AgentRuntime, RUNTIME_METRICS, type ActionClient } from './runtime';
 import { ConsentGate } from './consent';
 import type { MetricValue, MetricsSink } from '#lib/contracts/telemetry';
 import type { NetworkDefinition } from '#lib/contracts/network';
+import type { InferenceConfig } from './inference';
 import type { PlanResult } from '#lib/contracts/rpc';
 import networkJson from '../../../static/dalangs_network.json';
 import telemetryJson from '../../../static/telemetry.json';
@@ -33,7 +34,15 @@ function publishedNetwork(): NetworkDefinition {
 	return structuredClone(networkJson) as unknown as NetworkDefinition;
 }
 
-function harness(overrides: { actions?: ActionClient; network?: NetworkDefinition; peerTimeoutMs?: number } = {}) {
+function harness(
+	overrides: {
+		actions?: ActionClient;
+		network?: NetworkDefinition;
+		peerTimeoutMs?: number;
+		inference?: InferenceConfig | null;
+		agentInference?: Record<string, InferenceConfig>;
+	} = {}
+) {
 	const metrics = new RecordingSink();
 	const consent = new ConsentGate(metrics);
 	const call = vi.fn(async () => ({
@@ -55,7 +64,9 @@ function harness(overrides: { actions?: ActionClient; network?: NetworkDefinitio
 		metrics,
 		consent,
 		peerTimeoutMs: overrides.peerTimeoutMs ?? 20,
-		peerFallback: '/peers/dba-policy/agent-manifest.json'
+		peerFallback: '/peers/dba-policy/agent-manifest.json',
+		inference: overrides.inference ?? null,
+		agentInference: overrides.agentInference
 	});
 	return { runtime, metrics, consent, actions, call };
 }
@@ -131,6 +142,55 @@ describe('deterministic agent loop', () => {
 		await expect(run).rejects.toThrow(/aborted/);
 		expect(runtime.running).toBe(false);
 		expect(metrics.values.get('operation_outcome_status')).toBe('cancelled');
+	});
+});
+
+describe('per-agent endpoint slots', () => {
+	it("uses the agent's own endpoint instead of the default slot", async () => {
+		const urls: string[] = [];
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async (input: RequestInfo | URL) => {
+				urls.push(String(input));
+				return new Response('data: [DONE]\n\n', {
+					status: 200,
+					headers: { 'Content-Type': 'text/event-stream' }
+				});
+			})
+		);
+
+		const { runtime } = harness({
+			inference: { mode: 'router', endpoint: '/default' },
+			agentInference: { query_orchestrator: { mode: 'router', endpoint: '/slot-orchestrator' } }
+		});
+
+		// The stub never returns JSON, so the loop runs out of turns — every call
+		// it made must have gone to the orchestrator's own slot.
+		await expect(runtime.run(input)).rejects.toThrow(/max_turns/);
+		expect(urls.length).toBeGreaterThan(0);
+		expect(urls.every((url) => url === '/slot-orchestrator')).toBe(true);
+	});
+
+	it('falls back to the default slot for an agent without one', async () => {
+		const urls: string[] = [];
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async (input: RequestInfo | URL) => {
+				urls.push(String(input));
+				return new Response('data: [DONE]\n\n', {
+					status: 200,
+					headers: { 'Content-Type': 'text/event-stream' }
+				});
+			})
+		);
+
+		const { runtime } = harness({
+			inference: { mode: 'router', endpoint: '/default' },
+			agentInference: { plan_detector: { mode: 'router', endpoint: '/slot-detector' } }
+		});
+
+		await expect(runtime.run(input)).rejects.toThrow(/max_turns/);
+		expect(urls.every((url) => url === '/default')).toBe(true);
 	});
 });
 

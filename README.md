@@ -59,6 +59,8 @@ Three layers, each with a contract of its own:
 | Agent runtime | `web/src/lib/agents/` | Network validation, input/output JSON Schema checks, a bounded loop (`max_turns`, `max_agent_invocations`, `max_delegation_depth`, `max_remote_calls`), `AbortController` cancellation, `sly_data` deny-by-default, and `unknown_outcome` for a dispatched call that times out — never auto-retried. |
 | UI | `web/src/routes/`, `web/src/lib/components/` | Catalog/SQL editor, before/after plan, agent trace, consent dialog that shows target and arguments, and a telemetry panel that renders exactly what `web/static/telemetry.json` declares. |
 
+The three AI tasks are three agents, so each one owns an endpoint slot: in the Inference dialog every agent (`query_orchestrator`, `plan_detector`, `index_projector`) can inherit the default slot or point at its own router/BYOK endpoint and model. A run reports `mixed` when agents used different slots, and the trace records the mode per invocation.
+
 The BYOK key lives in a page variable only: it is never written to storage, `sly_data`, or telemetry, is sent only to the visitor's own endpoint, and is wiped on unload. The default router never receives it.
 
 `web/static/` is the Vercel Root Directory's static root, so `/agent-manifest.json`, `/dalangs_network.json`, `/telemetry.json`, `/presets/`, `/schemas/`, `/peers/`, `/dalangs_cost.wasm`, and `/wasm_exec.js` are served at the domain root next to the app.

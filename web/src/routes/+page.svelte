@@ -27,7 +27,9 @@
 	});
 
 	const runtimeLabel = $derived(
-		session.inferenceTarget === 'none' ? 'deterministic · no credential' : `inference · ${session.inferenceTarget}`
+		session.inferenceTarget === 'none'
+			? 'deterministic · no credential'
+			: `inference · ${session.inferenceTarget}${session.agentSlotCount > 0 ? ` · ${session.agentSlotCount} slot${session.agentSlotCount === 1 ? '' : 's'}` : ''}`
 	);
 </script>
 
@@ -143,6 +145,7 @@
 {#if settingsOpen}
 	<SettingsDialog
 		initial={session.settings}
+		agents={session.agentNames}
 		onSave={(next) => {
 			settingsOpen = false;
 			void session.saveSettings(next);

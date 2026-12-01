@@ -3,14 +3,26 @@
 
 	let {
 		initial,
+		agents,
 		onSave,
 		onClose
-	}: { initial: InferenceSettings; onSave: (settings: InferenceSettings) => void; onClose: () => void } = $props();
+	}: {
+		initial: InferenceSettings;
+		agents: string[];
+		onSave: (settings: InferenceSettings) => void;
+		onClose: () => void;
+	} = $props();
 
 	// The dialog is mounted only while open, so seeding from `initial` once is
 	// deliberate: later prop changes must not overwrite what the visitor types.
 	// svelte-ignore state_referenced_locally
-	let form = $state<InferenceSettings>({ ...initial });
+	let form = $state<InferenceSettings>({ ...initial, agents: { ...initial.agents } });
+
+	// Every agent gets a slot row; "inherit" keeps the default endpoint.
+	// svelte-ignore state_referenced_locally
+	for (const agent of agents) {
+		form.agents[agent] ??= { mode: 'inherit', endpoint: '', model: '', key: '' };
+	}
 
 	function save(event: SubmitEvent) {
 		event.preventDefault();
@@ -28,7 +40,7 @@
 			</p>
 
 			<fieldset class="modes">
-				<legend>Mode</legend>
+				<legend>Default slot</legend>
 				<label>
 					<input type="radio" name="mode" value="router" bind:group={form.mode} /> default router
 				</label>
@@ -62,6 +74,56 @@
 				</div>
 			{/if}
 
+			<section class="slots">
+				<h3>Per-agent endpoints</h3>
+				<p class="hint">
+					Three AI tasks, three slots: the orchestrator, the bottleneck detector, and the index projector can each
+					use a different model or provider. Anything left on “inherit” follows the default slot above.
+				</p>
+
+				{#each agents as agent (agent)}
+					<div class="slot">
+						<div class="slot-head">
+							<span class="slot-name">{agent}</span>
+							<select aria-label={`endpoint for ${agent}`} bind:value={form.agents[agent].mode}>
+								<option value="inherit">inherit</option>
+								<option value="router">router</option>
+								<option value="byok">BYOK</option>
+							</select>
+						</div>
+
+						{#if form.agents[agent].mode !== 'inherit'}
+							<div class="slot-fields">
+								<div class="field">
+									<label for={`slot-endpoint-${agent}`}>Endpoint</label>
+									<input
+										id={`slot-endpoint-${agent}`}
+										placeholder={form.routerEndpoint}
+										bind:value={form.agents[agent].endpoint}
+									/>
+								</div>
+								{#if form.agents[agent].mode === 'byok'}
+									<div class="field">
+										<label for={`slot-model-${agent}`}>Model</label>
+										<input id={`slot-model-${agent}`} bind:value={form.agents[agent].model} />
+									</div>
+									<div class="field">
+										<label for={`slot-key-${agent}`}>API key (memory only)</label>
+										<input
+											id={`slot-key-${agent}`}
+											type="password"
+											autocomplete="off"
+											spellcheck="false"
+											bind:value={form.agents[agent].key}
+										/>
+									</div>
+								{/if}
+							</div>
+						{/if}
+					</div>
+				{/each}
+			</section>
+
 			<div class="actions">
 				<button type="button" class="ghost" onclick={() => onSave({ ...form, byokKey: '' })}>Wipe key</button>
 				<span class="right">
@@ -83,10 +145,13 @@
 		padding: 1rem;
 		background: rgba(17, 24, 39, 0.45);
 		backdrop-filter: blur(2px);
+		overflow-y: auto;
 	}
 
 	.modal {
-		width: min(560px, 100%);
+		width: min(620px, 100%);
+		max-height: 90dvh;
+		overflow-y: auto;
 		border: 1px solid var(--border-strong);
 		border-radius: 8px;
 		background: var(--bg-surface);
@@ -115,6 +180,15 @@
 		font-size: 18px;
 	}
 
+	h3 {
+		margin-bottom: 0.2rem;
+		color: var(--text-muted);
+		font-size: 11px;
+		font-weight: 700;
+		letter-spacing: 0.07em;
+		text-transform: uppercase;
+	}
+
 	.detail {
 		margin: 0;
 		color: var(--text-muted);
@@ -133,7 +207,8 @@
 	.modes legend {
 		margin-bottom: 0.35rem;
 		color: var(--text-muted);
-		font-size: 12px;
+		font-size: 11px;
+		font-weight: 600;
 		letter-spacing: 0.06em;
 		text-transform: uppercase;
 	}
@@ -144,6 +219,7 @@
 		gap: 0.35rem;
 		margin: 0;
 		font-size: 14px;
+		font-weight: 400;
 		letter-spacing: 0;
 		text-transform: none;
 	}
@@ -167,17 +243,59 @@
 		font-family: var(--mono);
 	}
 
+	.slots {
+		border-top: 1px solid var(--border-crisp);
+		padding-top: 0.75rem;
+	}
+
+	.slot {
+		border: 1px solid var(--border-crisp);
+		border-radius: 6px;
+		padding: 0.6rem 0.7rem;
+		margin-top: 0.5rem;
+	}
+
+	.slot-head {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.75rem;
+		flex-wrap: wrap;
+	}
+
+	.slot-name {
+		font-family: var(--mono);
+		font-size: 12px;
+		font-weight: 600;
+	}
+
+	.slot-head select {
+		width: auto;
+		min-width: 8rem;
+	}
+
+	.slot-fields {
+		display: grid;
+		gap: 0.5rem;
+		margin-top: 0.6rem;
+	}
+
 	.actions {
 		display: flex;
 		justify-content: space-between;
 		align-items: center;
 		gap: 0.5rem;
-		margin-top: 0.5rem;
+		margin-top: 0.25rem;
 	}
 
 	.right {
 		display: flex;
 		gap: 0.5rem;
+	}
+
+	.ghost {
+		background: transparent;
+		border-color: var(--border-crisp);
 	}
 
 	.primary {
@@ -192,5 +310,16 @@
 		border-color: var(--accent-hover);
 		background: var(--accent-hover);
 		color: var(--accent-on);
+	}
+
+	.primary:active:not(:disabled) {
+		border-bottom-width: 1px;
+		transform: translateY(1px);
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		.modal {
+			animation: none;
+		}
 	}
 </style>

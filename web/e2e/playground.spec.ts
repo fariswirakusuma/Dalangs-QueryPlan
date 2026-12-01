@@ -19,6 +19,21 @@ test('loads the published network and reports the inference mode', async ({ page
 	await expect(catalog.getByRole('row', { name: /orders/ })).toContainText('5,000,000');
 });
 
+test('exposes one endpoint slot per AI task', async ({ page }) => {
+	await ready(page);
+	await page.getByRole('button', { name: 'Inference' }).click();
+
+	const dialog = page.getByRole('dialog');
+	await expect(dialog).toBeVisible();
+	// Three AI tasks, three agents, three slots.
+	for (const agent of ['query_orchestrator', 'plan_detector', 'index_projector']) {
+		await expect(dialog.getByText(agent, { exact: true })).toBeVisible();
+	}
+
+	await dialog.getByRole('button', { name: 'Cancel' }).click();
+	await expect(dialog).toHaveCount(0);
+});
+
 test('computes the plan in the worker and projects a missing index', async ({ page }) => {
 	await ready(page);
 	await runPlan(page);

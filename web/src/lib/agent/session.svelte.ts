@@ -35,7 +35,8 @@ const DEFAULT_SETTINGS: InferenceSettings = {
 	routerEndpoint: `${apiBase}/api/chat`,
 	byokEndpoint: 'https://api.openai.com/v1/chat/completions',
 	byokModel: 'gpt-4o-mini',
-	byokKey: ''
+	byokKey: '',
+	agents: {}
 };
 
 export class PlaygroundSession {
@@ -55,6 +56,7 @@ export class PlaygroundSession {
 	mcpNote = $state('');
 	settings = $state<InferenceSettings>({ ...DEFAULT_SETTINGS });
 	inferenceTarget = $state<InferenceTarget>('none');
+	agentSlotCount = $state(0);
 
 	/** Per-agent pipeline state for the progress indicator. */
 	agentStatus = $state<Record<string, 'active' | 'done' | 'failed'>>({});
@@ -213,6 +215,8 @@ export class PlaygroundSession {
 		}
 
 		const inference = this.#inferenceConfig();
+		const agentInference = this.#agentInference();
+		this.agentSlotCount = Object.keys(agentInference).length;
 		const peer = this.network.peers[0];
 		this.#runtime = new AgentRuntime({
 			network: this.network,
@@ -220,6 +224,7 @@ export class PlaygroundSession {
 			metrics: this.#telemetry,
 			consent: this.#consent,
 			inference,
+			agentInference,
 			peerFallback: peer ? `/peers/${peer.id}/agent-manifest.json` : undefined,
 			onProgress: ({ agent, status }) => {
 				this.agentStatus = { ...this.agentStatus, [agent]: status };
@@ -239,6 +244,24 @@ export class PlaygroundSession {
 		}
 		if (this.inferenceTarget === 'none') return null;
 		return { mode: 'router', endpoint: this.settings.routerEndpoint };
+	}
+
+	/**
+	 * One endpoint per AI task, when the visitor configured a slot. An empty or
+	 * keyless slot inherits the default so a half-filled dialog never breaks a run.
+	 */
+	#agentInference(): Record<string, InferenceConfig> {
+		const out: Record<string, InferenceConfig> = {};
+		for (const [agent, slot] of Object.entries(this.settings.agents ?? {})) {
+			if (slot.mode === 'inherit') continue;
+			if (slot.mode === 'byok') {
+				if (slot.key.trim() === '') continue;
+				out[agent] = { mode: 'byok', endpoint: slot.endpoint, model: slot.model, key: slot.key };
+			} else {
+				out[agent] = { mode: 'router', endpoint: slot.endpoint || this.settings.routerEndpoint };
+			}
+		}
+		return out;
 	}
 
 	/** The router answers /healthz with upstream=configured when it holds a key. */

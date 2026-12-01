@@ -56,13 +56,16 @@ export interface RunInput {
 	candidates?: unknown[];
 }
 
-export type RuntimeMode = 'inference' | 'deterministic';
+/** Mode of a single agent invocation. */
+export type StepMode = 'inference' | 'deterministic';
+/** Mode of the whole run: 'mixed' when agents used different slots. */
+export type RuntimeMode = StepMode | 'mixed';
 
 export interface TraceStep {
 	agent: string;
 	role: string;
 	depth: number;
-	mode: RuntimeMode;
+	mode: StepMode;
 	ms: number;
 	summary: string;
 }
@@ -97,6 +100,8 @@ export interface RuntimeOptions {
 	metrics: MetricsSink;
 	consent: ConsentGate;
 	inference?: InferenceConfig | null;
+	/** Per-agent slot overrides; a missing agent inherits `inference`. */
+	agentInference?: Record<string, InferenceConfig>;
 	/** Demo fallback served from the same origin when the peer host is absent. */
 	peerFallback?: string;
 	peerTimeoutMs?: number;
@@ -107,7 +112,6 @@ export interface RuntimeOptions {
 interface RunContext {
 	input: RunInput;
 	signal: AbortSignal;
-	mode: RuntimeMode;
 	trace: TraceStep[];
 	depth: number;
 	invocations: number;
@@ -124,6 +128,7 @@ export class AgentRuntime {
 	#metrics: MetricsSink;
 	#consent: ConsentGate;
 	#inference: InferenceConfig | null;
+	#agentInference: Record<string, InferenceConfig>;
 	#peerFallback?: string;
 	#peerTimeoutMs: number;
 	#onProgress?: (event: AgentProgress) => void;
@@ -140,13 +145,19 @@ export class AgentRuntime {
 		this.#metrics = options.metrics;
 		this.#consent = options.consent;
 		this.#inference = options.inference ?? null;
+		this.#agentInference = options.agentInference ?? {};
 		this.#peerFallback = options.peerFallback;
 		this.#peerTimeoutMs = options.peerTimeoutMs ?? 8000;
 		this.#onProgress = options.onProgress;
 	}
 
 	get mode(): RuntimeMode {
-		return this.#inference ? 'inference' : 'deterministic';
+		return this.#inference || Object.keys(this.#agentInference).length > 0 ? 'inference' : 'deterministic';
+	}
+
+	/** Slot precedence: the agent's own endpoint, else the default one. */
+	#inferenceFor(agent: string): InferenceConfig | null {
+		return this.#agentInference[agent] ?? this.#inference ?? null;
 	}
 
 	get running(): boolean {
@@ -177,7 +188,6 @@ export class AgentRuntime {
 		const ctx: RunContext = {
 			input,
 			signal: controller.signal,
-			mode: this.mode,
 			trace: [],
 			depth: 0,
 			invocations: 0,
@@ -200,7 +210,7 @@ export class AgentRuntime {
 			this.#metrics.record('operation_outcome_status', 'success');
 			const ms = performance.now() - started;
 			return {
-				mode: ctx.mode,
+				mode: runMode(ctx.trace),
 				plan,
 				bottleneck: bottleneck as RunResult['bottleneck'],
 				projection: projection as RunResult['projection'],
@@ -323,12 +333,13 @@ export class AgentRuntime {
 		ctx.invocations++;
 		ctx.maxDepth = Math.max(ctx.maxDepth, ctx.depth);
 
+		const slot = this.#inferenceFor(agent.name);
+		const mode: StepMode = slot ? 'inference' : 'deterministic';
 		const started = performance.now();
 		this.#onProgress?.({ agent: agent.name, status: 'active' });
-		const output =
-			ctx.mode === 'deterministic'
-				? await this.#deterministicAgent(ctx, agent)
-				: await this.#inferenceAgent(ctx, agent, content);
+		const output = slot
+			? await this.#inferenceAgent(ctx, agent, content, slot)
+			: await this.#deterministicAgent(ctx, agent);
 		this.#onProgress?.({ agent: agent.name, status: 'done' });
 
 		const problems = validateAgainst(agent.output_schema, output);
@@ -340,7 +351,7 @@ export class AgentRuntime {
 			agent: agent.name,
 			role: agent.role,
 			depth: ctx.depth,
-			mode: ctx.mode,
+			mode,
 			ms: performance.now() - started,
 			summary: summarise(output)
 		});
@@ -385,7 +396,8 @@ export class AgentRuntime {
 	async #inferenceAgent(
 		ctx: RunContext,
 		agent: NetworkDefinition['agents'][number],
-		content: string
+		content: string,
+		slot: InferenceConfig
 	): Promise<unknown> {
 		const limits = this.#network.limits;
 		const tools = this.#chatTools(agent);
@@ -395,7 +407,7 @@ export class AgentRuntime {
 		];
 
 		for (let turn = 0; turn < limits.max_turns; turn++) {
-			const result = await streamChat(this.#inference!, messages, tools, { signal: ctx.signal });
+			const result = await streamChat(slot, messages, tools, { signal: ctx.signal });
 			this.#metrics.record('llm_ttft_ms', result.ttftMs);
 			this.#metrics.record('llm_stream_duration_ms', result.streamMs);
 
@@ -628,6 +640,14 @@ function parseArguments(raw: string): Record<string, unknown> {
 	} catch {
 		throw new Error('tool arguments were not valid JSON');
 	}
+}
+
+function runMode(trace: TraceStep[]): RuntimeMode {
+	if (trace.length === 0) return 'deterministic';
+	const inference = trace.some((step) => step.mode === 'inference');
+	const deterministic = trace.some((step) => step.mode === 'deterministic');
+	if (inference && deterministic) return 'mixed';
+	return inference ? 'inference' : 'deterministic';
 }
 
 function summarise(output: unknown): string {

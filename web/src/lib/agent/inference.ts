@@ -36,13 +36,27 @@ export interface InferenceConfig {
 	key?: string;
 }
 
-/** Dialog state for the two modes. The BYOK key is memory-only. */
+/**
+ * One endpoint slot. The three AI tasks are separate agents (orchestrator,
+ * detector, projector) and a scenario may route them to different models, so
+ * each agent can override the default slot; "inherit" leaves it to the default.
+ */
+export interface InferenceSlot {
+	mode: 'inherit' | InferenceMode;
+	endpoint: string;
+	model: string;
+	key: string;
+}
+
+/** Dialog state for the two default modes plus any per-agent overrides. */
 export interface InferenceSettings {
 	mode: InferenceMode;
 	routerEndpoint: string;
 	byokEndpoint: string;
 	byokModel: string;
 	byokKey: string;
+	/** Keyed by agent name; a missing entry means "inherit the default slot". */
+	agents: Record<string, InferenceSlot>;
 }
 
 export interface StreamResult {
