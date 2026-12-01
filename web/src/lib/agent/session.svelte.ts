@@ -325,17 +325,10 @@ export class PlaygroundSession {
 	async runAgentic(): Promise<void> {
 		if (!this.#runtime || !this.#telemetry || this.running) return;
 
-		if (!this.hasInference) {
-			this.error = {
-				kind: 'no-credential',
-				title: 'No inference slot configured',
-				detail: 'Run Agentic Optimizer calls /api/chat or a BYOK endpoint. Neither holds a credential right now.',
-				hint: 'Add a router or BYOK endpoint in Inference settings, or use Compute Wasm Plan, which runs locally.',
-				canComputeLocally: true
-			};
-			return;
-		}
-
+		// Without a credential the loop still runs deterministically: every agent
+		// computes locally (Wasm + heuristics) instead of calling an LLM. That
+		// keeps "Run Agentic Optimizer" usable on a fresh visit with no key, as
+		// the spec's default-router check requires.
 		this.running = true;
 		this.error = null;
 		this.peerResult = null;
