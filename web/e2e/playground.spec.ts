@@ -73,6 +73,7 @@ test('parsing a catalog replaces the query with one that fits it', async ({ page
 
 	// The sample DDL creates "events"; the example query must follow the catalog
 	// instead of still asking for the e-commerce tables.
+	await page.getByText('Replace catalog from DDL or CSV').click();
 	await page.getByRole('button', { name: 'Use sample' }).click();
 	await page.getByRole('button', { name: 'Parse catalog' }).click();
 	await expect(panel(page, 'Catalog')).toContainText('events');
@@ -85,6 +86,7 @@ test('parsing a catalog replaces the query with one that fits it', async ({ page
 test('parses DDL into the catalog inside the worker', async ({ page }) => {
 	await ready(page);
 
+	await page.getByText('Replace catalog from DDL or CSV').click();
 	await page.locator('#source').fill(
 		'CREATE TABLE events (id BIGINT PRIMARY KEY, visitor_id BIGINT NOT NULL, kind TEXT NOT NULL);'
 	);

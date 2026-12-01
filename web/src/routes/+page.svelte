@@ -61,44 +61,45 @@
 	/>
 </svelte:head>
 
-<div class="page">
-	<header class="w-full bg-[#131C2E] text-[#F8FAFC] border-b border-[#1E293B]">
-		<div class="max-w-7xl mx-auto px-6 h-14 flex items-center justify-between">
-			<div class="flex items-center gap-3">
-				<DalangsLogo />
-				<span class="text-base font-semibold tracking-tight text-[#F8FAFC]">Dalangs QueryPlan</span>
-				<span class="hidden sm:inline-block text-xs font-mono text-[#94A3B8] border-l border-[#334155] pl-3">Browser-Native Multi-Agent SQL Optimizer</span>
-			</div>
-			<div class="flex items-center gap-3">
-				<span
-					class="inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-mono
-						{session.status === 'ready'
-							? 'border-[#99F6E4] bg-[#F0FDFA] text-[#0F766E]'
-							: session.status === 'error'
-								? 'border-[#FCA5A5] bg-[#FEF2F2] text-[#DC2626]'
-								: 'border-[#334155] bg-[#1E293B] text-[#94A3B8]'}"
-				>
-					{session.status === 'ready' ? 'network validated' : session.status}
-				</span>
-				<span class="inline-flex items-center rounded-full border border-[#334155] bg-[#1E293B] px-2.5 py-0.5 text-xs font-mono text-[#E2E8F0]">
-					{runtimeLabel}
-				</span>
-				<button
-					class="header-btn"
-					onclick={() => (settingsOpen = true)}
-				>
-					Inference
-				</button>
-				<button
-					class="header-btn disabled:opacity-40 disabled:cursor-not-allowed"
-					onclick={() => session.discoverMcp()}
-					disabled={session.status !== 'ready'}
-				>
-					MCP
-				</button>
-			</div>
+<header class="w-full bg-[#131C2E] text-[#F8FAFC] border-b border-[#1E293B]">
+	<div class="shell header-inner h-14 flex items-center justify-between">
+		<div class="flex items-center gap-3">
+			<DalangsLogo />
+			<span class="text-base font-semibold tracking-tight text-[#F8FAFC]">Dalangs QueryPlan</span>
+			<span class="header-subtitle hidden sm:inline-block text-xs font-mono text-[#94A3B8] border-l border-[#334155] pl-3">Browser-Native Multi-Agent SQL Optimizer</span>
 		</div>
-	</header>
+		<div class="flex items-center gap-3">
+			<span
+				class="inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-mono
+					{session.status === 'ready'
+						? 'border-[#99F6E4] bg-[#F0FDFA] text-[#0F766E]'
+						: session.status === 'error'
+							? 'border-[#FCA5A5] bg-[#FEF2F2] text-[#DC2626]'
+							: 'border-[#334155] bg-[#1E293B] text-[#94A3B8]'}"
+			>
+				{session.status === 'ready' ? 'network validated' : session.status}
+			</span>
+			<span class="runtime-badge inline-flex items-center rounded-full border border-[#334155] bg-[#1E293B] px-2.5 py-0.5 text-xs font-mono text-[#E2E8F0]">
+				{runtimeLabel}
+			</span>
+			<button
+				class="header-btn"
+				onclick={() => (settingsOpen = true)}
+			>
+				Inference
+			</button>
+			<button
+				class="header-btn disabled:opacity-40 disabled:cursor-not-allowed"
+				onclick={() => session.discoverMcp()}
+				disabled={session.status !== 'ready'}
+			>
+				MCP
+			</button>
+		</div>
+	</div>
+</header>
+
+<div class="page">
 
 	{#if session.status === 'error'}
 		<section class="panel">
@@ -221,6 +222,10 @@
 							busy={session.running}
 							onSelectPreset={(name) => session.selectPreset(name)}
 							onParse={(format, content) => session.parseCatalog(format, content)}
+							onAddTable={(table) => session.addTable(table)}
+							onDeleteTable={(name) => session.deleteTable(name)}
+							onAddIndex={(table, index) => session.addIndex(table, index)}
+							onDeleteIndex={(table, name) => session.deleteIndex(table, name)}
 						/>
 					</section>
 				</div>
@@ -239,11 +244,15 @@
 							error={session.error}
 							peer={session.peerResult}
 							mcpNote={session.mcpNote}
+							scenarios={session.scenarios}
 							onCompute={() => session.computePlan()}
 							onRun={() => session.runAgentic()}
 							onCancel={() => session.cancel()}
 							onAsk={() => session.askPeer()}
 							onOpenSettings={() => (settingsOpen = true)}
+							onSaveQuery={() => session.saveQuery()}
+							onDeleteQuery={(index) => session.deleteQuery(index)}
+							onLoadQuery={(index) => session.loadQuery(index)}
 						/>
 					</section>
 
@@ -351,10 +360,21 @@
 {/if}
 
 <style>
-	.page {
+	/* Fluid industrial container: full width up to 1440px with thin,
+	   proportional side gutters. No Bootstrap, no fixed 12-column grid. */
+	.shell {
+		width: 100%;
 		max-width: 1440px;
-		margin: 0 auto;
-		padding: 1.25rem clamp(0.75rem, 3vw, 2rem) 3rem;
+		margin-inline: auto;
+		padding-inline: clamp(0.75rem, 2vw, 1.5rem);
+	}
+
+	.page {
+		width: 100%;
+		max-width: 1440px;
+		margin-inline: auto;
+		padding-inline: clamp(0.75rem, 2vw, 1.5rem);
+		padding-block: 1.25rem 3rem;
 	}
 
 
@@ -391,12 +411,16 @@
 		background-color: #334155;
 	}
 
-	/* Tabs: a segmented instrument switch, not navigation. */
+	/* Tabs: a segmented instrument switch, not navigation. Scrolls sideways
+	   instead of overflowing when the labels are wider than the viewport. */
 	.tabs {
 		display: flex;
 		gap: 0.25rem;
 		margin-bottom: 1rem;
 		border-bottom: 1px solid var(--border-crisp);
+		overflow-x: auto;
+		white-space: nowrap;
+		-webkit-overflow-scrolling: touch;
 	}
 
 	.tabs button {
@@ -410,6 +434,8 @@
 		font-weight: 600;
 		letter-spacing: 0.04em;
 		text-transform: uppercase;
+		white-space: nowrap;
+		flex: 0 0 auto;
 	}
 
 	.tabs button:hover:not(.active) {
@@ -424,7 +450,7 @@
 
 	.cards {
 		display: grid;
-		grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+		grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
 		gap: 1rem;
 		align-items: start;
 	}
@@ -458,7 +484,7 @@
 
 	main {
 		display: grid;
-		grid-template-columns: minmax(340px, 400px) minmax(0, 1fr);
+		grid-template-columns: minmax(320px, 380px) minmax(0, 1fr);
 		gap: 1rem;
 		align-items: start;
 	}
@@ -466,6 +492,7 @@
 	.column {
 		display: grid;
 		gap: 1rem;
+		min-width: 0;
 	}
 
 	.tag {
@@ -490,10 +517,12 @@
 
 
 	.panel {
+		min-width: 0;
 		border: 1px solid var(--border-crisp);
 		border-radius: 8px;
 		background: var(--bg-surface);
 		padding: 1rem 1.1rem;
+		box-shadow: var(--shadow-panel);
 	}
 
 	.panel-head {
@@ -666,9 +695,31 @@
 		white-space: pre-wrap;
 	}
 
-	@media (max-width: 980px) {
+	@media (max-width: 900px) {
 		main {
 			grid-template-columns: 1fr;
+		}
+	}
+
+	@media (max-width: 768px) {
+		.header-inner {
+			flex-wrap: wrap;
+			height: auto;
+			padding-block: 0.5rem;
+			gap: 0.5rem;
+		}
+
+		.header-subtitle,
+		.runtime-badge {
+			display: none;
+		}
+
+		.header-btn {
+			min-height: 44px;
+		}
+
+		.tabs button {
+			min-height: 44px;
 		}
 	}
 </style>

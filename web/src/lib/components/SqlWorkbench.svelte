@@ -10,11 +10,15 @@
 		error,
 		peer,
 		mcpNote,
+		scenarios,
 		onCompute,
 		onRun,
 		onCancel,
 		onAsk,
-		onOpenSettings
+		onOpenSettings,
+		onSaveQuery,
+		onDeleteQuery,
+		onLoadQuery
 	}: {
 		value: string;
 		oninput: (value: string) => void;
@@ -23,13 +27,37 @@
 		error: RunError | null;
 		peer: PeerResult | null;
 		mcpNote: string;
+		scenarios: { label: string; sql: string }[];
 		onCompute: () => void;
 		onRun: () => void;
 		onCancel: () => void;
 		onAsk: () => void;
 		onOpenSettings: () => void;
+		onSaveQuery: () => void;
+		onDeleteQuery: (index: number) => void;
+		onLoadQuery: (index: number) => void;
 	} = $props();
 </script>
+
+<div class="scenarios">
+	{#each scenarios as scenario, index (index)}
+		<span class="chip">
+			<button class="chip-load" type="button" onclick={() => onLoadQuery(index)} title={scenario.sql}>
+				{scenario.label}
+			</button>
+			<button
+				class="chip-del"
+				type="button"
+				onclick={() => onDeleteQuery(index)}
+				aria-label={`Delete scenario ${scenario.label}`}
+				title="Delete scenario"
+			>
+				×
+			</button>
+		</span>
+	{/each}
+	<button class="chip-add" type="button" onclick={onSaveQuery}>+ Save query</button>
+</div>
 
 <label for="sql">SQL → plan spec (compiled in the Web Worker)</label>
 <textarea
@@ -99,6 +127,65 @@
 
 	/* Two distinct paths: the local one works offline, the agentic one needs a
 	   provider. The primary colour marks the one that always answers. */
+
+	.scenarios {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 0.4rem;
+		margin-bottom: 0.6rem;
+	}
+
+	.chip {
+		display: inline-flex;
+		align-items: center;
+		border: 1px solid var(--border-crisp);
+		border-radius: 999px;
+		background: var(--bg-surface);
+		padding: 0.05rem 0.1rem 0.05rem 0.35rem;
+	}
+
+	.chip-load,
+	.chip-del,
+	.chip-add {
+		border: 0;
+		background: transparent;
+		cursor: pointer;
+	}
+
+	.chip-load {
+		padding: 0.25rem 0.35rem;
+		color: var(--text-primary);
+		font-family: var(--mono);
+		font-size: 11px;
+	}
+
+	.chip-del {
+		width: 1.5rem;
+		height: 1.5rem;
+		color: var(--text-muted);
+		font-size: 14px;
+		line-height: 1;
+		border-radius: 50%;
+	}
+
+	.chip-del:hover {
+		background: rgba(220, 38, 38, 0.08);
+		color: var(--danger);
+	}
+
+	.chip-add {
+		border: 1px dashed var(--border-strong);
+		border-radius: 999px;
+		padding: 0.2rem 0.6rem;
+		color: var(--text-muted);
+		font-size: 11px;
+	}
+
+	.chip-add:hover {
+		color: var(--text-primary);
+		border-color: var(--text-primary);
+	}
 
 	.action-row {
 		display: flex;
@@ -176,6 +263,22 @@
 		color: var(--text-muted);
 		font-family: var(--mono);
 		font-size: 11px;
+	}
+
+	@media (max-width: 768px) {
+		.action-row button {
+			min-height: 44px;
+		}
+
+		.chip-load,
+		.chip-del,
+		.chip-add {
+			min-height: 44px;
+		}
+
+		.shortcut-hint {
+			margin-left: 0;
+		}
 	}
 
 

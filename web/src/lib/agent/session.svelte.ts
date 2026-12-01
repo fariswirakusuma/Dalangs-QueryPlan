@@ -9,7 +9,7 @@
 
 import type { AgentManifest } from '#lib/contracts/manifest';
 import type { NetworkDefinition } from '#lib/contracts/network';
-import type { Catalog, Preset } from '#lib/contracts/rpc';
+import type { Catalog, CatalogIndex, CatalogTable, Preset } from '#lib/contracts/rpc';
 import {
 	LongTaskMeter,
 	Telemetry,
@@ -50,6 +50,8 @@ export class PlaygroundSession {
 	presetName = $state('');
 	/** The query is part of the catalog context: it changes with the preset. */
 	sql = $state('');
+	/** Saved query scenarios the visitor adds and deletes before computing. */
+	scenarios = $state<{ label: string; sql: string }[]>([]);
 	result = $state<RunResult | null>(null);
 	running = $state(false);
 	/** Structured failure from the last run, with guidance for the visitor. */
@@ -117,6 +119,7 @@ export class PlaygroundSession {
 			} else {
 				this.sql = 'SELECT 1';
 			}
+			this.scenarios = [{ label: 'Example', sql: this.sql }];
 
 			await this.#rebuildRuntime();
 			this.status = 'ready';
@@ -136,10 +139,69 @@ export class PlaygroundSession {
 
 	/** Switching the catalog also switches the example query, never a stale one. */
 	selectPreset(name: string): void {
+		if (name === 'empty') {
+			this.presetName = 'empty';
+			this.catalog = { tables: [] };
+			this.sql = 'SELECT 1';
+			this.scenarios = [{ label: 'Example', sql: this.sql }];
+			return;
+		}
 		this.presetName = name;
 		const preset = this.presets.find((candidate) => candidate.name === name);
 		if (preset) this.catalog = { tables: preset.tables };
 		this.sql = exampleQuery(this.presetName, this.catalog);
+		this.scenarios = [{ label: 'Example', sql: this.sql }];
+	}
+
+	/** Adds a table to the active catalog; the preset becomes a custom draft. */
+	addTable(table: CatalogTable): void {
+		if (this.catalog.tables.some((candidate) => candidate.name === table.name)) return;
+		this.catalog = { tables: [...this.catalog.tables, table] };
+		this.presetName = 'custom';
+	}
+
+	deleteTable(name: string): void {
+		this.catalog = { tables: this.catalog.tables.filter((table) => table.name !== name) };
+		this.presetName = 'custom';
+	}
+
+	addIndex(table: string, index: CatalogIndex): void {
+		this.catalog = {
+			tables: this.catalog.tables.map((candidate) =>
+				candidate.name === table
+					? { ...candidate, indexes: [...(candidate.indexes ?? []), index] }
+					: candidate
+			)
+		};
+		this.presetName = 'custom';
+	}
+
+	deleteIndex(table: string, name: string): void {
+		this.catalog = {
+			tables: this.catalog.tables.map((candidate) =>
+				candidate.name === table
+					? { ...candidate, indexes: (candidate.indexes ?? []).filter((idx) => idx.name !== name) }
+					: candidate
+			)
+		};
+		this.presetName = 'custom';
+	}
+
+	/** Saves the current editor contents as a named scenario. */
+	saveQuery(label?: string): void {
+		const sql = this.sql.trim();
+		if (!sql) return;
+		const next = (label ?? `Query ${this.scenarios.length + 1}`).trim() || `Query ${this.scenarios.length + 1}`;
+		this.scenarios = [...this.scenarios, { label: next, sql: this.sql }];
+	}
+
+	deleteQuery(index: number): void {
+		this.scenarios = this.scenarios.filter((_, position) => position !== index);
+	}
+
+	loadQuery(index: number): void {
+		const scenario = this.scenarios[index];
+		if (scenario) this.sql = scenario.sql;
 	}
 
 	/** Parses DDL/CSV inside the worker and adopts the result as the catalog. */
@@ -152,6 +214,7 @@ export class PlaygroundSession {
 			this.presetName = 'custom';
 			// A parsed catalog has no curated example: scan its first table.
 			this.sql = exampleQuery('custom', this.catalog);
+			this.scenarios = [{ label: 'Example', sql: this.sql }];
 			this.#refreshMetrics();
 			return null;
 		} catch (error) {
