@@ -24,11 +24,16 @@ function boot(): Promise<void> {
 		// ("cannot import non-asset file /wasm_exec.js which is inside /public").
 		// A runtime URL keeps it out of static analysis in dev and in the build.
 		const execURL = `${self.location.origin}/wasm_exec.js`;
+		// Both halves of the boot are fetched at once: the 17 KB shim must not
+		// delay the multi-megabyte module behind it.
+		const bytes = fetch('/dalangs_cost.wasm').then((response) => {
+			if (!response.ok) throw new Error(`dalangs_cost.wasm: HTTP ${response.status}`);
+			return response.arrayBuffer();
+		});
 		await import(/* @vite-ignore */ execURL);
 
 		const go = new Go();
-		const bytes = await (await fetch('/dalangs_cost.wasm')).arrayBuffer();
-		const { instance } = await WebAssembly.instantiate(bytes, go.importObject);
+		const { instance } = await WebAssembly.instantiate(await bytes, go.importObject);
 		// go.run never resolves: the Go main blocks on select{} to serve calls.
 		void go.run(instance);
 

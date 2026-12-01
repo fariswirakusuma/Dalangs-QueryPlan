@@ -19,7 +19,7 @@ import {
 import { WasmBridge } from '#lib/wasm/bridge';
 import { ConsentGate, type ConsentDecision, type ConsentRequest } from './consent';
 import type { InferenceConfig, InferenceMode, InferenceSettings } from './inference';
-import { AgentRuntime, composeSummary, detectBottleneck, projectIndexes, type PeerResult, type RunResult } from './runtime';
+import { AgentRuntime, composeSummary, detectBottleneck, projectIndexes, type ActionClient, type PeerResult, type RunResult } from './runtime';
 import { toRunError, type RunError } from './errors';
 import { exampleQuery } from './examples';
 import { validateContractSet } from './validator';
@@ -76,16 +76,41 @@ export class PlaygroundSession {
 	agentNames = $derived(this.network?.agents.map((agent) => agent.name) ?? []);
 
 	#bridge?: WasmBridge;
+	#bridgeReady?: Promise<void>;
 	#telemetry?: Telemetry;
 	#consent?: ConsentGate;
 	#runtime?: AgentRuntime;
 
+	/**
+	 * Boots the worker on first use. The module is ~4 MB raw, so letting it race
+	 * the first paint costs seconds on a 3G connection: nothing touches it until
+	 * the visitor acts or the page has loaded.
+	 */
+	#ensureBridge(): Promise<WasmBridge> {
+		this.#bridge ??= new WasmBridge();
+		this.#bridgeReady ??= this.#bridge.ready().then(() => {
+			this.workerReady = true;
+		});
+		return this.#bridgeReady.then(() => this.#bridge as WasmBridge);
+	}
+
+	/** The agent runtime resolves the same client lazily; the type stays narrow. */
+	#actions: ActionClient = {
+		call: async <T>(method: string, params: unknown, signal?: AbortSignal) =>
+			(await this.#ensureBridge()).call<T>(method, params, signal)
+	};
+
+	#warmBridge(): void {
+		const warm = () => void this.#ensureBridge().catch(() => undefined);
+		// After `load` the first paint is done; a real Compute click still boots
+		// it immediately if the visitor gets there first.
+		const later = () => setTimeout(warm, 1500);
+		if (document.readyState === 'complete') later();
+		else window.addEventListener('load', later, { once: true });
+	}
+
 	async boot(): Promise<void> {
 		try {
-			this.#bridge = new WasmBridge();
-			await this.#bridge.ready();
-			this.workerReady = true;
-
 			this.#telemetry = await Telemetry.load();
 			this.#consent = new ConsentGate(this.#telemetry);
 			this.#consent.subscribe((request) => (this.consentRequest = request));
@@ -123,6 +148,7 @@ export class PlaygroundSession {
 
 			await this.#rebuildRuntime();
 			this.status = 'ready';
+			this.#warmBridge();
 
 			// The BYOK key lives in this tab's memory only; drop it on unload.
 			window.addEventListener('beforeunload', this.#wipeKey);
@@ -206,9 +232,9 @@ export class PlaygroundSession {
 
 	/** Parses DDL/CSV inside the worker and adopts the result as the catalog. */
 	async parseCatalog(format: 'sql' | 'csv', content: string): Promise<string | null> {
-		if (!this.#bridge) return 'the worker is not ready';
 		try {
-			const call = await this.#bridge.call<Catalog>('parseCatalog', { format, content, table: 'imported' });
+			const bridge = await this.#ensureBridge();
+			const call = await bridge.call<Catalog>('parseCatalog', { format, content, table: 'imported' });
 			if (!call.result?.tables?.length) return 'no tables were parsed from that input';
 			this.catalog = call.result;
 			this.presetName = 'custom';
@@ -232,7 +258,7 @@ export class PlaygroundSession {
 	 * projection, and the wasm_worker metrics.
 	 */
 	async computePlan(): Promise<void> {
-		if (!this.#bridge || !this.#telemetry || this.running) return;
+		if (!this.#telemetry || this.running) return;
 		this.running = true;
 		this.error = null;
 		this.peerResult = null;
@@ -245,7 +271,8 @@ export class PlaygroundSession {
 		try {
 			// $state.snapshot unwraps Svelte's reactive proxies: a proxy cannot be
 			// structured-cloned into the Web Worker.
-			const call = await this.#bridge.call<RunResult['plan']>('computePlan', {
+			const bridge = await this.#ensureBridge();
+			const call = await bridge.call<RunResult['plan']>('computePlan', {
 				catalog: $state.snapshot(this.catalog),
 				sql: this.sql
 			});
@@ -386,7 +413,7 @@ export class PlaygroundSession {
 	};
 
 	async #rebuildRuntime(): Promise<void> {
-		if (!this.network || !this.#bridge || !this.#telemetry || !this.#consent) return;
+		if (!this.network || !this.#telemetry || !this.#consent) return;
 
 		if (this.settings.mode === 'router') {
 			this.inferenceTarget = (await this.#routerConfigured(this.settings.routerEndpoint)) ? 'router' : 'none';
@@ -400,7 +427,7 @@ export class PlaygroundSession {
 		const peer = this.network.peers[0];
 		this.#runtime = new AgentRuntime({
 			network: this.network,
-			actions: this.#bridge,
+			actions: this.#actions,
 			metrics: this.#telemetry,
 			consent: this.#consent,
 			inference,
