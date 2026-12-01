@@ -1,11 +1,20 @@
 import { defineConfig, devices } from '@playwright/test';
 
+// `E2E_BROWSERS=chromium,firefox` selects the matrix; default is Chromium so a
+// quick local run does not download Firefox.
+const requested = (process.env.E2E_BROWSERS ?? 'chromium')
+	.split(',')
+	.map((name) => name.trim())
+	.filter(Boolean);
+
+const projects = [];
+if (requested.includes('chromium')) projects.push({ name: 'chromium', use: { ...devices['Desktop Chrome'] } });
+if (requested.includes('firefox')) projects.push({ name: 'firefox', use: { ...devices['Desktop Firefox'] } });
+
 // Runs against the real stack: the nginx-served static build on 3030 and the
 // capped Go proxy on 9090. scripts/e2e.sh starts it (or reuses a running one).
 export default defineConfig({
 	testDir: './e2e',
-	// The stack is shared and the wasm worker is per-page: one worker keeps the
-	// timings honest and avoids six Chromium instances on a small runner.
 	fullyParallel: false,
 	workers: 1,
 	timeout: 45_000,
@@ -18,5 +27,5 @@ export default defineConfig({
 		trace: 'retain-on-failure',
 		video: 'off'
 	},
-	projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'] } }]
+	projects
 });

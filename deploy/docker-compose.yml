@@ -31,9 +31,9 @@ services:
       PORT: "8080"
       # Fail-fast at boot: wildcards and malformed origins stop the container
       # instead of failing closed on every request later.
-      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost:3030}
-      UPSTREAM_URL: ${UPSTREAM_URL:-https://api.openai.com/v1/chat/completions}
-      UPSTREAM_MODEL: ${UPSTREAM_MODEL:-gpt-4o-mini}
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost:${WEB_PORT:-3030}}
+      UPSTREAM_URL: ${UPSTREAM_URL:-https://openrouter.ai/api/v1/chat/completions}
+      UPSTREAM_MODEL: ${UPSTREAM_MODEL:-openai/gpt-4o-mini}
       UPSTREAM_KEY: ${UPSTREAM_KEY:-}
       RATE_LIMIT_RPM: ${RATE_LIMIT_RPM:-30}
       MAX_BODY_BYTES: ${MAX_BODY_BYTES:-1048576}

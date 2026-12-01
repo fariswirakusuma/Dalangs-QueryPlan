@@ -90,6 +90,14 @@ const server = http.createServer((req, res) => {
 	const chunks = [];
 	req.on("data", (chunk) => chunks.push(chunk));
 	req.on("end", () => {
+		if (process.env.MOCK_MODE === "slow") {
+			res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-store" });
+			res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: "streaming" } }] })}\n\n`);
+			// Hang until the client aborts or a long timeout elapses.
+			const timer = setTimeout(() => res.end(), 30000);
+			req.on("close", () => clearTimeout(timer));
+			return;
+		}
 		res.writeHead(200, {
 			"Content-Type": "text/event-stream",
 			"Cache-Control": "no-store"

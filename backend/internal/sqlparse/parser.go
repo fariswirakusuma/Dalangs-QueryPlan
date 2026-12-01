@@ -46,9 +46,15 @@ func Parse(tokens []Token) (*SelectStmt, error) {
 	return stmt, nil
 }
 
+// maxNestDepth bounds parenthesised expressions. A pathological query like
+// `((((...))))` otherwise recurses through parsePredicate -> parseExpr until
+// the worker's stack overflows, which is a cheap DoS against the tab.
+const maxNestDepth = 64
+
 type parser struct {
 	tokens []Token
 	i      int
+	depth  int
 }
 
 func (p *parser) peek() Token {
@@ -259,15 +265,23 @@ func (p *parser) parseAnd() (Expr, error) {
 func (p *parser) parsePredicate() (Expr, error) {
 	tok := p.peek()
 	if tok.Kind == KindLParen {
+		p.depth++
+		if p.depth > maxNestDepth {
+			p.depth--
+			return nil, p.errorf(tok, "expression nesting exceeds %d levels", maxNestDepth)
+		}
 		p.next()
 		inner, err := p.parseExpr()
 		if err != nil {
+			p.depth--
 			return nil, err
 		}
 		if close := p.peek(); close.Kind != KindRParen {
+			p.depth--
 			return nil, p.errorf(close, "expected ), found %s", close.describe())
 		}
 		p.next()
+		p.depth--
 		return inner, nil
 	}
 

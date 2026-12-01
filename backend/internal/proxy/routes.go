@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/gofiber/fiber/v2"
@@ -85,8 +86,53 @@ func healthz(key string) fiber.Handler {
 	}
 }
 
+// allowedRequestHeaders is the strict inbound allowlist. fasthttp hands us the
+// request as-is; anything outside this set is rejected. Authorization is accepted
+// as input (so a visitor's BYOK key can be sent, e.g. for the proxy contract
+// test) but it is never copied to the upstream request: upstream.go builds that
+// request from scratch with Content-Type, Accept, and "Bearer <server key>".
+// Cookie, X-Forwarded-*, and every other unknown header are refused outright.
+var allowedRequestHeaders = map[string]bool{
+	"accept":             true,
+	"authorization":      true,
+	"accept-encoding":    true,
+	"accept-language":    true,
+	"content-length":     true,
+	"host":               true,
+	"content-type":       true,
+	"origin":             true,
+	"referer":            true,
+	"sec-ch-ua":          true,
+	"sec-ch-ua-mobile":   true,
+	"sec-ch-ua-platform": true,
+	"sec-fetch-dest":     true,
+	"sec-fetch-mode":     true,
+	"sec-fetch-site":     true,
+	"user-agent":         true,
+	"x-dalangs-peer":     true,
+}
+
+func checkRequestHeaders(c *fiber.Ctx) error {
+	var unexpected string
+	c.Request().Header.VisitAll(func(key, _ []byte) {
+		if unexpected != "" {
+			return
+		}
+		if !allowedRequestHeaders[strings.ToLower(string(key))] {
+			unexpected = string(key)
+		}
+	})
+	if unexpected != "" {
+		return fmt.Errorf("unexpected header %q", unexpected)
+	}
+	return nil
+}
+
 func chat(client *upstream) fiber.Handler {
 	return func(c *fiber.Ctx) error {
+		if err := checkRequestHeaders(c); err != nil {
+			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "invalid_headers", "hint": err.Error()})
+		}
 		if client.key == "" {
 			return c.Status(fiber.StatusServiceUnavailable).JSON(fiber.Map{
 				"error": "no_inference_credential",
