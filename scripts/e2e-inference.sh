@@ -34,9 +34,14 @@ done
 curl -fsS "http://127.0.0.1:$mock_port/__ready" >/dev/null 2>&1 ||
 	{ echo "e2e-inference: stub never started" >&2; cat "$mock_log" >&2; exit 1; }
 
-# The container reaches the stub through compose's extra_hosts entry.
+# host.docker.internal is not reliably injected on every Docker setup, so
+# resolve the bridge gateway here and talk to the stub through it directly.
+gateway="$(docker network inspect deploy_default --format '{{(index .IPAM.Config 0).Gateway}}' 2>/dev/null || true)"
+if [ -z "$gateway" ]; then
+	gateway="172.17.0.1"
+fi
 UPSTREAM_KEY=stub-key \
-	UPSTREAM_URL="http://host.docker.internal:$mock_port/v1/chat/completions" \
+	UPSTREAM_URL="http://${gateway}:$mock_port/v1/chat/completions" \
 	"${compose[@]}" up --build -d --wait
 
 [ "$(curl -fsS "http://localhost:${PORT:-9090}/healthz")" = '{"status":"ok","upstream":"configured"}' ] ||

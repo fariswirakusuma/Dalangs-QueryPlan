@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import AgentPipeline from '#lib/components/AgentPipeline.svelte';
+	import DalangsLogo from '#lib/components/DalangsLogo.svelte';
 	import AgentTrace from '#lib/components/AgentTrace.svelte';
 	import CatalogEditor from '#lib/components/CatalogEditor.svelte';
 	import ConsentModal from '#lib/components/ConsentModal.svelte';
@@ -61,21 +62,41 @@
 </svelte:head>
 
 <div class="page">
-	<header class="topbar">
-		<div class="brand">
-			<span class="mark" aria-hidden="true">◑</span>
-			<div>
-				<h1>Dalangs QueryPlan</h1>
-				<p>Browser-native multi-agent SQL plan optimizer</p>
+	<header class="w-full bg-[#131C2E] text-[#F8FAFC] border-b border-[#1E293B]">
+		<div class="max-w-7xl mx-auto px-6 h-14 flex items-center justify-between">
+			<div class="flex items-center gap-3">
+				<DalangsLogo />
+				<span class="text-base font-semibold tracking-tight text-[#F8FAFC]">Dalangs QueryPlan</span>
+				<span class="hidden sm:inline-block text-xs font-mono text-[#94A3B8] border-l border-[#334155] pl-3">Browser-Native Multi-Agent SQL Optimizer</span>
 			</div>
-		</div>
-		<div class="actions">
-			<span class="tag" class:ok={session.status === 'ready'} class:bad={session.status === 'error'}>
-				{session.status === 'ready' ? 'network validated' : session.status}
-			</span>
-			<span class="tag">{runtimeLabel}</span>
-			<button onclick={() => (settingsOpen = true)}>Inference</button>
-			<button onclick={() => session.discoverMcp()} disabled={session.status !== 'ready'}>MCP</button>
+			<div class="flex items-center gap-3">
+				<span
+					class="inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-mono
+						{session.status === 'ready'
+							? 'border-[#99F6E4] bg-[#F0FDFA] text-[#0F766E]'
+							: session.status === 'error'
+								? 'border-[#FCA5A5] bg-[#FEF2F2] text-[#DC2626]'
+								: 'border-[#334155] bg-[#1E293B] text-[#94A3B8]'}"
+				>
+					{session.status === 'ready' ? 'network validated' : session.status}
+				</span>
+				<span class="inline-flex items-center rounded-full border border-[#334155] bg-[#1E293B] px-2.5 py-0.5 text-xs font-mono text-[#E2E8F0]">
+					{runtimeLabel}
+				</span>
+				<button
+					class="inline-flex items-center rounded-md border border-[#334155] bg-transparent px-3 py-1.5 text-xs font-medium text-[#E2E8F0] transition-colors hover:bg-[#1E293B]"
+					onclick={() => (settingsOpen = true)}
+				>
+					Inference
+				</button>
+				<button
+					class="inline-flex items-center rounded-md border border-[#334155] bg-transparent px-3 py-1.5 text-xs font-medium text-[#E2E8F0] transition-colors hover:bg-[#1E293B] disabled:opacity-40 disabled:cursor-not-allowed"
+					onclick={() => session.discoverMcp()}
+					disabled={session.status !== 'ready'}
+				>
+					MCP
+				</button>
+			</div>
 		</div>
 	</header>
 
@@ -336,81 +357,14 @@
 		padding: 1.25rem clamp(0.75rem, 3vw, 2rem) 3rem;
 	}
 
-	.topbar {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		gap: 1rem;
-		flex-wrap: wrap;
-		padding-bottom: 0.9rem;
-		margin-bottom: 0.75rem;
-		border-bottom: 1px solid var(--border-crisp);
-	}
 
-	.brand {
-		display: flex;
-		align-items: center;
-		gap: 0.65rem;
-	}
 
-	.brand h1 {
-		font-size: 1.25rem;
-		font-weight: 650;
-		letter-spacing: -0.02em;
-	}
 
-	.brand p {
-		margin: 0;
-		color: var(--text-muted);
-		font-size: 11px;
-		letter-spacing: 0.04em;
-		text-transform: uppercase;
-	}
 
-	.mark {
-		display: grid;
-		place-items: center;
-		width: 1.9rem;
-		height: 1.9rem;
-		border: 1px solid var(--accent);
-		border-radius: 50%;
-		color: var(--accent);
-		font-size: 1rem;
-		line-height: 1;
-	}
 
-	.actions {
-		display: flex;
-		align-items: center;
-		gap: 0.5rem;
-		flex-wrap: wrap;
-	}
 
-	.tag {
-		display: inline-flex;
-		align-items: center;
-		gap: 0.35rem;
-		border: 1px solid var(--border-crisp);
-		border-radius: 999px;
-		background: var(--bg-surface);
-		padding: 0.15rem 0.5rem;
-		color: var(--text-muted);
-		font-family: var(--mono);
-		font-size: 11px;
-		white-space: nowrap;
-	}
 
-	.tag.ok {
-		border-color: rgba(21, 128, 61, 0.45);
-		background: rgba(21, 128, 61, 0.07);
-		color: var(--ok);
-	}
 
-	.tag.bad {
-		border-color: rgba(220, 38, 38, 0.45);
-		background: rgba(220, 38, 38, 0.06);
-		color: var(--danger);
-	}
 
 	.dot {
 		width: 6px;
@@ -494,6 +448,27 @@
 		display: grid;
 		gap: 1rem;
 	}
+
+	.tag {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.35rem;
+		border: 1px solid var(--border-crisp);
+		border-radius: 999px;
+		background: var(--bg-surface);
+		padding: 0.15rem 0.5rem;
+		color: var(--text-muted);
+		font-family: var(--mono);
+		font-size: 11px;
+		white-space: nowrap;
+	}
+
+	.tag.ok {
+		border-color: rgba(21, 128, 61, 0.45);
+		background: rgba(21, 128, 61, 0.07);
+		color: var(--ok);
+	}
+
 
 	.panel {
 		border: 1px solid var(--border-crisp);

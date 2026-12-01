@@ -100,6 +100,7 @@ var allowedRequestHeaders = map[string]bool{
 	"content-length":     true,
 	"host":               true,
 	"content-type":       true,
+	"connection":         true,
 	"origin":             true,
 	"referer":            true,
 	"sec-ch-ua":          true,

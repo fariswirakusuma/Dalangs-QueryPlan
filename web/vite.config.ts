@@ -1,6 +1,7 @@
 import adapter from '@sveltejs/adapter-static';
 import { sveltekit } from '@sveltejs/kit/vite';
 import { defineConfig } from 'vitest/config';
+import tailwindcss from '@tailwindcss/vite';
 
 // This config runs in Node while the app targets the browser, so the one global
 // needed here is declared rather than pulling @types/node into the app program.
@@ -12,6 +13,7 @@ const proxyURL = process.env.DALANGS_PROXY_URL ?? 'http://localhost:9090';
 
 export default defineConfig({
 	plugins: [
+		tailwindcss(),
 		sveltekit({
 			// A hash-based CSP lets the prerendered shell keep its inline bootstrap
 			// script without 'unsafe-inline'. The wasm module needs wasm-unsafe-eval.

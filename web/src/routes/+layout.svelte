@@ -14,6 +14,8 @@
 	case a Svelte style block cannot scope.
 -->
 <style>
+	@import "tailwindcss";
+
 	:global(:root) {
 		--bg-canvas: #f6f7f9;
 		--bg-surface: #ffffff;

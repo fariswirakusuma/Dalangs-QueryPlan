@@ -32,7 +32,8 @@ var reserved = map[string]bool{
 	"right": true, "full": true, "cross": true, "on": true, "and": true,
 	"or": true, "not": true, "like": true, "as": true, "order": true,
 	"group": true, "having": true, "union": true, "limit": true, "offset": true,
-	"select": true, "into": true,
+	"select": true, "into": true, "intersect": true, "except": true,
+	"with": true, "distinct": true,
 }
 
 // Parse is a recursive descent parser over tokens. Precedence: AND binds
