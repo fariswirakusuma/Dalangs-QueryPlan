@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { frameData, parseJsonAnswer, splitSSE, streamChat, type ChatMessage } from './inference';
+import { frameData, parseJsonAnswer, splitSSE, streamChat, validateInferenceEndpoint, type ChatMessage } from './inference';
 
 afterEach(() => {
 	vi.unstubAllGlobals();
@@ -46,6 +46,22 @@ function sseResponse(chunks: string[]): Response {
 	});
 	return new Response(stream, { status: 200, headers: { 'Content-Type': 'text/event-stream' } });
 }
+
+describe('validateInferenceEndpoint', () => {
+	it('accepts relative paths, https URLs, and localhost http', () => {
+		expect(() => validateInferenceEndpoint('/api/chat')).not.toThrow();
+		expect(() => validateInferenceEndpoint('https://api.openai.com/v1/chat/completions')).not.toThrow();
+		expect(() => validateInferenceEndpoint('http://localhost:9090/api/chat')).not.toThrow();
+		expect(() => validateInferenceEndpoint('http://127.0.0.1:11434/v1/chat/completions')).not.toThrow();
+	});
+
+	it('fails closed on plaintext remote http, protocol-relative, or embedded credentials', () => {
+		expect(() => validateInferenceEndpoint('http://remote.example/v1/chat')).toThrow(/HTTPS/);
+		expect(() => validateInferenceEndpoint('//evil.example/v1/chat')).toThrow(/protocol-relative/);
+		expect(() => validateInferenceEndpoint('https://user:pass@api.openai.com/v1')).toThrow(/credentials/);
+		expect(() => validateInferenceEndpoint('not a url')).toThrow(/invalid/);
+	});
+});
 
 describe('streamChat', () => {
 	const messages: ChatMessage[] = [{ role: 'user', content: 'plan this' }];
@@ -116,6 +132,15 @@ describe('streamChat', () => {
 		const init = spy.mock.calls[0][1];
 		expect((init?.headers as Record<string, string>).Authorization).toBe('Bearer sk-test');
 		expect(JSON.stringify(init?.body)).not.toContain('sk-test');
+	});
+
+	it('refuses to send a BYOK key over plaintext remote http', async () => {
+		const spy = vi.fn();
+		vi.stubGlobal('fetch', spy);
+		await expect(
+			streamChat({ mode: 'byok', endpoint: 'http://insecure.example/v1', model: 'm', key: 'sk-test' }, messages, [])
+		).rejects.toThrow(/HTTPS/);
+		expect(spy).not.toHaveBeenCalled();
 	});
 
 	it('surfaces the provider status instead of swallowing it', async () => {

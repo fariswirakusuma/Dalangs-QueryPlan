@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { AgentRuntime, RUNTIME_METRICS, type ActionClient } from './runtime';
+import { AgentRuntime, RUNTIME_METRICS, validatePeerUrl, type ActionClient } from './runtime';
 import { ConsentGate } from './consent';
 import type { MetricValue, MetricsSink } from '#lib/contracts/telemetry';
 import type { NetworkDefinition } from '#lib/contracts/network';
@@ -247,6 +247,150 @@ describe('peer boundary', () => {
 		expect(result.outcome).toBe('unknown_outcome');
 		expect(fetchSpy).toHaveBeenCalledTimes(1);
 		expect(metrics.values.get('operation_outcome_status')).toBe('unknown_outcome');
+	});
+
+	it('rejects insecure non-HTTPS remote peer URLs before consent', async () => {
+		expect(() => validatePeerUrl('http://peer.example/agents/net')).toThrow(/must use HTTPS/);
+		expect(() => validatePeerUrl('https://user:pass@peer.example/agent-manifest.json')).toThrow(/credentials/);
+		expect(validatePeerUrl('https://peer.example/agents/sql_advisor')).toBe(
+			'https://peer.example/agents/sql_advisor/agent-manifest.json'
+		);
+
+		const fetchSpy = vi.fn();
+		vi.stubGlobal('fetch', fetchSpy);
+		const { runtime } = harness();
+		await expect(
+			runtime.callPeer({
+				query: 'SELECT 1',
+				planSummary: 'SeqScan',
+				peerUrl: 'http://peer.example/agents/sql_advisor'
+			})
+		).rejects.toThrow(/must use HTTPS/);
+		expect(fetchSpy).not.toHaveBeenCalled();
+	});
+
+	it('loads a custom peer via GET without credentials, filters catalog_stats, and runs locally using caller BYOK', async () => {
+		const calls: { url: string; method: string; headers?: HeadersInit; body?: string; credentials?: RequestCredentials }[] = [];
+		const fetchSpy = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+			const urlStr = String(url);
+			calls.push({
+				url: urlStr,
+				method: init?.method ?? 'GET',
+				headers: init?.headers,
+				body: typeof init?.body === 'string' ? init.body : undefined,
+				credentials: init?.credentials
+			});
+			if (urlStr === 'https://peer.example/agents/sql_advisor/agent-manifest.json') {
+				return new Response(
+					JSON.stringify({
+						manifest_version: '1.0',
+						network: {
+							id: 'peer.sql_advisor',
+							front_agent: 'advisor_front',
+							network_definition: '/agents/sql_advisor/network.json'
+						}
+					}),
+					{ status: 200, headers: { 'Content-Type': 'application/json' } }
+				);
+			}
+			if (urlStr === 'https://peer.example/agents/sql_advisor/network.json') {
+				return new Response(
+					JSON.stringify({
+						metadata: { description: 'Neuro SAN peer network' },
+						tools: [
+							{
+								name: 'advisor_front',
+								function: { description: 'Front SQL reviewer' },
+								instructions: 'Review query_text and plan_summary read-only.',
+								tools: []
+							}
+						]
+					}),
+					{ status: 200, headers: { 'Content-Type': 'application/json' } }
+				);
+			}
+			// Caller BYOK inference endpoint
+			return new Response(
+				'data: {"choices":[{"delta":{"content":"{\\"verdict\\":\\"add_index\\"}"}}]}\n\ndata: [DONE]\n\n',
+				{ status: 200, headers: { 'Content-Type': 'text/event-stream' } }
+			);
+		});
+		vi.stubGlobal('fetch', fetchSpy);
+
+		const { runtime, consent, metrics } = harness({
+			inference: {
+				mode: 'byok',
+				endpoint: 'https://api.openai.com/v1/chat/completions',
+				model: 'gpt-4o-mini',
+				key: 'sk-visitor-secret-123'
+			}
+		});
+
+		const pending = runtime.callPeer({
+			query: 'SELECT * FROM orders',
+			planSummary: 'SeqScan on orders',
+			peerUrl: 'https://peer.example/agents/sql_advisor',
+			catalogStats: { secretRows: 5_000_000 }
+		});
+		consent.decide('granted');
+		const result = await pending;
+
+		expect(result.outcome).toBe('answered');
+		expect(result.source).toBe('peer_local_runtime');
+		expect(metrics.values.get('sly_data_filtered_fields_count')).toBe(1);
+		expect(calls).toHaveLength(3);
+		// Peer fetches never carry credentials or BYOK keys
+		expect(calls[0].method).toBe('GET');
+		expect(calls[0].credentials).toBe('omit');
+		expect(JSON.stringify(calls[0].headers)).not.toContain('sk-visitor-secret-123');
+		expect(calls[1].method).toBe('GET');
+		expect(calls[1].credentials).toBe('omit');
+		// BYOK inference call carries caller's key ONLY to caller's inference endpoint and omits local_only catalog_stats
+		expect(calls[2].url).toBe('https://api.openai.com/v1/chat/completions');
+		expect(calls[2].body).not.toContain('secretRows');
+		expect(calls[2].body).toContain('SeqScan on orders');
+	});
+
+	it('fails closed when a cross-origin peer network contains a delegation cycle', async () => {
+		const fetchSpy = vi.fn(async (url: string | URL | Request) => {
+			const urlStr = String(url);
+			if (urlStr.endsWith('agent-manifest.json')) {
+				return new Response(
+					JSON.stringify({
+						network: {
+							id: 'peer.cyclic',
+							front_agent: 'a',
+							network_definition: '/network.json'
+						}
+					}),
+					{ status: 200, headers: { 'Content-Type': 'application/json' } }
+				);
+			}
+			return new Response(
+				JSON.stringify({
+					tools: [
+						{ name: 'a', instructions: 'A', tools: ['b'] },
+						{ name: 'b', instructions: 'B', tools: ['a'] }
+					]
+				}),
+				{ status: 200, headers: { 'Content-Type': 'application/json' } }
+			);
+		});
+		vi.stubGlobal('fetch', fetchSpy);
+		const { runtime, consent, metrics } = harness();
+
+		const pending = runtime.callPeer({
+			query: 'SELECT 1',
+			planSummary: 'SeqScan',
+			peerUrl: 'https://peer.example/agent-manifest.json'
+		});
+		consent.decide('granted');
+		const result = await pending;
+
+		expect(result.outcome).toBe('refused');
+		expect(result.source).toBe('peer_validation');
+		expect(result.detail).toContain('delegation cycle');
+		expect(metrics.values.get('operation_outcome_status')).toBe('failed');
 	});
 });
 

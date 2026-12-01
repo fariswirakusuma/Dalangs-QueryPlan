@@ -61,6 +61,8 @@
     "documents": [
       "/agent-manifest.json",
       "/dalangs_network.json",
+      "/links.json",
+      "/telemetry.json",
       "/presets/ecommerce_scale.json",
       "/presets/airlines_scale.json",
       "/presets/campus_scale.json",

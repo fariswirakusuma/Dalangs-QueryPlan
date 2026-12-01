@@ -30,6 +30,7 @@
           "type": "string",
           "enum": [
             "parseCatalog",
+            "compileSql",
             "computePlan"
           ]
         },
@@ -136,7 +137,8 @@
           ],
           "properties": {
             "table": {
-              "type": "string"
+              "type": "string",
+              "minLength": 1
             },
             "filterColumn": {
               "type": "string"
@@ -146,16 +148,28 @@
               "exclusiveMinimum": 0,
               "maximum": 1
             },
-            "joinTable": {
-              "type": "string"
-            },
-            "joinSelectivity": {
-              "type": "number",
-              "exclusiveMinimum": 0,
-              "maximum": 1
-            },
-            "joinColumn": {
-              "type": "string"
+            "joins": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "table"
+                ],
+                "properties": {
+                  "table": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "column": {
+                    "type": "string"
+                  },
+                  "selectivity": {
+                    "type": "number",
+                    "exclusiveMinimum": 0,
+                    "maximum": 1
+                  }
+                }
+              }
             }
           }
         },

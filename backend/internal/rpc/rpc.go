@@ -6,6 +6,7 @@
 package rpc
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"runtime"
@@ -71,7 +72,7 @@ type compileParams struct {
 }
 
 type planParams struct {
-	Catalog    catalog.Catalog `json:"catalog"`
+	Catalog catalog.Catalog `json:"catalog"`
 	// SQL is compiled through Lex -> Parse -> Lower. Query stays available for
 	// callers that already hold a plan spec; it accepts either a PlanSpec
 	// object or a SQL string, so a model that sends raw SQL never breaks the
@@ -106,6 +107,11 @@ func Handle(payload string) string {
 	default:
 		var req Request
 		if err := json.Unmarshal([]byte(payload), &req); err != nil {
+			var partial struct {
+				ID string `json:"id"`
+			}
+			_ = json.Unmarshal([]byte(payload), &partial)
+			resp.ID = partial.ID
 			resp.Error = "invalid request: " + err.Error()
 		} else {
 			resp.ID = req.ID
@@ -175,12 +181,13 @@ func dispatch(req Request, timing *dispatchTiming) (any, error) {
 			return nil, fmt.Errorf("invalid params: %w", err)
 		}
 		spec := cost.PlanSpec{}
-		if len(p.Query) > 0 {
+		trimmedQuery := bytes.TrimSpace(p.Query)
+		if len(trimmedQuery) > 0 && !bytes.Equal(trimmedQuery, []byte("null")) {
 			// A string is raw SQL that still needs compiling; an object is an
 			// already-lowered PlanSpec. Accepting both keeps a stray string from
 			// breaking the unmarshal.
 			var asSQL string
-			if err := json.Unmarshal(p.Query, &asSQL); err == nil {
+			if err := json.Unmarshal(trimmedQuery, &asSQL); err == nil {
 				started := time.Now()
 				lowered, err := sqlparse.Compile(asSQL, p.Catalog)
 				if err != nil {
@@ -189,7 +196,7 @@ func dispatch(req Request, timing *dispatchTiming) (any, error) {
 				timing.parseLowerMS = float64(time.Since(started).Nanoseconds()) / 1e6
 				spec = lowered
 			} else {
-				if err := json.Unmarshal(p.Query, &spec); err != nil {
+				if err := json.Unmarshal(trimmedQuery, &spec); err != nil {
 					return nil, fmt.Errorf("invalid params: query must be a SQL string or a plan spec: %w", err)
 				}
 			}
@@ -202,6 +209,9 @@ func dispatch(req Request, timing *dispatchTiming) (any, error) {
 			}
 			timing.parseLowerMS = float64(time.Since(started).Nanoseconds()) / 1e6
 			spec = lowered
+		}
+		if strings.TrimSpace(spec.Table) == "" {
+			return nil, fmt.Errorf("invalid params: query.table or sql is required")
 		}
 		started := time.Now()
 		result, err := cost.Project(p.Catalog, spec, p.Candidates)

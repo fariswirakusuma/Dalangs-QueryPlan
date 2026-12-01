@@ -311,12 +311,17 @@
 		padding: 0.7rem;
 		overflow-x: auto;
 		font-size: 12px;
+		max-width: 100%;
+		box-sizing: border-box;
+		white-space: pre-wrap;
+		word-break: break-word;
 	}
 
 	ul {
 		margin: 0.3rem 0 0;
 		padding-left: 1.1rem;
 		font-size: 12px;
+		overflow-wrap: anywhere;
 	}
 
 	@media (prefers-reduced-motion: reduce) {

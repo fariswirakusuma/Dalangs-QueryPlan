@@ -57,6 +57,7 @@ export interface PeerDefinition {
 export interface NetworkDefinition {
 	network_name: string;
 	version: string;
+	metadata?: { description?: string };
 	front_agent: string;
 	resolution: { mode: string; includes: string[]; environment_substitution: boolean };
 	limits: NetworkLimits;

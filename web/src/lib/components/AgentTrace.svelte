@@ -2,70 +2,133 @@
 	import type { TraceStep } from '#lib/agent/runtime';
 
 	let { trace }: { trace: TraceStep[] } = $props();
+
+	function label(mode: TraceStep['mode']): string {
+		return mode === 'inference' ? 'LLM Reasoned' : 'Deterministic Fallback';
+	}
+
+	function bullets(step: TraceStep): string[] {
+		const o = step.output as Record<string, unknown> | null;
+		if (!o || typeof o !== 'object') return [step.summary];
+		const out: string[] = [];
+		const push = (v: unknown) => {
+			if (typeof v === 'string' && v.trim()) out.push(v.trim());
+		};
+		const pushArr = (v: unknown) => {
+			if (Array.isArray(v)) for (const x of v) push(typeof x === 'string' ? x : JSON.stringify(x));
+		};
+
+		if (step.agent === 'plan_detector') {
+			push(o.root_cause);
+			push(o.join_and_filter_analysis);
+			pushArr(o.anti_patterns);
+			if (out.length === 0) push(o.detail);
+		} else if (step.agent === 'index_projector') {
+			const recs = Array.isArray(o.recommended_indexes) ? o.recommended_indexes : [];
+			for (const r of recs) {
+				const rec = r as Record<string, unknown>;
+				const cols = Array.isArray(rec.columns) ? rec.columns.join(', ') : '';
+				const rationale = typeof rec.rationale === 'string' ? rec.rationale : '';
+				push(`${String(rec.name ?? 'index')} on ${String(rec.table ?? '')}(${cols})${rationale ? ` — ${rationale}` : ''}`);
+			}
+			push(o.write_overhead_tradeoff);
+			push(o.query_rewrite_suggestion);
+			if (out.length === 0) push(`delta ${String(o.delta_percent ?? '')}%`);
+		} else if (step.agent === 'query_orchestrator') {
+			push(o.executive_diagnosis);
+			pushArr(o.tradeoffs);
+			pushArr(o.verification_steps);
+			pushArr(o.recommendations);
+			if (out.length === 0) push(o.plan_summary);
+		} else {
+			push(step.summary);
+		}
+		return out.length > 0 ? out : [step.summary];
+	}
 </script>
 
 {#if trace.length === 0}
 	<p class="empty">Agent invocations appear here, with the mode each one ran in.</p>
 {:else}
 	<ol class="trace">
-		{#each trace as step (step.agent + step.depth)}
-			<li>
-				<div class="head">
+		{#each trace as step, i (step.agent + ':' + step.depth + ':' + i)}
+			{@const items = bullets(step)}
+			<li class="step-card">
+				<div class="top-row">
 					<span class="agent">{step.agent}</span>
 					<span class="badges">
-						<span class="tag">{step.mode}</span>
+						<span class="tag mode" class:llm={step.mode === 'inference'} class:det={step.mode !== 'inference'}>
+							{label(step.mode)}
+						</span>
 						<span class="tag">depth {step.depth}</span>
-						<span class="tag">{step.ms.toFixed(1)} ms</span>
+						<span class="tag num">{step.ms.toFixed(1)} ms</span>
 					</span>
 				</div>
-				<p class="summary">{step.summary}</p>
+
+				<ul class="bullets">
+					{#each items as item}
+						<li>{item}</li>
+					{/each}
+				</ul>
+
+				<details class="raw">
+					<summary>Inspect raw JSON</summary>
+					<pre>{JSON.stringify(step.output ?? {}, null, 2)}</pre>
+				</details>
 			</li>
 		{/each}
 	</ol>
 {/if}
 
 <style>
-	.empty {
-		margin: 0;
-		color: var(--text-muted);
-		font-size: 12px;
-	}
+	.empty { margin: 0; color: var(--text-muted); font-size: 12px; }
 
 	.trace {
 		list-style: none;
 		margin: 0;
 		padding: 0;
 		display: grid;
-		gap: 0.6rem;
+		gap: 0.75rem;
+		width: 100%;
+		min-width: 0;
 	}
 
-	.trace li {
-		border-left: 2px solid var(--border-crisp);
-		padding-left: 0.7rem;
-	}
-
-	.trace li:last-child {
-		border-left-color: var(--text-muted);
-	}
-
-	.trace li:first-child {
-		border-left-color: var(--accent);
-	}
-
-	.head {
+	.step-card {
+		box-sizing: border-box;
+		width: 100%;
+		min-width: 0;
 		display: flex;
-		justify-content: space-between;
+		flex-direction: column;
 		gap: 0.5rem;
+		padding: 0.875rem 1rem;
+		border: 1px solid var(--border-crisp);
+		border-radius: 8px;
+		background: var(--bg-surface);
+	}
+
+	.top-row {
+		display: flex;
+		align-items: flex-start;
+		justify-content: space-between;
 		flex-wrap: wrap;
+		gap: 0.5rem 0.75rem;
+		min-width: 0;
 	}
 
 	.agent {
+		font-weight: 600;
 		font-family: var(--mono);
+		font-size: 12px;
+		overflow-wrap: anywhere;
+		min-width: 0;
 	}
 
 	.badges {
 		display: flex;
-		gap: 0.35rem;
+		flex-wrap: wrap;
+		gap: 0.375rem;
+		justify-content: flex-end;
+		min-width: 0;
 	}
 
 	.tag {
@@ -80,14 +143,48 @@
 		font-size: 11px;
 		white-space: nowrap;
 	}
+	.tag.mode.llm { color: #0F766E; background: #F0FDFA; border-color: #99F6E4; font-weight: 600; }
+	.tag.mode.det { color: #475569; background: #F8FAFC; border-color: #CBD5E1; font-weight: 600; }
+	.num { font-variant-numeric: tabular-nums; }
 
-	.summary {
-		margin: 0.2rem 0 0;
-		overflow: hidden;
-		color: var(--text-muted);
-		font-family: var(--mono);
+	.bullets {
+		margin: 0;
+		padding-left: 1.1rem;
+		display: grid;
+		gap: 0.25rem;
+		color: var(--text-primary);
 		font-size: 12px;
-		text-overflow: ellipsis;
-		white-space: nowrap;
+		line-height: 1.5;
+		white-space: normal;
+		overflow-wrap: anywhere;
+		min-width: 0;
+	}
+	.bullets li { min-width: 0; overflow-wrap: anywhere; }
+
+	.raw {
+		min-width: 0;
+	}
+	.raw summary {
+		cursor: pointer;
+		color: var(--text-muted);
+		font-size: 11px;
+		font-family: var(--mono);
+		user-select: none;
+	}
+	.raw pre {
+		margin: 0.4rem 0 0;
+		border: 1px solid var(--border-crisp);
+		border-radius: 6px;
+		background: var(--bg-subtle);
+		padding: 0.6rem 0.7rem;
+		font-size: 11px;
+		line-height: 1.45;
+		white-space: pre-wrap;
+		word-break: break-word;
+		overflow-wrap: anywhere;
+		max-height: 14rem;
+		overflow-y: auto;
+		max-width: 100%;
+		box-sizing: border-box;
 	}
 </style>

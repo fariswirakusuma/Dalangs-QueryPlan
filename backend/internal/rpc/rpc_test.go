@@ -91,6 +91,7 @@ func TestErrorsStayInEnvelope(t *testing.T) {
 		{"not json", "{", "invalid request"},
 		{"unknown method", `{"id":"x","method":"dropTables"}`, "unknown method"},
 		{"bad params", `{"id":"x","method":"computePlan","params":"nope"}`, "invalid params"},
+		{"missing query", `{"id":"x","method":"computePlan","params":{"catalog":{"tables":[]},"query":null}}`, "query.table or sql is required"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

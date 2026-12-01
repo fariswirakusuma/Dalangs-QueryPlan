@@ -33,7 +33,10 @@ interface Pending {
 	reject: (reason: unknown) => void;
 	startedAt: number;
 	ipcBytesIn: number;
+	timer?: ReturnType<typeof setTimeout>;
 }
+
+const DEFAULT_TIMEOUT_MS = 10_000;
 
 /** One request in flight, by contract. */
 export class WasmBridge {
@@ -71,7 +74,11 @@ export class WasmBridge {
 		return this.#ready;
 	}
 
-	call<T>(method: string, params: unknown, signal?: AbortSignal): Promise<WasmCall<T>> {
+	get closed(): boolean {
+		return this.#closed;
+	}
+
+	call<T>(method: string, params: unknown, signal?: AbortSignal, timeoutMs = DEFAULT_TIMEOUT_MS): Promise<WasmCall<T>> {
 		if (this.#closed) return Promise.reject(new Error('wasm bridge is closed'));
 
 		const id = ++this.#seq;
@@ -82,22 +89,41 @@ export class WasmBridge {
 		const ipcBytesIn = new TextEncoder().encode(JSON.stringify(envelope)).length;
 
 		return new Promise<WasmCall<T>>((resolve, reject) => {
+			const timer = timeoutMs > 0
+				? setTimeout(() => {
+						const fired = this.#settle(id, (pending) =>
+							pending.reject(new Error(`wasm ${method} timed out after ${timeoutMs}ms`))
+						);
+						if (fired) {
+							this.#closed = true;
+							this.#worker.terminate();
+						}
+					}, timeoutMs)
+				: undefined;
+
 			this.#pending = {
 				id,
 				startedAt: performance.now(),
-				reject,
-				resolve: resolve as (value: WasmCall) => void,
-				ipcBytesIn
+				reject: (reason) => {
+					clearTimeout(timer);
+					reject(reason);
+				},
+				resolve: (value) => {
+					clearTimeout(timer);
+					resolve(value as WasmCall<T>);
+				},
+				ipcBytesIn,
+				timer
 			};
 
 			if (signal) {
 				if (signal.aborted) {
-					this.#settle(id, () => reject(abortError()));
+					this.#settle(id, (pending) => pending.reject(abortError()));
 					return;
 				}
 				signal.addEventListener(
 					'abort',
-					() => this.#settle(id, () => reject(abortError())),
+					() => this.#settle(id, (pending) => pending.reject(abortError())),
 					{ once: true }
 				);
 			}
@@ -112,10 +138,13 @@ export class WasmBridge {
 		this.#worker.terminate();
 	}
 
-	#settle(id: number, action: () => void) {
-		if (!this.#pending || this.#pending.id !== id) return;
+	#settle(id: number, action: (pending: Pending) => void): boolean {
+		if (!this.#pending || this.#pending.id !== id) return false;
+		const pending = this.#pending;
 		this.#pending = null;
-		action();
+		clearTimeout(pending.timer);
+		action(pending);
+		return true;
 	}
 
 	#receive(message: WasmEnvelope) {
@@ -129,6 +158,7 @@ export class WasmBridge {
 		const ipcBytesOut = new TextEncoder().encode(JSON.stringify(message)).length;
 		const roundTripMs = performance.now() - pending.startedAt;
 		this.#pending = null;
+		clearTimeout(pending.timer);
 
 		if (message.error) {
 			pending.reject(new Error(message.error));
@@ -153,6 +183,7 @@ export class WasmBridge {
 		const pending = this.#pending;
 		if (!pending) return;
 		this.#pending = null;
+		clearTimeout(pending.timer);
 		pending.reject(error);
 	}
 }

@@ -257,6 +257,137 @@ export function validateNetwork(definition: unknown): string[] {
 	return problems;
 }
 
+export interface PeerFrontAgent {
+	name: string;
+	instructions: string;
+	agents: string[];
+}
+
+/**
+ * Validates a cross-origin peer network before any agent runs. Supports both
+ * Dalangs's explicit `agents` array and Neuro SAN's Portable Data Profile
+ * `tools` array (`metadata`, `tools: [{ name, function, instructions, tools }]`).
+ * Fails closed on includes, env substitution, duplicate names, or cycles.
+ */
+export function validatePeerNetwork(
+	definition: unknown,
+	declaredFrontAgent?: string
+): { problems: string[]; frontAgent?: PeerFrontAgent } {
+	const problems: string[] = [];
+	if (!isObject(definition)) return { problems: ['peer network definition must be a JSON object'] };
+
+	if (isObject(definition.resolution)) {
+		if (Array.isArray(definition.resolution.includes) && definition.resolution.includes.length > 0) {
+			problems.push('peer network must be resolved (resolution.includes must be empty)');
+		}
+		if (definition.resolution.environment_substitution === true) {
+			problems.push('peer network must not depend on environment_substitution');
+		}
+	}
+	if (Array.isArray(definition.includes) && definition.includes.length > 0) {
+		problems.push('peer network must be resolved (includes must be empty)');
+	}
+
+	// Format A: Dalangs / explicit `agents` graph
+	if (Array.isArray(definition.agents)) {
+		const names = new Set<string>();
+		const edges = new Map<string, string[]>();
+		let front: PeerFrontAgent | undefined;
+		const frontName =
+			typeof definition.front_agent === 'string' && definition.front_agent
+				? definition.front_agent
+				: declaredFrontAgent;
+
+		for (const item of definition.agents) {
+			if (!isObject(item) || typeof item.name !== 'string' || item.name.trim() === '') {
+				problems.push('peer network declares an unnamed agent');
+				continue;
+			}
+			if (names.has(item.name)) problems.push(`peer agent ${item.name} is declared twice`);
+			names.add(item.name);
+			if (typeof item.instructions !== 'string' || item.instructions.trim() === '') {
+				problems.push(`peer agent ${item.name} has no instructions`);
+			}
+			const deps = Array.isArray(item.allow_delegation)
+				? item.allow_delegation.filter((d): d is string => typeof d === 'string')
+				: [];
+			edges.set(item.name, deps);
+			if (item.name === frontName) {
+				front = {
+					name: item.name,
+					instructions: typeof item.instructions === 'string' ? item.instructions : '',
+					agents: []
+				};
+			}
+		}
+		if (names.size === 0) problems.push('peer network declares no agents');
+		if (!frontName || !names.has(frontName)) {
+			problems.push(`peer front_agent ${String(frontName ?? '')} is not declared`);
+		}
+		for (const [agentName, deps] of edges) {
+			for (const dep of deps) {
+				if (!names.has(dep)) problems.push(`peer agent ${agentName} delegates to undeclared agent ${dep}`);
+			}
+		}
+		const cycle = findCycle(edges);
+		if (cycle) problems.push(`peer delegation cycle: ${cycle.join(' -> ')}`);
+		if (front) front.agents = [...names];
+		return { problems, frontAgent: front };
+	}
+
+	// Format B: Neuro SAN Portable Data Profile (`tools` array)
+	if (Array.isArray(definition.tools) && definition.tools.length > 0) {
+		const names = new Set<string>();
+		const edges = new Map<string, string[]>();
+		let firstName = '';
+		const byName = new Map<string, Record<string, unknown>>();
+		for (const entry of definition.tools) {
+			if (!isObject(entry) || typeof entry.name !== 'string' || entry.name.trim() === '') {
+				problems.push('peer network declares an unnamed tool/agent');
+				continue;
+			}
+			if (names.has(entry.name)) problems.push(`peer node ${entry.name} is declared twice`);
+			names.add(entry.name);
+			if (!firstName) firstName = entry.name;
+			byName.set(entry.name, entry);
+			const sub = Array.isArray(entry.tools)
+				? entry.tools.filter((t): t is string => typeof t === 'string' && !t.startsWith('http'))
+				: [];
+			edges.set(entry.name, sub);
+		}
+		for (const [nodeName, deps] of edges) {
+			for (const dep of deps) {
+				if (!names.has(dep)) problems.push(`peer node ${nodeName} references undeclared sub-tool ${dep}`);
+			}
+		}
+		const cycle = findCycle(edges);
+		if (cycle) problems.push(`peer delegation cycle: ${cycle.join(' -> ')}`);
+
+		const frontName =
+			typeof definition.front_agent === 'string' && definition.front_agent
+				? definition.front_agent
+				: declaredFrontAgent || firstName;
+		const frontNode = byName.get(frontName);
+		if (!frontNode) {
+			problems.push(`peer front_agent ${String(frontName)} is not declared`);
+			return { problems };
+		}
+		const instructions =
+			typeof frontNode.instructions === 'string' && frontNode.instructions.trim() !== ''
+				? frontNode.instructions
+				: isObject(frontNode.function) && typeof frontNode.function.description === 'string'
+					? frontNode.function.description
+					: 'Evaluate the shared query_text and plan_summary read-only.';
+		return {
+			problems,
+			frontAgent: { name: frontName, instructions, agents: [...names] }
+		};
+	}
+
+	problems.push('peer network must declare an agents or tools array');
+	return { problems };
+}
+
 /** Returns the first cycle in the delegation graph, or null. */
 export function findCycle(edges: Map<string, string[]>): string[] | null {
 	const state = new Map<string, 'visiting' | 'done'>();

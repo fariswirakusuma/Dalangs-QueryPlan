@@ -11,7 +11,7 @@
 // Inference is pluggable. With no credential the same three agents run
 // deterministically from the Wasm plan, so the demo never fakes a model call.
 
-import type { JsonSchema, NetworkDefinition } from '#lib/contracts/network';
+import type { NetworkDefinition } from '#lib/contracts/network';
 import type { Catalog, PlanResult } from '#lib/contracts/rpc';
 import type { MetricsSink } from '#lib/contracts/telemetry';
 import type { WasmCall } from '../wasm/bridge';
@@ -25,7 +25,7 @@ import {
 } from './inference';
 import type { ConsentGate } from './consent';
 import { SlyData } from './slydata';
-import { validateAgainst, validateNetwork } from './validator';
+import { validateAgainst, validateNetwork, validatePeerNetwork } from './validator';
 
 /** Every metric name this module emits. A test asserts each one is declared. */
 export const RUNTIME_METRICS = [
@@ -74,14 +74,40 @@ export interface TraceStep {
 	mode: StepMode;
 	ms: number;
 	summary: string;
+	output: unknown;
+}
+
+export interface BottleneckResult {
+	bottleneck: string;
+	detail: string;
+	root_cause: string;
+	join_and_filter_analysis: string;
+	anti_patterns: string[];
+}
+
+export interface ProjectionResult {
+	recommended_indexes: Array<Record<string, unknown>>;
+	delta_percent: number;
+	export_sql: string;
+	write_overhead_tradeoff: string;
+	query_rewrite_suggestion?: string;
+}
+
+export interface OrchestratorResult {
+	plan_summary: string;
+	recommendations: string[];
+	export_sql: string;
+	executive_diagnosis: string;
+	tradeoffs: string[];
+	verification_steps: string[];
 }
 
 export interface RunResult {
 	mode: RuntimeMode;
 	plan: PlanResult;
-	bottleneck: { bottleneck: string; detail: string };
-	projection: { recommended_indexes: unknown[]; delta_percent: number; export_sql: string };
-	summary: { plan_summary: string; recommendations: string[]; export_sql: string };
+	bottleneck: BottleneckResult;
+	projection: ProjectionResult;
+	summary: OrchestratorResult;
 	trace: TraceStep[];
 	metrics: { invocations: number; toolCalls: number; depth: number; ms: number };
 }
@@ -126,6 +152,72 @@ interface RunContext {
 	maxDepth: number;
 	plan?: PlanResult;
 	agentOutputs: Map<string, unknown>;
+}
+
+const LOCAL_DEV_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', '::1']);
+
+/**
+ * Validates and normalizes a peer URL before any consent dialog or fetch.
+ * Enforces HTTPS for remote origins, blocks embedded URL credentials and
+ * protocol-relative URLs, and maps a base network URL to agent-manifest.json.
+ */
+export function validatePeerUrl(rawUrl: string): string {
+	const trimmed = rawUrl.trim();
+	if (!trimmed) throw new Error('peer URL cannot be empty');
+	if (trimmed.startsWith('//')) throw new Error('protocol-relative peer URLs are not allowed');
+	if (trimmed.startsWith('/')) {
+		const [pathOnly] = trimmed.split(/[?#]/);
+		return pathOnly.endsWith('.json') ? trimmed : `${trimmed.replace(/\/+$/, '')}/agent-manifest.json`;
+	}
+	let url: URL;
+	try {
+		url = new URL(trimmed);
+	} catch {
+		throw new Error(`invalid peer URL: ${rawUrl}`);
+	}
+	if (url.username !== '' || url.password !== '') {
+		throw new Error('peer URL must not contain embedded credentials');
+	}
+	const allowedHttp = url.protocol === 'http:' && LOCAL_DEV_HOSTS.has(url.hostname);
+	if (url.protocol !== 'https:' && !allowedHttp) {
+		throw new Error('peer URL must use HTTPS (only localhost may use HTTP)');
+	}
+	if (!url.pathname.endsWith('.json')) {
+		url.pathname = `${url.pathname.replace(/\/+$/, '')}/agent-manifest.json`;
+	}
+	return url.toString();
+}
+
+function resolvePeerDefinitionUrl(rawDefUrl: unknown, manifestUrl: string): string {
+	if (typeof rawDefUrl !== 'string' || rawDefUrl.trim() === '') {
+		throw new Error('peer agent-manifest.json is missing network.network_definition');
+	}
+	const trimmed = rawDefUrl.trim();
+	if (trimmed.startsWith('//')) {
+		throw new Error('protocol-relative peer network_definition URLs are not allowed');
+	}
+	if (manifestUrl.startsWith('/')) {
+		if (!trimmed.startsWith('/')) {
+			throw new Error('relative peer manifest requires a same-origin / path for network_definition');
+		}
+		return trimmed;
+	}
+	const manifestParsed = new URL(manifestUrl);
+	let resolved: URL;
+	try {
+		resolved = new URL(trimmed, manifestParsed);
+	} catch {
+		throw new Error(`invalid peer network_definition URL: ${trimmed}`);
+	}
+	if (resolved.username !== '' || resolved.password !== '') {
+		throw new Error('peer network_definition URL must not contain embedded credentials');
+	}
+	if (resolved.origin !== manifestParsed.origin) {
+		throw new Error(
+			`peer network_definition origin (${resolved.origin}) does not match consented manifest origin (${manifestParsed.origin})`
+		);
+	}
+	return resolved.toString();
 }
 
 export class AgentRuntime {
@@ -207,21 +299,33 @@ export class AgentRuntime {
 		try {
 			await this.#runAgent(ctx, front, JSON.stringify({ query: input.query }));
 			if (!ctx.plan) throw new Error('the front agent returned without a plan');
-			const plan = ctx.plan;
+			let plan = ctx.plan;
 
-			const bottleneck = ctx.agentOutputs.get('plan_detector') ?? detectBottleneck(plan);
-			const projection = ctx.agentOutputs.get('index_projector') ?? projectIndexes(plan);
-			const summary =
-				ctx.agentOutputs.get('query_orchestrator') ?? composeSummary(plan, bottleneck, projection);
+			const bottleneck = (ctx.agentOutputs.get('plan_detector') ?? detectBottleneck(plan)) as RunResult['bottleneck'];
+			let projection = (ctx.agentOutputs.get('index_projector') ?? projectIndexes(plan)) as RunResult['projection'];
+
+			const projectorStep = ctx.trace.find((s) => s.agent === 'index_projector');
+			if (projectorStep?.mode === 'inference') {
+				const rescored = await this.#rescoreProjection(ctx, projection);
+				plan = rescored.plan;
+				projection = rescored.projection;
+			}
+
+			const summary = this.#finalizeSummary(
+				plan,
+				bottleneck,
+				projection,
+				ctx.agentOutputs.get('query_orchestrator')
+			);
 
 			this.#metrics.record('operation_outcome_status', 'success');
 			const ms = performance.now() - started;
 			return {
 				mode: runMode(ctx.trace),
 				plan,
-				bottleneck: bottleneck as RunResult['bottleneck'],
-				projection: projection as RunResult['projection'],
-				summary: summary as RunResult['summary'],
+				bottleneck,
+				projection,
+				summary,
 				trace: ctx.trace,
 				metrics: { invocations: ctx.invocations, toolCalls: ctx.toolCalls, depth: ctx.maxDepth, ms }
 			};
@@ -241,9 +345,35 @@ export class AgentRuntime {
 	/**
 	 * Cross-site peer call. Consent is required before the network is loaded, and
 	 * the payload is the peer export of sly_data, which drops every field the
-	 * contract does not allow to cross.
+	 * contract does not allow to cross. When `peerUrl` is provided, loads that
+	 * peer site's agent-manifest.json and network definition via CORS GET
+	 * without credentials, validates fail-closed, and executes its front agent
+	 * locally in this browser using only the caller's inference config.
 	 */
-	async callPeer(input: { query: string; planSummary: string; preset?: string }): Promise<PeerResult> {
+	async callPeer(input: {
+		query: string;
+		planSummary: string;
+		preset?: string;
+		peerUrl?: string;
+		catalogStats?: unknown;
+	}): Promise<PeerResult> {
+		const customPeer = input.peerUrl?.trim();
+		if (customPeer) {
+			const manifestUrl = validatePeerUrl(customPeer);
+			const decision = await this.#consent.request({
+				kind: 'peer_network_load',
+				title: 'Load cross-origin peer network?',
+				detail:
+					'This fetches agent-manifest.json without credentials, validates its network fail-closed, and executes its front agent locally in this browser. Only peer_allowed sly_data fields are shared; local_only stats and BYOK keys never leave this tab.',
+				target: manifestUrl,
+				arguments: { manifest_url: manifestUrl, sly_data_in: ['query_text', 'plan_summary'] }
+			});
+			if (decision === 'denied') return { outcome: 'refused', source: 'consent', detail: 'visitor declined' };
+
+			const exported = this.#preparePeerSlyData(input);
+			return this.#loadAndExecutePeer(manifestUrl, exported);
+		}
+
 		const peer = this.#network.peers[0];
 		if (!peer) throw new Error('this network declares no peer');
 
@@ -257,13 +387,8 @@ export class AgentRuntime {
 		});
 		if (decision === 'denied') return { outcome: 'refused', source: 'consent', detail: 'visitor declined' };
 
-		const sly = SlyData.fromNetwork(this.#network.sly_data.fields);
-		sly.put('query_text', input.query);
-		sly.put('plan_summary', input.planSummary);
-		const exported = sly.exportForPeer();
-		this.#metrics.record('sly_data_filtered_fields_count', exported.filtered);
-
-		const direct = await this.#attemptPeer(peer.manifest, peer.agent, exported.data);
+		const exported = this.#preparePeerSlyData(input);
+		const direct = await this.#attemptPeer(peer.manifest, peer.agent, exported);
 		// Falling back is only safe when the connection never opened: a request
 		// that was dispatched and then timed out reports unknown_outcome and is
 		// never retried, because a retry could repeat a write.
@@ -287,6 +412,194 @@ export class AgentRuntime {
 		return { servers: declared };
 	}
 
+	#preparePeerSlyData(input: { query: string; planSummary: string; catalogStats?: unknown }): Record<string, unknown> {
+		const sly = SlyData.fromNetwork(this.#network.sly_data.fields);
+		sly.put('query_text', input.query);
+		sly.put('plan_summary', input.planSummary);
+		if (input.catalogStats !== undefined) {
+			sly.put('catalog_stats', input.catalogStats);
+		}
+		const exported = sly.exportForPeer();
+		this.#metrics.record('sly_data_filtered_fields_count', exported.filtered);
+		return exported.data;
+	}
+
+	async #fetchPeerJson(url: string): Promise<{ data: unknown } | { result: PeerResult }> {
+		const controller = new AbortController();
+		const timer = setTimeout(() => controller.abort(), this.#peerTimeoutMs);
+		try {
+			const response = await fetch(url, {
+				method: 'GET',
+				headers: { Accept: 'application/json' },
+				credentials: 'omit',
+				signal: controller.signal
+			});
+			if (!response.ok) {
+				this.#metrics.record('operation_outcome_status', 'failed');
+				return {
+					result: {
+						outcome: 'unreachable',
+						source: 'peer',
+						detail: `peer replied ${response.status} for ${url}`
+					}
+				};
+			}
+			const data = await response.json();
+			return { data };
+		} catch (error) {
+			if (controller.signal.aborted || isAbortError(error)) {
+				this.#metrics.record('operation_outcome_status', 'unknown_outcome');
+				return {
+					result: {
+						outcome: 'unknown_outcome',
+						source: 'peer',
+						detail: 'the peer did not answer before the timeout; the request is not retried'
+					}
+				};
+			}
+			this.#metrics.record('operation_outcome_status', 'failed');
+			return {
+				result: {
+					outcome: 'unreachable',
+					source: 'peer',
+					detail: error instanceof Error ? error.message : String(error)
+				}
+			};
+		} finally {
+			clearTimeout(timer);
+		}
+	}
+
+	async #loadAndExecutePeer(manifestUrl: string, slyData: Record<string, unknown>): Promise<PeerResult> {
+		const source = 'peer_local_runtime';
+		const limits = this.#network.limits;
+		if (this.#remoteCalls >= limits.max_remote_calls) {
+			return { outcome: 'refused', source, detail: 'max_remote_calls reached' };
+		}
+		this.#remoteCalls++;
+
+		const manifestFetch = await this.#fetchPeerJson(manifestUrl);
+		if ('result' in manifestFetch) return manifestFetch.result;
+		const manifest = isRecord(manifestFetch.data) ? manifestFetch.data : {};
+		const networkMeta = isRecord(manifest.network) ? manifest.network : {};
+
+		const peerSly =
+			isRecord(manifest.sly_data) && Array.isArray(manifest.sly_data.accepts)
+				? new Set(manifest.sly_data.accepts.filter((f): f is string => typeof f === 'string'))
+				: null;
+		const peerScopedData = peerSly
+			? Object.fromEntries(Object.entries(slyData).filter(([key]) => peerSly.has(key)))
+			: slyData;
+
+		let definitionUrl: string;
+		try {
+			definitionUrl = resolvePeerDefinitionUrl(networkMeta.network_definition, manifestUrl);
+		} catch (error) {
+			this.#metrics.record('operation_outcome_status', 'failed');
+			return {
+				outcome: 'refused',
+				source: 'peer_validation',
+				detail: error instanceof Error ? error.message : String(error)
+			};
+		}
+
+		let definition: unknown = manifest;
+		if (definitionUrl !== manifestUrl) {
+			if (this.#remoteCalls >= limits.max_remote_calls) {
+				return { outcome: 'refused', source, detail: 'max_remote_calls reached' };
+			}
+			this.#remoteCalls++;
+			const defFetch = await this.#fetchPeerJson(definitionUrl);
+			if ('result' in defFetch) return defFetch.result;
+			definition = defFetch.data;
+		}
+
+		const declaredFront = typeof networkMeta.front_agent === 'string' ? networkMeta.front_agent : undefined;
+		const validated = validatePeerNetwork(definition, declaredFront);
+		if (validated.problems.length > 0 || !validated.frontAgent) {
+			this.#metrics.record('operation_outcome_status', 'failed');
+			return {
+				outcome: 'refused',
+				source: 'peer_validation',
+				detail: `peer network rejected before execution: ${validated.problems.join('; ')}`
+			};
+		}
+
+		const peerId = typeof networkMeta.id === 'string' && networkMeta.id ? networkMeta.id : manifestUrl;
+		const slot = this.#inference ?? Object.values(this.#agentInference)[0] ?? null;
+		if (!slot) {
+			this.#metrics.record('operation_outcome_status', 'success');
+			return {
+				outcome: 'answered',
+				source,
+				body: {
+					peer: peerId,
+					front_agent: validated.frontAgent.name,
+					validated_agents: validated.frontAgent.agents,
+					mode: 'deterministic',
+					sly_data_sent: Object.keys(peerScopedData),
+					instructions_preview: validated.frontAgent.instructions.slice(0, 180),
+					policy: manifest.policy ?? null
+				}
+			};
+		}
+
+		const controller = new AbortController();
+		const timer = setTimeout(() => controller.abort(), Math.max(this.#peerTimeoutMs, 15000));
+		try {
+			const messages: ChatMessage[] = [
+				{
+					role: 'system',
+					content: `${validated.frontAgent.instructions}\nRespond read-only with a concise JSON verdict or summary based only on the provided sly_data.`
+				},
+				{
+					role: 'user',
+					content: JSON.stringify({
+						peer: peerId,
+						front_agent: validated.frontAgent.name,
+						sly_data: peerScopedData
+					})
+				}
+			];
+			const result = await streamChat(slot, messages, [], { signal: controller.signal });
+			this.#metrics.record('llm_ttft_ms', result.ttftMs);
+			this.#metrics.record('llm_stream_duration_ms', result.streamMs);
+			this.#metrics.record('proxy_sse_chunks', result.chunkCount);
+			this.#metrics.record('proxy_bytes_transferred', result.bytesTransferred);
+			this.#metrics.record('operation_outcome_status', 'success');
+			const parsed = parseJsonAnswer(result.text);
+			return {
+				outcome: 'answered',
+				source,
+				body: {
+					peer: peerId,
+					front_agent: validated.frontAgent.name,
+					validated_agents: validated.frontAgent.agents,
+					mode: 'inference',
+					sly_data_sent: Object.keys(peerScopedData),
+					response: parsed ?? result.text
+				}
+			};
+		} catch (error) {
+			if (controller.signal.aborted || isAbortError(error)) {
+				this.#metrics.record('operation_outcome_status', 'unknown_outcome');
+				return {
+					outcome: 'unknown_outcome',
+					source,
+					detail: 'peer inference timed out in the browser; operation outcome is unknown'
+				};
+			}
+			this.#metrics.record('operation_outcome_status', 'failed');
+			return {
+				outcome: 'unreachable',
+				source,
+				detail: error instanceof Error ? error.message : String(error)
+			};
+		} finally {
+			clearTimeout(timer);
+		}
+	}
+
 	async #attemptPeer(url: string, agent: string, slyData: Record<string, unknown>): Promise<PeerResult> {
 		const source = 'peer';
 		const limits = this.#network.limits;
@@ -301,6 +614,7 @@ export class AgentRuntime {
 			const response = await fetch(url, {
 				method: 'POST',
 				headers: { 'Content-Type': 'application/json', 'X-Dalangs-Peer': agent },
+				credentials: 'omit',
 				body: JSON.stringify({ agent, sly_data: slyData }),
 				signal: controller.signal
 			});
@@ -368,7 +682,8 @@ export class AgentRuntime {
 			depth: ctx.depth,
 			mode,
 			ms: performance.now() - started,
-			summary: summarise(output)
+			summary: summarise(output),
+			output
 		});
 		ctx.agentOutputs.set(agent.name, output);
 		return output;
@@ -540,6 +855,71 @@ export class AgentRuntime {
 		return call.result;
 	}
 
+	async #rescoreProjection(
+		ctx: RunContext,
+		projection: RunResult['projection']
+	): Promise<{ plan: PlanResult; projection: RunResult['projection'] }> {
+		const candidates = (projection.recommended_indexes ?? [])
+			.filter((idx): idx is Record<string, unknown> => typeof idx === 'object' && idx !== null)
+			.map((idx) => ({
+				name: String(idx.name ?? 'idx_candidate'),
+				table: String(idx.table ?? ctx.plan?.spec.table ?? ''),
+				columns: Array.isArray(idx.columns) ? idx.columns.map(String).filter(Boolean) : [],
+				...(idx.unique === true ? { unique: true } : {})
+			}))
+			.filter((idx) => idx.table && idx.columns.length > 0);
+
+		if (candidates.length === 0) {
+			return { plan: ctx.plan as PlanResult, projection: { ...projection, recommended_indexes: [], delta_percent: 0, export_sql: '' } };
+		}
+
+		const scored = await this.#costModel(ctx, {
+			catalog: ctx.input.catalog,
+			query: ctx.plan?.spec,
+			candidates
+		});
+		const rationaleByKey = new Map<string, string>();
+		for (const idx of projection.recommended_indexes ?? []) {
+			const rec = idx as Record<string, unknown>;
+			const key = `${String(rec.table ?? '')}|${(Array.isArray(rec.columns) ? rec.columns : []).map(String).join(',')}`;
+			if (typeof rec.rationale === 'string' && rec.rationale) rationaleByKey.set(key, rec.rationale);
+		}
+		const recommended = (scored.recommended ?? []).map((idx) => {
+			const key = `${idx.table}|${idx.columns.join(',')}`;
+			return { ...idx, rationale: rationaleByKey.get(key) ?? `Covers ${idx.columns.join(', ')} for the scored predicate/join path.` };
+		});
+		return {
+			plan: scored,
+			projection: {
+				...projection,
+				recommended_indexes: recommended,
+				delta_percent: Number(scored.deltaPercent.toFixed(2)),
+				export_sql: scored.exportSql ?? ''
+			}
+		};
+	}
+
+	#finalizeSummary(
+		plan: PlanResult,
+		bottleneck: RunResult['bottleneck'],
+		projection: RunResult['projection'],
+		orchestratorOutput: unknown
+	): RunResult['summary'] {
+		const base = composeSummary(plan, bottleneck, projection);
+		if (!orchestratorOutput || typeof orchestratorOutput !== 'object') return base;
+		const out = orchestratorOutput as Partial<OrchestratorResult>;
+		const asStringArray = (v: unknown): string[] =>
+			Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string' && x.trim() !== '') : [];
+		return {
+			plan_summary: typeof out.plan_summary === 'string' && out.plan_summary ? out.plan_summary : base.plan_summary,
+			recommendations: asStringArray(out.recommendations).length > 0 ? asStringArray(out.recommendations) : base.recommendations,
+			export_sql: projection.export_sql ?? base.export_sql,
+			executive_diagnosis: typeof out.executive_diagnosis === 'string' && out.executive_diagnosis ? out.executive_diagnosis : base.executive_diagnosis,
+			tradeoffs: asStringArray(out.tradeoffs).length > 0 ? asStringArray(out.tradeoffs) : base.tradeoffs,
+			verification_steps: asStringArray(out.verification_steps).length > 0 ? asStringArray(out.verification_steps) : base.verification_steps
+		};
+	}
+
 	#chatTools(agent: NetworkDefinition['agents'][number]): ChatTool[] {
 		const tools: ChatTool[] = [];
 		for (const name of agent.tools) {
@@ -600,51 +980,75 @@ export class AgentRuntime {
 	}
 }
 
-export function detectBottleneck(plan: PlanResult): { bottleneck: string; detail: string } {
+export function detectBottleneck(plan: PlanResult): BottleneckResult {
 	const joins = plan.spec.joins?.length ?? 0;
+	const antiPatterns: string[] = [];
+	if (plan.before.root.op === 'SeqScan') antiPatterns.push('full table scan risk');
+	if (joins > 0 && plan.before.root.op === 'NestedLoop') antiPatterns.push('nested loop join on multi-table query');
+	if ((plan.recommended?.length ?? 0) > 0) antiPatterns.push('missing index on filtered/joined columns');
+
 	if ((plan.recommended?.length ?? 0) > 0 && plan.deltaPercent > 0) {
 		return {
 			bottleneck: 'missing_index',
-			detail: `${plan.recommended!.length} index candidate(s) cut estimated cost by ${plan.deltaPercent.toFixed(1)}% (${plan.before.total.toFixed(0)} → ${plan.after.total.toFixed(0)}).`
+			detail: `${plan.recommended!.length} index candidate(s) cut estimated cost by ${plan.deltaPercent.toFixed(1)}% (${plan.before.total.toFixed(0)} → ${plan.after.total.toFixed(0)}).`,
+			root_cause: `The planner selected ${plan.before.root.op} because no supporting index covers the filter/join predicate, forcing unnecessary page reads.`,
+			join_and_filter_analysis: `Query touches ${plan.spec.table}${joins ? ` with ${joins} join(s)` : ''}${plan.spec.filterColumn ? `, filtered by ${plan.spec.filterColumn}` : ''}; selectivity ${plan.spec.selectivity ?? 1}.`,
+			anti_patterns: antiPatterns
 		};
 	}
 	if (joins > 0 && plan.before.root.op === 'NestedLoop') {
 		return {
 			bottleneck: 'join_strategy',
-			detail: `Nested loop over ${joins} join(s) costs ${plan.before.total.toFixed(0)}; no single-column index candidate beat it.`
+			detail: `Nested loop over ${joins} join(s) costs ${plan.before.total.toFixed(0)}; no single-column index candidate beat it.`,
+			root_cause: 'Join cost dominates because the current access path evaluates joined rows with a nested-loop strategy.',
+			join_and_filter_analysis: `${joins} join(s) on ${plan.spec.table}; join/filter selectivity drives row amplification in the inner loop.`,
+			anti_patterns: antiPatterns
 		};
 	}
 	if (plan.before.root.op === 'SeqScan') {
 		return {
 			bottleneck: 'seq_scan',
-			detail: `Sequential scan over ${plan.before.root.pages.toFixed(0)} pages costs ${plan.before.total.toFixed(0)}; no candidate index improved it.`
+			detail: `Sequential scan over ${plan.before.root.pages.toFixed(0)} pages costs ${plan.before.total.toFixed(0)}; no candidate index improved it.`,
+			root_cause: 'The query reads pages sequentially because no selective index path was cheaper for the current predicate.',
+			join_and_filter_analysis: `Single-table scan on ${plan.spec.table}${plan.spec.filterColumn ? ` with filter ${plan.spec.filterColumn}` : ''}.`,
+			anti_patterns: antiPatterns
 		};
 	}
 	return {
 		bottleneck: 'none',
-		detail: `The best access path is already ${plan.before.root.op}${plan.before.root.index ? ` on ${plan.before.root.index}` : ''}.`
+		detail: `The best access path is already ${plan.before.root.op}${plan.before.root.index ? ` on ${plan.before.root.index}` : ''}.`,
+		root_cause: 'Current access path is already the cheapest path evaluated by the deterministic cost model.',
+		join_and_filter_analysis: `No dominant join/filter bottleneck detected for ${plan.spec.table}.`,
+		anti_patterns: antiPatterns
 	};
 }
 
-export function projectIndexes(plan: PlanResult): {
-	recommended_indexes: unknown[];
-	delta_percent: number;
-	export_sql: string;
-} {
-	return {
-		recommended_indexes: plan.recommended ?? [],
+export function projectIndexes(plan: PlanResult): ProjectionResult {
+	const recs = (plan.recommended ?? []).map((idx) => ({
+		...idx,
+		rationale:
+			(idx as { rationale?: string }).rationale ??
+			`Columns ordered for the observed filter/join predicate on ${idx.table} (${idx.columns.join(', ')}).`
+	}));
+	const projection: ProjectionResult = {
+		recommended_indexes: recs,
 		delta_percent: Number(plan.deltaPercent.toFixed(2)),
-		export_sql: plan.exportSql ?? ''
+		export_sql: plan.exportSql ?? '',
+		write_overhead_tradeoff:
+			recs.length > 0
+				? `Each added index increases INSERT/UPDATE/DELETE maintenance on ${plan.spec.table}; keep only indexes justified by read-cost reduction.`
+				: 'No index change recommended; write overhead unchanged.'
 	};
+	return projection;
 }
 
 export function composeSummary(
 	plan: PlanResult,
 	bottleneck: unknown,
 	projection: unknown
-): { plan_summary: string; recommendations: string[]; export_sql: string } {
-	const detected = bottleneck as { bottleneck?: string; detail?: string };
-	const projected = projection as { delta_percent?: number; export_sql?: string; recommended_indexes?: unknown[] };
+): OrchestratorResult {
+	const detected = bottleneck as Partial<BottleneckResult>;
+	const projected = projection as Partial<ProjectionResult>;
 	const recommendations: string[] = [];
 	if (detected.detail) recommendations.push(`Bottleneck (${detected.bottleneck ?? 'unknown'}): ${detected.detail}`);
 	if ((projected.recommended_indexes?.length ?? 0) > 0) {
@@ -652,10 +1056,20 @@ export function composeSummary(
 			`Apply ${projected.recommended_indexes!.length} index candidate(s) for a ${(projected.delta_percent ?? 0).toFixed(1)}% estimated cost reduction.`
 		);
 	}
+	if (projected.write_overhead_tradeoff) recommendations.push(`Write trade-off: ${projected.write_overhead_tradeoff}`);
 	return {
 		plan_summary: `${plan.before.root.op} on ${plan.spec.table} (${plan.before.total.toFixed(0)}) → ${plan.after.root.op} (${plan.after.total.toFixed(0)}).`,
 		recommendations,
-		export_sql: projected.export_sql ?? plan.exportSql ?? ''
+		export_sql: projected.export_sql ?? plan.exportSql ?? '',
+		executive_diagnosis:
+			(detected.root_cause ? `${detected.root_cause} ` : '') +
+			`Deterministic Wasm scoring estimates ${plan.before.total.toFixed(0)} → ${plan.after.total.toFixed(0)} (${plan.deltaPercent.toFixed(1)}% change).`,
+		tradeoffs: projected.write_overhead_tradeoff ? [projected.write_overhead_tradeoff] : ['No structural trade-off; existing plan retained.'],
+		verification_steps: [
+			`Run EXPLAIN (ANALYZE, BUFFERS) on the target query before and after applying DDL.`,
+			`Validate index impact on representative write workload (INSERT/UPDATE/DELETE throughput).`,
+			`Confirm row estimates and selectivity against production statistics.`
+		]
 	};
 }
 
@@ -695,4 +1109,8 @@ function isAbortError(error: unknown): boolean {
 		(error instanceof DOMException && error.name === 'AbortError') ||
 		(error instanceof Error && (error.name === 'AbortError' || error.name === 'SupersededError'))
 	);
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+	return typeof value === 'object' && value !== null && !Array.isArray(value);
 }

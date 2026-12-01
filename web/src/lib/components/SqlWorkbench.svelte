@@ -5,12 +5,15 @@
 	let {
 		value,
 		oninput,
+		peerUrl = '',
+		onPeerUrlInput = () => {},
 		running,
 		canAsk,
 		error,
 		peer,
 		mcpNote,
 		scenarios,
+		agenticFallback = false,
 		onCompute,
 		onRun,
 		onCancel,
@@ -22,12 +25,15 @@
 	}: {
 		value: string;
 		oninput: (value: string) => void;
+		peerUrl?: string;
+		onPeerUrlInput?: (value: string) => void;
 		running: boolean;
 		canAsk: boolean;
 		error: RunError | null;
 		peer: PeerResult | null;
 		mcpNote: string;
 		scenarios: { label: string; sql: string }[];
+		agenticFallback?: boolean;
 		onCompute: () => void;
 		onRun: () => void;
 		onCancel: () => void;
@@ -89,6 +95,29 @@
 	</button>
 	<span class="shortcut-hint">Ctrl + Enter runs Compute</span>
 </div>
+
+<div class="peer-input-row">
+	<label for="peer-url">Peer network URL (optional cross-origin manifest/base)</label>
+	<input
+		id="peer-url"
+		type="url"
+		value={peerUrl}
+		oninput={(event) => onPeerUrlInput(event.currentTarget.value)}
+		placeholder="Default: DBA Policy peer (or https://peer.example/agents/network)"
+		spellcheck="false"
+		disabled={running}
+	/>
+</div>
+
+{#if agenticFallback}
+	<div class="fallback-banner" role="status">
+		<p class="fallback-title">Deterministic fallback active</p>
+		<p class="fallback-detail">Run Agentic Optimizer ran without an active inference key/endpoint, so results came from local deterministic heuristics. Configure an inference provider for LLM reasoning.</p>
+		<div class="fallback-actions">
+			<button class="secondary" onclick={onOpenSettings}>Configure OpenRouter (:free models) in Inference</button>
+		</div>
+	</div>
+{/if}
 
 {#if error}
 	<div class="error" role="alert" data-kind={error.kind}>
@@ -265,6 +294,28 @@
 		font-size: 11px;
 	}
 
+	.peer-input-row {
+		display: grid;
+		gap: 0.25rem;
+		margin-top: 0.6rem;
+	}
+
+	.peer-input-row label {
+		font-size: 11px;
+		color: var(--text-muted);
+	}
+
+	.peer-input-row input {
+		width: 100%;
+		font-family: var(--mono);
+		font-size: 11.5px;
+		padding: 0.4rem 0.55rem;
+		border: 1px solid var(--border-crisp);
+		border-radius: 6px;
+		background: var(--bg-surface);
+		color: var(--text-primary);
+	}
+
 	@media (max-width: 768px) {
 		.action-row button {
 			min-height: 44px;
@@ -285,6 +336,18 @@
 
 
 
+
+	.fallback-banner {
+		margin-top: 0.75rem;
+		border: 1px solid #CBD5E1;
+		border-left: 3px solid #475569;
+		border-radius: 6px;
+		background: #F8FAFC;
+		padding: 0.7rem 0.8rem;
+	}
+	.fallback-title { margin: 0; color: #334155; font-size: 13px; font-weight: 650; }
+	.fallback-detail { margin: 0.25rem 0 0; color: #475569; font-size: 12px; line-height: 1.45; }
+	.fallback-actions { display: flex; gap: 0.5rem; flex-wrap: wrap; margin-top: 0.6rem; }
 
 	.error {
 		margin-top: 0.75rem;

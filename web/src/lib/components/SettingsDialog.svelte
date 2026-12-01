@@ -17,8 +17,12 @@
 
 	// The dialog is mounted only while open, so seeding from `initial` once is
 	// deliberate: later prop changes must not overwrite what the visitor types.
+	// Deep-clone per-agent slots so cancelling never mutates session state.
 	// svelte-ignore state_referenced_locally
-	let form = $state<InferenceSettings>({ ...initial, agents: { ...initial.agents } });
+	let form = $state<InferenceSettings>({
+		...initial,
+		agents: Object.fromEntries(Object.entries(initial.agents).map(([k, v]) => [k, { ...v }]))
+	});
 
 	// The catalog lives in this component's memory for as long as the dialog is
 	// open. Nothing is written to storage.
@@ -55,6 +59,28 @@
 	// svelte-ignore state_referenced_locally
 	for (const agent of agents) {
 		form.agents[agent] ??= { mode: 'inherit', endpoint: '', model: '', key: '' };
+	}
+
+	function wipeAllKeys() {
+		const clearedAgents = Object.fromEntries(
+			Object.entries(form.agents).map(([name, slot]) => [name, { ...slot, key: '' }])
+		);
+		onSave({ ...form, byokKey: '', agents: clearedAgents });
+	}
+
+	function resetProfile() {
+		const resetAgents = Object.fromEntries(
+			agents.map((name) => [name, { mode: 'inherit' as const, endpoint: '', model: '', key: '' }])
+		);
+		onSave({
+			...form,
+			mode: 'router',
+			routerModel: 'openrouter/free',
+			byokEndpoint: 'https://api.openai.com/v1/chat/completions',
+			byokModel: 'gpt-4o-mini',
+			byokKey: '',
+			agents: resetAgents
+		});
 	}
 
 	function save(event: SubmitEvent) {
@@ -122,8 +148,8 @@
 					<input id="byok-model" bind:value={form.byokModel} />
 				</div>
 				<p class="hint">
-					BYOK spends your own key, so any model id your provider accepts is allowed here — the proxy's
-					free-tier gate does not apply.
+					BYOK spends your own key over HTTPS directly from this tab, so any model id your provider accepts
+					is allowed here — the proxy's free-tier gate does not apply.
 				</p>
 				<div class="field">
 					<label for="byok-key">API key (memory only)</label>
@@ -182,7 +208,10 @@
 			</section>
 
 			<div class="actions">
-				<button type="button" class="ghost" onclick={() => onSave({ ...form, byokKey: '' })}>Wipe key</button>
+				<span class="left">
+					<button type="button" class="ghost" onclick={wipeAllKeys}>Clear keys</button>
+					<button type="button" class="ghost" onclick={resetProfile}>Reset profile</button>
+				</span>
 				<span class="right">
 					<button type="button" class="ghost" onclick={onClose}>Cancel</button>
 					<button type="submit" class="primary">Save</button>
@@ -397,13 +426,16 @@
 		display: flex;
 		justify-content: space-between;
 		align-items: center;
+		flex-wrap: wrap;
 		gap: 0.5rem;
 		margin-top: 0.25rem;
 	}
 
+	.left,
 	.right {
 		display: flex;
 		gap: 0.5rem;
+		flex-wrap: wrap;
 	}
 
 	.ghost {

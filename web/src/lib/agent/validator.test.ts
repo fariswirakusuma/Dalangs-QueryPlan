@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { findCycle, longestChain, validateAgainst, validateContractSet, validateManifest, validateNetwork } from './validator';
+import {
+	findCycle,
+	longestChain,
+	validateAgainst,
+	validateContractSet,
+	validateManifest,
+	validateNetwork,
+	validatePeerNetwork
+} from './validator';
 import type { NetworkDefinition } from '#lib/contracts/network';
 import network from '../../../static/dalangs_network.json';
 import manifest from '../../../static/agent-manifest.json';
@@ -64,6 +72,59 @@ describe('validateNetwork', () => {
 		const def = clone();
 		def.sly_data.policy = 'allow_all';
 		expect(validateNetwork(def).join()).toContain('deny_by_default');
+	});
+});
+
+describe('validatePeerNetwork', () => {
+	it('accepts a Neuro SAN Portable Data Profile tools network', () => {
+		const neuroSanPeer = {
+			metadata: { description: 'Cross-site SQL index advisor' },
+			tools: [
+				{
+					name: 'advisor_front',
+					function: { description: 'Front SQL reviewer' },
+					instructions: 'Review the query_text and plan_summary read-only.',
+					tools: ['scan_checker']
+				},
+				{
+					name: 'scan_checker',
+					function: { description: 'Checks scan costs' },
+					instructions: 'Flag full table scans.'
+				}
+			]
+		};
+		const res = validatePeerNetwork(neuroSanPeer, 'advisor_front');
+		expect(res.problems).toEqual([]);
+		expect(res.frontAgent?.name).toBe('advisor_front');
+		expect(res.frontAgent?.agents).toEqual(['advisor_front', 'scan_checker']);
+	});
+
+	it('rejects a peer network with unresolved includes', () => {
+		const res = validatePeerNetwork({
+			includes: ['secret.hocon'],
+			tools: [{ name: 'front', instructions: 'Hello' }]
+		});
+		expect(res.problems.join()).toContain('includes must be empty');
+	});
+
+	it('rejects a peer network with a delegation cycle', () => {
+		const res = validatePeerNetwork({
+			tools: [
+				{ name: 'a', instructions: 'A', tools: ['b'] },
+				{ name: 'b', instructions: 'B', tools: ['a'] }
+			]
+		});
+		expect(res.problems.join()).toContain('delegation cycle');
+	});
+
+	it('rejects a peer network when declared front_agent is missing', () => {
+		const res = validatePeerNetwork(
+			{
+				tools: [{ name: 'other', instructions: 'Other' }]
+			},
+			'missing_front'
+		);
+		expect(res.problems.join()).toContain('front_agent missing_front is not declared');
 	});
 });
 

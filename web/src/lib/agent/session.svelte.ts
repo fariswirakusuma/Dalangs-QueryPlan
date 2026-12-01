@@ -57,6 +57,8 @@ export class PlaygroundSession {
 	running = $state(false);
 	/** Structured failure from the last run, with guidance for the visitor. */
 	error = $state<RunError | null>(null);
+	/** True when the last agentic run had no inference credential and used deterministic fallback. */
+	agenticFallback = $state(false);
 	/** Cross-checks between the published manifest and network; empty means pass. */
 	contractChecks = $state<string[]>([]);
 	contractOk = $derived(this.contractChecks.length === 0);
@@ -66,6 +68,7 @@ export class PlaygroundSession {
 	consentRequest = $state<ConsentRequest | null>(null);
 	rows = $state<{ definition: MetricDefinition; value: MetricValue | undefined }[]>([]);
 	unknownMetrics = $state<string[]>([]);
+	peerUrl = $state('');
 	peerResult = $state<PeerResult | null>(null);
 	mcpNote = $state('');
 	settings = $state<InferenceSettings>({ ...DEFAULT_SETTINGS });
@@ -81,24 +84,39 @@ export class PlaygroundSession {
 	#telemetry?: Telemetry;
 	#consent?: ConsentGate;
 	#runtime?: AgentRuntime;
+	#computeController: AbortController | null = null;
 
 	/**
 	 * Boots the worker on first use. The module is ~4 MB raw, so letting it race
 	 * the first paint costs seconds on a 3G connection: nothing touches it until
 	 * the visitor acts or the page has loaded.
 	 */
+	#getBridge(): WasmBridge {
+		if (!this.#bridge || this.#bridge.closed) {
+			this.#bridge?.terminate();
+			this.#bridge = new WasmBridge();
+			this.workerReady = false;
+			this.#bridgeReady = this.#bridge.ready().then(
+				() => {
+					this.workerReady = true;
+				},
+				() => {
+					this.workerReady = false;
+				}
+			);
+		}
+		return this.#bridge;
+	}
+
 	#ensureBridge(): Promise<WasmBridge> {
-		this.#bridge ??= new WasmBridge();
-		this.#bridgeReady ??= this.#bridge.ready().then(() => {
-			this.workerReady = true;
-		});
-		return this.#bridgeReady.then(() => this.#bridge as WasmBridge);
+		const bridge = this.#getBridge();
+		return (this.#bridgeReady ?? Promise.resolve()).then(() => bridge);
 	}
 
 	/** The agent runtime resolves the same client lazily; the type stays narrow. */
 	#actions: ActionClient = {
 		call: async <T>(method: string, params: unknown, signal?: AbortSignal) =>
-			(await this.#ensureBridge()).call<T>(method, params, signal)
+			this.#getBridge().call<T>(method, params, signal)
 	};
 
 	#warmBridge(): void {
@@ -234,7 +252,7 @@ export class PlaygroundSession {
 	/** Parses DDL/CSV inside the worker and adopts the result as the catalog. */
 	async parseCatalog(format: 'sql' | 'csv', content: string): Promise<string | null> {
 		try {
-			const bridge = await this.#ensureBridge();
+			const bridge = this.#getBridge();
 			const call = await bridge.call<Catalog>('parseCatalog', { format, content, table: 'imported' });
 			if (!call.result?.tables?.length) return 'no tables were parsed from that input';
 			this.catalog = call.result;
@@ -262,6 +280,7 @@ export class PlaygroundSession {
 		if (!this.#telemetry || this.running) return;
 		this.running = true;
 		this.error = null;
+		this.agenticFallback = false;
 		this.peerResult = null;
 		this.agentStatus = {};
 		this.#telemetry.reset();
@@ -269,15 +288,25 @@ export class PlaygroundSession {
 		const meter = new LongTaskMeter();
 		meter.start();
 		const started = performance.now();
+		const controller = new AbortController();
+		this.#computeController = controller;
 		try {
 			// $state.snapshot unwraps Svelte's reactive proxies: a proxy cannot be
 			// structured-cloned into the Web Worker.
-			const bridge = await this.#ensureBridge();
-			const spec = await bridge.call<unknown>('compileSql', { sql: this.sql, catalog: $state.snapshot(this.catalog) });
-			const call = await bridge.call<RunResult['plan']>('computePlan', {
-				catalog: $state.snapshot(this.catalog),
-				query: spec.result
-			});
+			const bridge = this.#getBridge();
+			const spec = await bridge.call<unknown>(
+				'compileSql',
+				{ sql: this.sql, catalog: $state.snapshot(this.catalog) },
+				controller.signal
+			);
+			const call = await bridge.call<RunResult['plan']>(
+				'computePlan',
+				{
+					catalog: $state.snapshot(this.catalog),
+					query: spec.result
+				},
+				controller.signal
+			);
 
 			this.#telemetry.record('wasm_exec_duration_ms', call.meta.wasm_exec_duration_ms);
 			this.#telemetry.record('wasm_linear_memory_pages', call.meta.wasm_linear_memory_pages);
@@ -301,11 +330,12 @@ export class PlaygroundSession {
 				trace: [],
 				metrics: { invocations: 0, toolCalls: 1, depth: 0, ms: performance.now() - started }
 			};
-		} catch (error) {
+		} catch (err) {
 			this.result = null;
-			this.error = toRunError(error);
-			this.#telemetry.record('operation_outcome_status', 'failed');
+			this.error = toRunError(err);
+			this.#telemetry.record('operation_outcome_status', this.error.kind === 'cancelled' ? 'cancelled' : 'failed');
 		} finally {
+			if (this.#computeController === controller) this.#computeController = null;
 			meter.stop(this.#telemetry);
 			this.#refreshMetrics();
 			this.running = false;
@@ -331,6 +361,7 @@ export class PlaygroundSession {
 		// the spec's default-router check requires.
 		this.running = true;
 		this.error = null;
+		this.agenticFallback = !this.hasInference;
 		this.peerResult = null;
 		this.agentStatus = {};
 		this.#telemetry.reset();
@@ -358,18 +389,28 @@ export class PlaygroundSession {
 	}
 
 	cancel(): void {
+		this.#computeController?.abort('cancelled by the visitor');
+		this.#computeController = null;
 		this.#runtime?.cancel();
 	}
 
 	async askPeer(): Promise<void> {
 		if (!this.#runtime || !this.result) return;
+		this.error = null;
 		this.peerResult = null;
-		this.peerResult = await this.#runtime.callPeer({
-			query: this.sql,
-			planSummary: this.result.summary.plan_summary,
-			preset: this.presetName
-		});
-		this.#refreshMetrics();
+		try {
+			this.peerResult = await this.#runtime.callPeer({
+				query: this.sql,
+				planSummary: this.result.summary.plan_summary,
+				preset: this.presetName,
+				peerUrl: this.peerUrl,
+				catalogStats: $state.snapshot(this.catalog)
+			});
+		} catch (error) {
+			this.error = toRunError(error);
+		} finally {
+			this.#refreshMetrics();
+		}
 	}
 
 	async discoverMcp(): Promise<void> {
@@ -404,7 +445,11 @@ export class PlaygroundSession {
 	}
 
 	#wipeKey = (): void => {
-		this.settings = { ...this.settings, byokKey: '' };
+		const clearedAgents: InferenceSettings['agents'] = {};
+		for (const [name, slot] of Object.entries(this.settings.agents ?? {})) {
+			clearedAgents[name] = { ...slot, key: '' };
+		}
+		this.settings = { ...this.settings, byokKey: '', agents: clearedAgents };
 	};
 
 	async #rebuildRuntime(): Promise<void> {

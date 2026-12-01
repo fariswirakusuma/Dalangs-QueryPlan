@@ -305,12 +305,15 @@
 						<SqlWorkbench
 							value={session.sql}
 							oninput={(value) => (session.sql = value)}
+							peerUrl={session.peerUrl}
+							onPeerUrlInput={(value) => (session.peerUrl = value)}
 							running={session.running}
 							canAsk={Boolean(session.result)}
 							error={session.error}
 							peer={session.peerResult}
 							mcpNote={session.mcpNote}
 							scenarios={session.scenarios}
+							agenticFallback={session.agenticFallback}
 							onCompute={() => session.computePlan()}
 							onRun={() => session.runAgentic()}
 							onCancel={() => session.cancel()}
@@ -328,6 +331,67 @@
 							{#if session.result}<span class="tag">{session.result.metrics.ms.toFixed(0)} ms</span>{/if}
 						</div>
 						<PlanDiffView result={session.result} />
+					</section>
+
+					<section class="panel">
+						<div class="panel-head">
+							<h2>Architectural Rationale &amp; Trade-Offs</h2>
+							{#if session.result}
+								<span class="tag" class:llm-tag={session.result.mode !== 'deterministic'} class:det-tag={session.result.mode === 'deterministic'}>
+									{session.result.mode === 'deterministic' ? 'Deterministic' : session.result.mode === 'mixed' ? 'Mixed' : 'LLM'}
+								</span>
+							{/if}
+						</div>
+						{#if session.result}
+							<div class="rationale">
+								<h3>Executive diagnosis</h3>
+								<p>{session.result.summary.executive_diagnosis}</p>
+
+								<h3>Index column-order reasoning</h3>
+								{#if session.result.projection.recommended_indexes.length > 0}
+									<ul>
+										{#each session.result.projection.recommended_indexes as idx}
+											{@const rec = idx as Record<string, unknown>}
+											<li>
+												<strong class="mono">{String(rec.name ?? 'index')}</strong>
+												on <span class="mono">{String(rec.table ?? '')}({Array.isArray(rec.columns) ? rec.columns.join(', ') : ''})</span>
+												{#if typeof rec.rationale === 'string' && rec.rationale}
+													<span class="muted"> — {rec.rationale}</span>
+												{/if}
+											</li>
+										{/each}
+									</ul>
+								{:else}
+									<p class="muted small">No index candidate recommended; existing access path retained.</p>
+								{/if}
+
+								<h3>Write-amplification trade-offs</h3>
+								<p>{session.result.projection.write_overhead_tradeoff}</p>
+								{#if session.result.summary.tradeoffs.length > 0}
+									<ul>
+										{#each session.result.summary.tradeoffs as t}
+											<li>{t}</li>
+										{/each}
+									</ul>
+								{/if}
+
+								{#if session.result.projection.query_rewrite_suggestion}
+									<h3>Query rewrite suggestion</h3>
+									<p>{session.result.projection.query_rewrite_suggestion}</p>
+								{/if}
+
+								{#if session.result.summary.verification_steps.length > 0}
+									<h3>Verification steps</h3>
+									<ul>
+										{#each session.result.summary.verification_steps as step}
+											<li>{step}</li>
+										{/each}
+									</ul>
+								{/if}
+							</div>
+						{:else}
+							<p class="muted small">Run the agentic optimizer to see diagnosis, index rationale, and trade-offs.</p>
+						{/if}
 					</section>
 
 					<section class="panel">
@@ -436,11 +500,12 @@
 	}
 
 	.page {
+		box-sizing: border-box;
 		width: 100%;
 		max-width: 1440px;
 		margin-inline: auto;
 		padding-inline: clamp(0.75rem, 2vw, 1.5rem);
-		padding-block: 1.25rem 2.5rem;
+		padding-block: 1.25rem 3rem;
 	}
 
 
@@ -583,6 +648,8 @@
 
 
 	.panel {
+		box-sizing: border-box;
+		width: 100%;
 		min-width: 0;
 		border: 1px solid var(--border-crisp);
 		border-radius: 8px;
@@ -967,6 +1034,14 @@
 		font-family: var(--mono);
 		font-size: 10.5px;
 	}
+
+	.rationale h3 { margin: 0.8rem 0 0.25rem; color: var(--text-muted); font-size: 11px; font-weight: 700; letter-spacing: 0.07em; text-transform: uppercase; }
+	.rationale h3:first-child { margin-top: 0; }
+	.rationale p { margin: 0; font-size: 12px; line-height: 1.5; }
+	.rationale ul { margin: 0.3rem 0 0; padding-left: 1.1rem; font-size: 12px; display: grid; gap: 0.2rem; }
+	.rationale li { overflow-wrap: anywhere; }
+	.llm-tag { color: #0F766E; background: #F0FDFA; border-color: #99F6E4; }
+	.det-tag { color: #475569; background: #F8FAFC; border-color: #CBD5E1; }
 
 	@media (max-width: 768px) {
 		.banner-actions {

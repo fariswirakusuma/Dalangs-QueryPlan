@@ -16,6 +16,7 @@ let coldBootMs = 0;
 function boot(): Promise<void> {
 	booted ??= (async () => {
 		const started = performance.now();
+		const v = typeof __WASM_BUILD_ID__ === 'string' && __WASM_BUILD_ID__ ? `?v=${encodeURIComponent(__WASM_BUILD_ID__)}` : '';
 		// wasm_exec.js is a classic script that only assigns to globalThis, so a
 		// dynamic import executes it safely inside a module worker.
 		//
@@ -23,13 +24,17 @@ function boot(): Promise<void> {
 		// and Vite's dev import-analysis rejects a literal import of a public file
 		// ("cannot import non-asset file /wasm_exec.js which is inside /public").
 		// A runtime URL keeps it out of static analysis in dev and in the build.
-		const execURL = `${self.location.origin}/wasm_exec.js`;
+		const execURL = `${self.location.origin}/wasm_exec.js${v}`;
 		// Both halves of the boot are fetched at once: the 17 KB shim must not
 		// delay the multi-megabyte module behind it.
-		const bytes = fetch('/dalangs_cost.wasm').then((response) => {
-			if (!response.ok) throw new Error(`dalangs_cost.wasm: HTTP ${response.status}`);
-			return response.arrayBuffer();
-		});
+		const ctl = new AbortController();
+		const fetchTimer = setTimeout(() => ctl.abort(), 15_000);
+		const bytes = fetch(`/dalangs_cost.wasm${v}`, { signal: ctl.signal })
+			.then((response) => {
+				if (!response.ok) throw new Error(`dalangs_cost.wasm: HTTP ${response.status}`);
+				return response.arrayBuffer();
+			})
+			.finally(() => clearTimeout(fetchTimer));
 		await import(/* @vite-ignore */ execURL);
 
 		const go = new Go();
@@ -66,8 +71,11 @@ scope.addEventListener('message', async (event: MessageEvent<WorkerRequest>) => 
 		const envelope = JSON.parse(globalThis.dalangsCall(JSON.stringify({ id, method, params: params ?? {} })));
 		// Go cannot measure the browser-side instantiation, so the worker injects
 		// its own measurement into the meta before posting.
-		if (envelope && envelope.meta) envelope.meta.wasm_cold_boot_ms = coldBootMs;
-		scope.postMessage(envelope);
+		if (envelope && typeof envelope === 'object') {
+			if (!envelope.id) envelope.id = id;
+			if (envelope.meta) envelope.meta.wasm_cold_boot_ms = coldBootMs;
+		}
+		scope.postMessage(envelope && typeof envelope === 'object' ? envelope : { id, error: 'malformed wasm response' });
 	} catch (error) {
 		scope.postMessage({ id, error: error instanceof Error ? error.message : String(error) });
 	}

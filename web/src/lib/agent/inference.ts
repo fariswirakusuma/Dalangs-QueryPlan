@@ -83,6 +83,35 @@ export class InferenceError extends Error {
 	}
 }
 
+/**
+ * Fail-closed transport guard for inference endpoints:
+ * - Same-origin relative paths (e.g. `/api/chat`) are allowed;
+ * - Absolute URLs must use `https:`, except `http://localhost` / `http://127.0.0.1` / `http://[::1]` for local dev;
+ * - Embedded URL credentials (`user:pass@host`) are always rejected.
+ */
+export function validateInferenceEndpoint(endpoint: string): void {
+	const trimmed = endpoint.trim();
+	if (trimmed === '') throw new InferenceError('inference endpoint must not be empty', 0);
+	if (trimmed.startsWith('/')) {
+		if (trimmed.startsWith('//')) throw new InferenceError('protocol-relative inference endpoints are not allowed', 0);
+		return;
+	}
+	let parsed: URL;
+	try {
+		parsed = new URL(trimmed);
+	} catch {
+		throw new InferenceError(`invalid inference endpoint URL: ${trimmed}`, 0);
+	}
+	if (parsed.username !== '' || parsed.password !== '') {
+		throw new InferenceError('inference endpoint URL must not embed credentials', 0);
+	}
+	if (parsed.protocol === 'https:') return;
+	const host = parsed.hostname.toLowerCase();
+	const local = host === 'localhost' || host === '127.0.0.1' || host === '[::1]' || host === '::1';
+	if (parsed.protocol === 'http:' && local) return;
+	throw new InferenceError('inference endpoint must use HTTPS (http is only allowed for localhost)', 0);
+}
+
 /** Splits a decoded SSE buffer into complete frames, returning the remainder. */
 export function splitSSE(buffer: string): { frames: string[]; rest: string } {
 	const normalised = buffer.replace(/\r\n/g, '\n');
@@ -119,6 +148,7 @@ export async function streamChat(
 	tools: ChatTool[],
 	options: { signal?: AbortSignal; onDelta?: (text: string) => void } = {}
 ): Promise<StreamResult> {
+	validateInferenceEndpoint(config.endpoint);
 	const headers: Record<string, string> = { 'Content-Type': 'application/json' };
 	if (config.mode === 'byok') {
 		if (!config.key) throw new InferenceError('BYOK mode needs a key in memory', 0);
