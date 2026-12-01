@@ -121,6 +121,10 @@
 					<label for="byok-model">Model</label>
 					<input id="byok-model" bind:value={form.byokModel} />
 				</div>
+				<p class="hint">
+					BYOK spends your own key, so any model id your provider accepts is allowed here — the proxy's
+					free-tier gate does not apply.
+				</p>
 				<div class="field">
 					<label for="byok-key">API key (memory only)</label>
 					<input id="byok-key" type="password" autocomplete="off" spellcheck="false" bind:value={form.byokKey} />
