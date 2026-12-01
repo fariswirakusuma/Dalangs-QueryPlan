@@ -109,6 +109,9 @@ var allowedRequestHeaders = map[string]bool{
 	"sec-fetch-dest":     true,
 	"sec-fetch-mode":     true,
 	"sec-fetch-site":     true,
+	"sec-gpc":            true,
+	"dnt":                true,
+	"priority":           true,
 	"user-agent":         true,
 	"x-dalangs-peer":     true,
 }
