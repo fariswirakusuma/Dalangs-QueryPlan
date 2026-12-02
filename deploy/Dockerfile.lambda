@@ -14,9 +14,11 @@ WORKDIR /src
 COPY backend/go.mod backend/go.sum ./
 RUN go mod download
 COPY backend/cmd/lambda ./cmd/lambda
-# Only the proxy enters the build context. The WebAssembly cost engine
-# (internal/catalog, cost, rpc, sqlparse) lives exclusively in the browser, so it
-# is not even present here to be compiled into the image by accident.
+# Only the proxy and its Lambda host enter the build context. The WebAssembly
+# cost engine (internal/catalog, cost, rpc, sqlparse) lives exclusively in the
+# browser, so it is not even present here to be compiled into the image.
+COPY backend/internal/lambdahost ./internal/lambdahost
+COPY backend/internal/middleware ./internal/middleware
 COPY backend/internal/proxy ./internal/proxy
 # lambda.norpc drops the go1.x RPC server; Function URL response streaming
 # (InvokeMode: RESPONSE_STREAM) only works on the provided runtime path.

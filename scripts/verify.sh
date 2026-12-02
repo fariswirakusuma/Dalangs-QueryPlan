@@ -39,11 +39,13 @@ if [ -f backend/go.mod ]; then
       continue
     fi
     if grep -qE '^COPY backend/internal/? ' "$dockerfile"; then
-      fail_one "$dockerfile copies the whole internal tree; only internal/proxy may enter the proxy image"
+      fail_one "$dockerfile copies the whole internal tree; only internal/proxy and internal/middleware may enter the proxy image"
     fi
-    if ! grep -qE '^COPY backend/internal/proxy ./internal/proxy$' "$dockerfile"; then
-      fail_one "$dockerfile must copy internal/proxy explicitly"
-    fi
+    for pkg in proxy middleware; do
+      if ! grep -qE "^COPY backend/internal/$pkg ./internal/$pkg$" "$dockerfile"; then
+        fail_one "$dockerfile must copy internal/$pkg explicitly"
+      fi
+    done
   done
   # One entrypoint per image: the local/compose image runs cmd/server, the
   # Lambda image runs cmd/lambda. Copying the other one is how the Lambda
@@ -52,6 +54,8 @@ if [ -f backend/go.mod ]; then
     fail_one "deploy/Dockerfile.backend must copy backend/cmd/server"
   grep -qE '^COPY backend/cmd/lambda ./cmd/lambda$' deploy/Dockerfile.lambda ||
     fail_one "deploy/Dockerfile.lambda must copy backend/cmd/lambda"
+  grep -qE '^COPY backend/internal/lambdahost ./internal/lambdahost$' deploy/Dockerfile.lambda ||
+    fail_one "deploy/Dockerfile.lambda must copy backend/internal/lambdahost"
   grep -qE '^RUN .*-tags lambda\.norpc' deploy/Dockerfile.lambda ||
     fail_one "deploy/Dockerfile.lambda must build with -tags lambda.norpc for response streaming"
   wasm_deps="$(cd backend && GOOS=js GOARCH=wasm go list -deps ./cmd/wasm)" || wasm_deps=""
