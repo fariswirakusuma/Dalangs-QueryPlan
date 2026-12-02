@@ -185,11 +185,14 @@
 										bind:value={form.agents[agent].endpoint}
 									/>
 								</div>
+								<div class="field">
+									<label for={`slot-model-${agent}`}>Model</label>
+									<input id={`slot-model-${agent}`} bind:value={form.agents[agent].model} />
+									{#if form.agents[agent].mode === 'router'}
+										<p class="hint">Free id only; empty uses the default model above.</p>
+									{/if}
+								</div>
 								{#if form.agents[agent].mode === 'byok'}
-									<div class="field">
-										<label for={`slot-model-${agent}`}>Model</label>
-										<input id={`slot-model-${agent}`} bind:value={form.agents[agent].model} />
-									</div>
 									<div class="field">
 										<label for={`slot-key-${agent}`}>API key (memory only)</label>
 										<input

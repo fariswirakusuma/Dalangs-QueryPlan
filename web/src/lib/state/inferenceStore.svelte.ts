@@ -77,7 +77,15 @@ export class InferenceStore {
 				if (slot.key.trim() === '') continue;
 				out[agent] = { mode: 'byok', endpoint: slot.endpoint, model: slot.model, key: slot.key };
 			} else {
-				out[agent] = { mode: 'router', endpoint: slot.endpoint || this.settings.routerEndpoint };
+				// An explicit router slot inherits the default model unless it
+				// names one; otherwise switching a slot to "router" would
+				// silently drop the model the visitor picked.
+				const model = slot.model.trim() || this.settings.routerModel.trim();
+				out[agent] = {
+					mode: 'router',
+					endpoint: slot.endpoint || this.settings.routerEndpoint,
+					...(model ? { model } : {})
+				};
 			}
 		}
 		return out;
