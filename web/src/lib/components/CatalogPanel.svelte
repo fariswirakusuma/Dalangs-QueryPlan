@@ -29,7 +29,11 @@
 	} = $props();
 </script>
 
-<Panel title="Catalog" tag={presetName || 'preset'}>
+<Panel
+	title="Catalog"
+	tag={presetName || 'preset'}
+	info="Table statistics and indexes the deterministic Wasm cost model reads; presets are static JSON."
+>
 	<CatalogEditor
 		{catalog}
 		{presets}

@@ -23,3 +23,15 @@ describe('agentConfig', () => {
 		});
 	});
 });
+
+describe('failedModels', () => {
+	it('disables a failed model until the picker is refreshed', () => {
+		const store = new InferenceStore();
+		store.markModelFailed('gemma:free', 'HTTP 429');
+		store.markModelFailed('', 'ignored');
+		expect(store.failedModels).toEqual({ 'gemma:free': 'HTTP 429' });
+
+		store.clearFailedModels();
+		expect(store.failedModels).toEqual({});
+	});
+});

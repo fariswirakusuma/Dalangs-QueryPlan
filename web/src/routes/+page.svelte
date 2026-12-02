@@ -131,6 +131,8 @@
 	<SettingsDialog
 		initial={session.settings}
 		agents={session.agentNames}
+		unavailable={session.failedModels}
+		onClearUnavailable={() => session.clearFailedModels()}
 		onSave={(next) => {
 			settingsOpen = false;
 			void session.saveSettings(next);

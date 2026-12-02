@@ -144,9 +144,10 @@ interface StreamDelta {
 
 /**
  * Hard ceiling for one model turn even when the provider keeps sending
- * keep-alive bytes: bounds a stream that never terminates.
+ * keep-alive bytes. Below the Lambda Function URL's 60 s timeout so the
+ * browser aborts with a readable reason instead of a truncated stream.
  */
-const MAX_TURN_MS = 120_000;
+const MAX_TURN_MS = 55_000;
 
 export async function streamChat(
 	config: InferenceConfig,

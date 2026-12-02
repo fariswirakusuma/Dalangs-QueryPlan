@@ -6,11 +6,15 @@
 	let {
 		initial,
 		agents,
+		unavailable = {},
+		onClearUnavailable,
 		onSave,
 		onClose
 	}: {
 		initial: InferenceSettings;
 		agents: string[];
+		unavailable?: Record<string, string>;
+		onClearUnavailable?: () => void;
 		onSave: (settings: InferenceSettings) => void;
 		onClose: () => void;
 	} = $props();
@@ -46,6 +50,12 @@
 	}
 
 	onMount(loadModels);
+
+	/** Refresh retries every model that failed earlier in this tab. */
+	function refreshModels() {
+		onClearUnavailable?.();
+		void loadModels();
+	}
 
 	// A saved id that is not in the fetched list must stay selectable, never
 	// silently reset to the first option.
@@ -123,15 +133,23 @@
 						<select id="router-model" bind:value={form.routerModel} disabled={loading && options.length === 0}>
 							<option value="">proxy default</option>
 							{#each options as model (model.id)}
-								<option value={model.id}>
-									{model.name} — {formatContext(model.contextLength)}
+								<option value={model.id} disabled={Boolean(unavailable[model.id])}>
+									{model.name} — {formatContext(model.contextLength)}{unavailable[model.id]
+										? ' · unavailable'
+										: ''}
 								</option>
 							{/each}
 						</select>
-						<button type="button" class="refresh" onclick={loadModels} disabled={loading}>
+						<button type="button" class="refresh" onclick={refreshModels} disabled={loading}>
 							{loading ? 'Loading…' : 'Refresh'}
 						</button>
 					</div>
+					{#if form.routerModel && unavailable[form.routerModel]}
+						<p class="hint warn">
+							Unavailable this session: {unavailable[form.routerModel].slice(0, 140)}. Pick another model,
+							use proxy default, or Refresh to retry.
+						</p>
+					{/if}
 					<p class="hint">
 						<span class="mono">{catalogNote}</span>. Only <code>:free</code> ids are listed and the proxy
 						refuses anything else with <code>400 free_tier_only</code>, so a paid model cannot be spent.
@@ -326,6 +344,11 @@
 		margin: 0;
 		color: var(--text-muted);
 		font-size: 12px;
+	}
+	.hint.warn {
+		color: var(--warn);
+		font-family: var(--mono);
+		font-size: 11.5px;
 	}
 
 	/* The security claim the visitor needs to see, not read. */

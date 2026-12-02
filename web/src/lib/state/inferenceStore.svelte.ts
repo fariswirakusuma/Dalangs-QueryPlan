@@ -30,6 +30,20 @@ export class InferenceStore {
 	settings = $state<InferenceSettings>({ ...DEFAULT_SETTINGS });
 	target = $state<InferenceTarget>('none');
 	agentSlotCount = $state(0);
+	/** Model ids that failed this session, with the reason the picker shows. */
+	failedModels = $state<Record<string, string>>({});
+
+	/** A 429/404 from one model must not be offered again in this tab. */
+	markModelFailed(model: string, reason: string): void {
+		const id = model.trim();
+		if (id === '') return;
+		this.failedModels = { ...this.failedModels, [id]: reason };
+	}
+
+	/** Explicit Refresh in the picker retries every model. */
+	clearFailedModels(): void {
+		this.failedModels = {};
+	}
 
 	/** Re-reads whether the router holds a key, and how many slots are set. */
 	async refresh(): Promise<void> {

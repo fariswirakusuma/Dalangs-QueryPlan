@@ -52,7 +52,11 @@
 			onLoadQuery={(index) => session.loadQuery(index)}
 		/>
 
-		<Panel title="Plan cost" tag={session.result ? `${session.result.metrics.ms.toFixed(0)} ms` : undefined}>
+		<Panel
+			title="Plan cost"
+			tag={session.result ? `${session.result.metrics.ms.toFixed(0)} ms` : undefined}
+			info="Deterministic Wasm estimate before and after the proposed indexes, including the chosen access path and page reads."
+		>
 			<PlanDiffView
 				result={session.result}
 				onApplyIndex={(index) => void session.applyRecommendedIndex(index)}

@@ -38,7 +38,11 @@
 	);
 </script>
 
-<Panel title="Agent loop" {tag}>
+<Panel
+	title="Agent loop"
+	{tag}
+	info="One card per agent: model or fallback mode, depth, tool calls, and the exact provider error when a step degrades."
+>
 	<AgentPipeline {agents} status={visibleStatus} />
 	{#if fallbackReason}
 		<p class="llm-error" role="status">

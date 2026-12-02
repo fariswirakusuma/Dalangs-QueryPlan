@@ -100,6 +100,12 @@ export class PlaygroundSession {
 	get hasInference(): boolean {
 		return this.inference.hasInference;
 	}
+	get failedModels(): Record<string, string> {
+		return this.inference.failedModels;
+	}
+	clearFailedModels(): void {
+		this.inference.clearFailedModels();
+	}
 
 	/**
 	 * Boots the worker on first use. The module is ~4 MB raw, so letting it race
@@ -370,24 +376,32 @@ export class PlaygroundSession {
 		const controller = new AbortController();
 		this.#computeController = controller;
 		try {
-			// The Wasm baseline is local and takes milliseconds: publishing it
-			// first means PLAN COST is filled even if a model call then hangs.
-			try {
-				this.result = await this.#computeBaseline(controller.signal);
-			} catch (error) {
-				if (controller.signal.aborted) throw error;
-				// A bad query fails here too; the agentic run reports the reason.
-			}
+			// The Wasm baseline and the model run are independent: the first
+			// turn gets the query, not the plan. Start both now and publish the
+			// baseline the moment it lands, so PLAN COST renders while the
+			// model is still streaming.
+			let finished = false;
+			const baseline = this.#computeBaseline(controller.signal)
+				.catch(() => null) // a bad query is reported by the run itself
+				.then((value) => {
+					if (value && !finished) this.result = value;
+				});
 
 			const result = await this.#runtime.run({
 				query: this.sql,
 				catalog: $state.snapshot(this.catalog),
 				preset: this.presetName
 			});
+			finished = true;
 			this.result = result;
 			// A provider that answered with an error is a fallback too, and the
 			// banner must say why instead of implying the model reasoned.
 			this.agenticFallback = !this.hasInference || Boolean(result.fallbackReason);
+			// A rate-limited or missing model must not stay selectable.
+			if (result.fallbackReason && /HTTP (404|429)\b/.test(result.fallbackReason)) {
+				this.inference.markModelFailed(this.inference.settings.routerModel, result.fallbackReason);
+			}
+			await baseline;
 		} catch (error) {
 			this.error = toRunError(error);
 			// Whatever was mid-flight is the one that failed.

@@ -50,7 +50,7 @@
 	} = $props();
 </script>
 
-<Panel title="Query" tag="select · joins · where">
+<Panel title="Query" tag="select · joins · where" info="SQL text and saved queries. Ctrl+Enter computes the plan in the Wasm worker; the agentic run uses the same SQL.">
 	<SqlWorkbench
 		{value}
 		{oninput}

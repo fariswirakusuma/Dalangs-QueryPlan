@@ -8,12 +8,20 @@
 	let { session }: { session: PlaygroundSession } = $props();
 </script>
 
-<Panel title="Wasm telemetry" tag="declared by telemetry.json · values as emitted">
+<Panel
+	title="Wasm telemetry"
+	tag="declared by telemetry.json · values as emitted"
+	info="Metrics emitted by the Go Wasm worker and the browser runtime for this run. n/a means the contract declares it but this run did not measure it."
+>
 	<TelemetryPanel rows={session.rows} unknown={session.unknownMetrics} />
 </Panel>
 
 <div class="audit">
-	<Panel as="article" title="sly_data">
+	<Panel
+		as="article"
+		title="sly_data"
+		info="Private context policy: which fields may cross to a peer or upstream. Deny-by-default; local_only never leaves this tab."
+	>
 		<p class="facts-line">policy <code>{session.network?.sly_data.policy}</code></p>
 		<table>
 			<thead>
@@ -31,7 +39,12 @@
 		</p>
 	</Panel>
 
-	<Panel as="article" title="Consent audit" tag={`${session.consentLog.length} decision(s)`}>
+	<Panel
+		as="article"
+		title="Consent audit"
+		tag={`${session.consentLog.length} decision(s)`}
+		info="Every explicit consent decision taken in this tab, newest first, with the target and wait time recorded in telemetry."
+	>
 		{#if session.consentLog.length === 0}
 			<p class="muted small">No consent decision has been taken in this tab.</p>
 		{:else}
