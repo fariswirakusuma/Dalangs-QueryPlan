@@ -1,4 +1,4 @@
-package main
+package lambdahost
 
 import (
 	"bytes"
@@ -30,16 +30,16 @@ func shimConfig(upstreamURL string) proxy.Config {
 	}
 }
 
-func newTestShim(t *testing.T, upstreamURL string) *shim {
+func newTestShim(t *testing.T, upstreamURL string) *host {
 	t.Helper()
 	return testShim(t, shimConfig(upstreamURL))
 }
 
-func testShim(t *testing.T, cfg proxy.Config) *shim {
+func testShim(t *testing.T, cfg proxy.Config) *host {
 	t.Helper()
-	s, err := newShim(cfg)
+	s, err := New(cfg)
 	if err != nil {
-		t.Fatalf("newShim: %v", err)
+		t.Fatalf("New: %v", err)
 	}
 	t.Cleanup(func() { _ = s.shutdown() })
 	return s
@@ -83,7 +83,7 @@ func readResponse(t *testing.T, resp *events.LambdaFunctionURLStreamingResponse)
 
 func TestHealthz(t *testing.T) {
 	s := newTestShim(t, "http://127.0.0.1:1/v1/chat/completions")
-	resp, err := s.handle(context.Background(), urlEvent(http.MethodGet, "/healthz", nil, ""))
+	resp, err := s.Handle(context.Background(), urlEvent(http.MethodGet, "/healthz", nil, ""))
 	if err != nil {
 		t.Fatalf("handle: %v", err)
 	}
@@ -98,7 +98,7 @@ func TestHealthz(t *testing.T) {
 // real request through the Function URL would answer 400 invalid_headers.
 func TestPlatformHeadersAreDropped(t *testing.T) {
 	s := newTestShim(t, "http://127.0.0.1:1/v1/chat/completions")
-	resp, err := s.handle(context.Background(), urlEvent(http.MethodGet, "/healthz", map[string]string{
+	resp, err := s.Handle(context.Background(), urlEvent(http.MethodGet, "/healthz", map[string]string{
 		"x-amzn-trace-id":   "Root=1-abc",
 		"x-forwarded-for":   "203.0.113.7",
 		"x-forwarded-proto": "https",
@@ -115,7 +115,7 @@ func TestPlatformHeadersAreDropped(t *testing.T) {
 
 func TestPreflightFromAllowedOrigin(t *testing.T) {
 	s := newTestShim(t, "http://127.0.0.1:1/v1/chat/completions")
-	resp, err := s.handle(context.Background(), urlEvent(http.MethodOptions, "/api/chat", map[string]string{
+	resp, err := s.Handle(context.Background(), urlEvent(http.MethodOptions, "/api/chat", map[string]string{
 		"origin":                         testOrigin,
 		"access-control-request-method":  "POST",
 		"access-control-request-headers": "content-type",
@@ -134,7 +134,7 @@ func TestPreflightFromAllowedOrigin(t *testing.T) {
 
 func TestForeignOriginFailsClosed(t *testing.T) {
 	s := newTestShim(t, "http://127.0.0.1:1/v1/chat/completions")
-	resp, err := s.handle(context.Background(), urlEvent(http.MethodGet, "/healthz", map[string]string{
+	resp, err := s.Handle(context.Background(), urlEvent(http.MethodGet, "/healthz", map[string]string{
 		"origin": "https://example.invalid",
 	}, ""))
 	if err != nil {
@@ -170,7 +170,7 @@ func TestChatStreamsFramesBeforeUpstreamFinishes(t *testing.T) {
 	t.Cleanup(upstream.Close)
 
 	s := newTestShim(t, upstream.URL)
-	resp, err := s.handle(context.Background(), urlEvent(http.MethodPost, "/api/chat", map[string]string{
+	resp, err := s.Handle(context.Background(), urlEvent(http.MethodPost, "/api/chat", map[string]string{
 		"origin":       testOrigin,
 		"content-type": "application/json",
 	}, `{"messages":[{"role":"user","content":"plan this"}]}`))
@@ -223,7 +223,7 @@ func TestRateLimitKeysOnForwardedSourceIP(t *testing.T) {
 	hit := func(sourceIP string) int {
 		event := urlEvent(http.MethodGet, "/healthz", map[string]string{"x-forwarded-for": "198.51.100.9"}, "")
 		event.RequestContext.HTTP.SourceIP = sourceIP
-		resp, err := s.handle(context.Background(), event)
+		resp, err := s.Handle(context.Background(), event)
 		if err != nil {
 			t.Fatalf("handle: %v", err)
 		}

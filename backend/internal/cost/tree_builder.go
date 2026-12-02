@@ -1,0 +1,137 @@
+package cost
+
+import (
+	"math"
+	"strings"
+
+	"github.com/fariswirakusuma/Dalangs-QueryPlan-Agentic/internal/catalog"
+)
+
+func SeqScan(t catalog.Table, sel float64) Node {
+	rows := float64(t.Rows) * sel
+	return Node{
+		Op:            "SeqScan",
+		Relation:      t.Name,
+		Table:         t.Name,
+		Rows:          rows,
+		EstimatedRows: rows,
+		Pages:         t.Pages(),
+		Cost:          t.Pages() + float64(t.Rows)*CPUPerRow,
+	}
+}
+
+func IndexScan(t catalog.Table, idx catalog.Index, sel float64) Node {
+	height := math.Log2(math.Max(t.Pages(), 2)) + 1
+	rows := float64(t.Rows) * sel
+	cost := height + float64(t.Rows)*sel*(RandomPageCost+CPUPerRow)
+	return Node{
+		Op:            "IndexScan",
+		Relation:      t.Name,
+		Table:         t.Name,
+		Index:         idx.Name,
+		IndexName:     idx.Name,
+		Rows:          rows,
+		EstimatedRows: rows,
+		Pages:         height,
+		Cost:          cost,
+	}
+}
+
+// BestScan returns the cheapest access path for one table. When column is set,
+// only indexes leading with that column are considered.
+
+// BestScan returns the cheapest access path for one table. When column is set,
+// only indexes leading with that column are considered.
+func BestScan(t catalog.Table, column string, sel float64) Node {
+	best := SeqScan(t, sel)
+	for _, idx := range t.Indexes {
+		if column != "" && (len(idx.Columns) == 0 || !strings.EqualFold(idx.Columns[0], column)) {
+			continue
+		}
+		if cand := IndexScan(t, idx, sel); cand.Cost < best.Cost {
+			best = cand
+		}
+	}
+	return best
+}
+
+// Join picks between a hash join and a tuple nested loop and sizes the output
+// with the caller's join selectivity. The fixed build penalty is what makes the
+// nested loop win on small inputs.
+
+// Join picks between a hash join and a tuple nested loop and sizes the output
+// with the caller's join selectivity. The fixed build penalty is what makes the
+// nested loop win on small inputs.
+func Join(left, right Node, joinSelectivity float64) Node {
+	sel := selectivity(joinSelectivity)
+	buildSide := math.Min(left.Rows, right.Rows)
+	hash := left.Cost + right.Cost + HashBuildPenalty + (left.Rows+right.Rows+buildSide)*CPUPerRow
+	nested := left.Cost + right.Cost + left.Rows*right.Rows*CPUPerRow
+
+	op, total := "HashJoin", hash
+	if nested < hash {
+		op, total = "NestedLoop", nested
+	}
+	rows := math.Max(left.Rows, right.Rows) * sel
+	return Node{
+		Op:            op,
+		Relation:      left.Relation + " ⋈ " + right.Relation,
+		Table:         left.Table,
+		Rows:          rows,
+		EstimatedRows: rows,
+		Pages:         left.Pages + right.Pages,
+		Cost:          total,
+		Children:      []Node{left, right},
+	}
+}
+
+// Compute folds the scans and joins left-deep: FROM first, then each join.
+
+func cloneNode(n Node) Node {
+	c := n
+	if len(n.Children) > 0 {
+		c.Children = make([]Node, len(n.Children))
+		for i, ch := range n.Children {
+			c.Children[i] = cloneNode(ch)
+		}
+	}
+	return c
+}
+
+func selfCost(n Node) float64 {
+	if len(n.Children) == 0 {
+		return n.Cost
+	}
+	sum := n.Cost
+	for _, ch := range n.Children {
+		sum -= ch.Cost
+	}
+	if sum < 0 {
+		return 0
+	}
+	return sum
+}
+
+func markBottleneck(n *Node) {
+	// Mark the highest self-cost node; ties prefer scans over joins.
+	var best *Node
+	var bestCost float64
+	var bestIsScan bool
+	var walk func(*Node)
+	walk = func(cur *Node) {
+		sc := selfCost(*cur)
+		isScan := cur.Op == "SeqScan" || cur.Op == "IndexScan" || cur.Op == "IndexOnlyScan"
+		if best == nil || sc > bestCost || (sc == bestCost && isScan && !bestIsScan) {
+			best = cur
+			bestCost = sc
+			bestIsScan = isScan
+		}
+		for i := range cur.Children {
+			walk(&cur.Children[i])
+		}
+	}
+	walk(n)
+	if best != nil {
+		best.IsBottleneck = true
+	}
+}

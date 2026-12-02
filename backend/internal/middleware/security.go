@@ -1,4 +1,6 @@
-package proxy
+// Package middleware holds the HTTP guards that wrap the proxy. Each file is
+// one guard: it knows about requests and origins, never about inference.
+package middleware
 
 import (
 	"strings"
@@ -7,11 +9,11 @@ import (
 	"github.com/gofiber/fiber/v2/middleware/cors"
 )
 
-// originGuard fails closed. A browser on an origin outside the allowlist gets a
+// OriginGuard fails closed. A browser on an origin outside the allowlist gets a
 // 403 before the limiter counts it and before any upstream credential is used.
 // Requests without an Origin header (curl, Lambda readiness probes) are not
 // browser requests and pass through.
-func originGuard(allowed []string) fiber.Handler {
+func OriginGuard(allowed []string) fiber.Handler {
 	permitted := make(map[string]bool, len(allowed))
 	for _, origin := range allowed {
 		permitted[strings.ToLower(origin)] = true
@@ -30,9 +32,9 @@ func originGuard(allowed []string) fiber.Handler {
 	}
 }
 
-// corsMiddleware answers the preflight for allowlisted origins only. It runs
-// after originGuard, so a foreign origin never reaches the CORS handler.
-func corsMiddleware(allowed []string) fiber.Handler {
+// CORS answers the preflight for allowlisted origins only. It runs after
+// OriginGuard, so a foreign origin never reaches the CORS handler.
+func CORS(allowed []string) fiber.Handler {
 	return cors.New(cors.Config{
 		AllowOrigins: strings.Join(allowed, ","),
 		AllowMethods: "GET,POST,OPTIONS",

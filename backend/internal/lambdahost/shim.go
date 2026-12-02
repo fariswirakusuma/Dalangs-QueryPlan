@@ -1,0 +1,101 @@
+// Package lambdahost hosts the stateless proxy on the Go Lambda runtime.
+//
+// It replays a Function URL event onto the Fiber app over a loopback socket, so
+// /api/chat keeps streaming SSE frames: fasthttp needs a real connection to
+// flush to, and the Lambda runtime reads that socket frame by frame. Buffering
+// the body (as an http.Handler adapter would) would break the stream.
+package lambdahost
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"fmt"
+	"log"
+	"net"
+	"net/http"
+	"time"
+
+	"github.com/aws/aws-lambda-go/events"
+
+	"github.com/fariswirakusuma/Dalangs-QueryPlan-Agentic/internal/proxy"
+)
+
+// framingHeaders belong to the HTTP client and the Lambda runtime, not to the
+// response we hand back: forwarding a stale Content-Length would truncate a
+// streamed body.
+var framingHeaders = map[string]bool{
+	"connection":        true,
+	"content-length":    true,
+	"keep-alive":        true,
+	"transfer-encoding": true,
+	"upgrade":           true,
+}
+
+type host struct {
+	base     string
+	client   *http.Client
+	shutdown func() error
+}
+
+// New starts the proxy on a loopback socket and returns the Lambda handler
+// that replays Function URL requests onto it. The socket is what makes the
+// response streaming honest: fasthttp needs a real connection to flush to.
+func New(cfg proxy.Config) (*host, error) {
+	app := proxy.New(cfg)
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return nil, fmt.Errorf("loopback listen: %w", err)
+	}
+	go func() {
+		if err := app.Listener(ln); err != nil {
+			log.Printf("dalangs-lambda: proxy stopped: %v", err)
+		}
+	}()
+	return &host{
+		base: "http://" + ln.Addr().String(),
+		// No overall Timeout: a completion may stream past any fixed budget.
+		client: &http.Client{
+			Transport: &http.Transport{MaxIdleConns: 4, IdleConnTimeout: 90 * time.Second},
+		},
+		shutdown: app.Shutdown,
+	}, nil
+}
+
+func (s *host) Handle(ctx context.Context, event *events.LambdaFunctionURLRequest) (*events.LambdaFunctionURLStreamingResponse, error) {
+	payload := []byte(event.Body)
+	if event.IsBase64Encoded {
+		decoded, err := base64.StdEncoding.DecodeString(event.Body)
+		if err != nil {
+			return reply(http.StatusBadRequest, `{"error":"invalid_body"}`), nil
+		}
+		payload = decoded
+	}
+
+	target := s.base + event.RawPath
+	if event.RawQueryString != "" {
+		target += "?" + event.RawQueryString
+	}
+	method := event.RequestContext.HTTP.Method
+	if method == "" {
+		method = http.MethodGet
+	}
+	req, err := http.NewRequestWithContext(ctx, method, target, bytes.NewReader(payload))
+	if err != nil {
+		return reply(http.StatusBadRequest, `{"error":"invalid_request"}`), nil
+	}
+	req.Header = proxy.InboundHeaders(event.Headers)
+	// AWS sets the source IP on the event, not in a header a client can choose.
+	// It becomes the rate-limit key; the proxy trusts it only over loopback.
+	if ip := event.RequestContext.HTTP.SourceIP; ip != "" {
+		req.Header.Set("X-Forwarded-For", ip)
+	}
+
+	resp, err := s.client.Do(req)
+	if err != nil {
+		// The browser gets a proxy fault it can show, not a Lambda error page.
+		log.Printf("dalangs-lambda: %s %s: %v", method, event.RawPath, err)
+		return reply(http.StatusBadGateway, `{"error":"proxy_unreachable"}`), nil
+	}
+	return stream(resp), nil
+}
