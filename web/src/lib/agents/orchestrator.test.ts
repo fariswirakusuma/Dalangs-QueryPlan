@@ -618,6 +618,26 @@ describe('catalog authority and inference fallback', () => {
 		expect(result.fallbackReason).toContain('HTTP 400 — invalid_body: messages[1].content is empty');
 	});
 
+	it('shows the provider rate-limit sentence instead of the JSON envelope', async () => {
+		const body = JSON.stringify({
+			error: {
+				message: 'Provider returned error',
+				code: 429,
+				metadata: {
+					raw: 'google/gemma-4-26b-a4b-it:free is temporarily rate-limited upstream. Please retry shortly.',
+					provider_name: 'Google AI Studio'
+				}
+			}
+		});
+		vi.stubGlobal('fetch', vi.fn(async () => new Response(body, { status: 429 })));
+
+		const { runtime } = harness({ inference: { mode: 'router', endpoint: '/api/chat' } });
+		const result = await runtime.run(hostInput);
+
+		expect(result.fallbackReason).toContain('temporarily rate-limited upstream');
+		expect(result.fallbackReason).not.toContain('metadata');
+	});
+
 	it('never forwards an empty assistant turn to the proxy', async () => {
 		const bodies: { messages: { role: string; content: string }[] }[] = [];
 		const emptyTurn = `data: ${JSON.stringify({ choices: [{ delta: {} }] })}\n\n`;

@@ -774,13 +774,25 @@ function describeInferenceFailure(error: unknown): string {
 	return error instanceof Error ? error.message : String(error);
 }
 
-/** The proxy answers `{error, hint}`; the card shows the reason, not the wrapper. */
+/** The provider answers `{error, hint}` or an OpenAI-style error envelope. */
 function providerDetail(detail: string): string {
 	try {
 		const parsed = JSON.parse(detail) as { error?: unknown; hint?: unknown };
-		const code = typeof parsed.error === 'string' ? parsed.error : '';
-		const hint = typeof parsed.hint === 'string' ? parsed.hint : '';
-		if (code || hint) return [code, hint].filter(Boolean).join(': ');
+		// The proxy's own shape: {error: "code", hint: "what to fix"}.
+		if (typeof parsed.error === 'string') {
+			const hint = typeof parsed.hint === 'string' ? parsed.hint : '';
+			return [parsed.error, hint].filter(Boolean).join(': ');
+		}
+		// A provider error: {error: {message, code, metadata: {raw}}}. The raw
+		// sentence is the actionable part; the rest is envelope noise that made
+		// a 429 fill the card with JSON.
+		if (parsed.error && typeof parsed.error === 'object') {
+			const inner = parsed.error as { message?: unknown; metadata?: { raw?: unknown } };
+			const raw = typeof inner.metadata?.raw === 'string' ? inner.metadata.raw : '';
+			const message = typeof inner.message === 'string' ? inner.message : '';
+			const text = (raw || message).trim();
+			if (text !== '') return text.length <= 240 ? text : `${text.slice(0, 239).trimEnd()}…`;
+		}
 	} catch {
 		// plain-text provider body
 	}
