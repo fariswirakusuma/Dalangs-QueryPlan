@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { formatDuration } from '#lib/format';
+
 	let {
 		agents,
 		status,
@@ -34,7 +36,7 @@
 				<span class="name">
 					{agent}
 					{#if seconds !== null}
-						<span class="elapsed">{Math.round(seconds)}s</span>
+						<span class="elapsed">{formatDuration(seconds * 1000)}</span>
 					{/if}
 				</span>
 				{#if models[agent]}

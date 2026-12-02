@@ -119,7 +119,7 @@ export class PlaygroundSession {
 			const step = byAgent.get(name);
 			if (step) {
 				out[name] = step.provider
-					? `${step.mode === 'inference' ? 'LLM SSE' : 'fallback'} · ${step.model ?? step.requestedModel ?? 'unknown'}`
+					? `${step.mode === 'inference' ? 'LLM SSE' : 'fallback'} · ${step.model ?? step.requestedModel ?? 'proxy default'}`
 					: 'local Wasm';
 				continue;
 			}

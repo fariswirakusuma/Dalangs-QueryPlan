@@ -1,5 +1,6 @@
 <script lang="ts">
 	import type { TraceStep } from '#lib/agents/orchestrator';
+import { formatDuration } from '#lib/format';
 
 	let { trace }: { trace: TraceStep[] } = $props();
 
@@ -84,7 +85,7 @@
 							{label(step.mode)}
 						</span>
 						<span class="tag">depth {step.depth}</span>
-						<span class="tag num">{step.ms.toFixed(1)} ms</span>
+						<span class="tag num">{formatDuration(step.ms)}</span>
 					</span>
 				</div>
 

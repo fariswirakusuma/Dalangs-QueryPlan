@@ -1,5 +1,6 @@
 <script lang="ts">
 	import type { MetricDefinition, MetricValue } from '#lib/types/telemetry';
+import { formatDuration } from '#lib/format';
 
 	let {
 		rows,
@@ -74,7 +75,7 @@
 		};
 	});
 
-	const fmtMs = (n: number) => `${n.toFixed(1)} ms`;
+	const fmtMs = (n: number) => formatDuration(n);
 	const fmtMb = (n: number) => `${(n / (1024 * 1024)).toFixed(1)} MB`;
 
 	// One plain-English line for the metrics a reviewer is most likely to scan.

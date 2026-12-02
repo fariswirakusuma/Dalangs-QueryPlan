@@ -2,6 +2,7 @@
 	// The optimization workspace: catalog and query on the left, the plan,
 	// rationale and agent loop on the right. All state lives in the session.
 	import type { PlaygroundSession } from '#lib/agents/session.svelte';
+	import { formatDuration } from '#lib/format';
 	import AgentLoopTimeline from './AgentLoopTimeline.svelte';
 	import CatalogPanel from './CatalogPanel.svelte';
 	import Panel from './Panel.svelte';
@@ -52,7 +53,7 @@
 
 		<Panel
 			title="Plan cost"
-			tag={session.result ? `${session.result.metrics.ms.toFixed(0)} ms` : undefined}
+			tag={session.result ? formatDuration(session.result.metrics.ms) : undefined}
 			info="Deterministic Wasm estimate before and after the proposed indexes, including the chosen access path and page reads."
 		>
 			<PlanDiffView
