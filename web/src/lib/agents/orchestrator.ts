@@ -485,10 +485,19 @@ export class AgentRuntime {
 			// A previous agent already proved the provider is down: do not spend
 			// another deadline on this turn.
 			if (ctx.modelUnavailable) throw new InferenceError(ctx.modelUnavailable, 0);
-			const result = await streamChat(slot, messages, tools, {
-				signal: ctx.signal,
-				timeoutMs: INFERENCE_TIMEOUT_MS
-			});
+			const turnStarted = performance.now();
+			let result: StreamResult;
+			try {
+				result = await streamChat(slot, messages, tools, {
+					signal: ctx.signal,
+					timeoutMs: INFERENCE_TIMEOUT_MS
+				});
+			} catch (error) {
+				// The visitor still waited on the model, so the time belongs to
+				// LLM inference, not to orchestration overhead.
+				if (error instanceof InferenceError) this.#recordLlmFailure(ctx, performance.now() - turnStarted);
+				throw error;
+			}
 			this.#recordLlm(ctx, result);
 			// A 200 with no SSE frames is a broken stream, not an empty answer:
 			// without this the loop retries until max_turns and hides the cause.
@@ -523,6 +532,16 @@ export class AgentRuntime {
 	 * One model turn's streaming numbers, summed across turns so a multi-turn
 	 * agent reports the whole call rather than only its last round trip.
 	 */
+	/** A failed turn still spent the visitor's time waiting on the model. */
+	#recordLlmFailure(ctx: RunContext, elapsedMs: number): void {
+		const llm = ctx.llm ?? { ttftMs: 0, streamMs: 0, chunks: 0, bytes: 0 };
+		llm.streamMs += Math.max(0, elapsedMs);
+		ctx.llm = llm;
+		this.#metrics.record('llm_stream_duration_ms', llm.streamMs);
+		this.#metrics.record('proxy_sse_chunks', llm.chunks);
+		this.#metrics.record('proxy_bytes_transferred', llm.bytes);
+	}
+
 	#recordLlm(ctx: RunContext, result: StreamResult): void {
 		const first = ctx.llm === undefined;
 		const llm = ctx.llm ?? { ttftMs: result.ttftMs, streamMs: 0, chunks: 0, bytes: 0 };

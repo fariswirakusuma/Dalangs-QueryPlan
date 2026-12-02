@@ -46,7 +46,9 @@ Globals:
   Function:
     # 256 MB is the same ceiling the local compose file applies (~0.14 vCPU).
     MemorySize: 256
-    Timeout: 60
+    # Must stay above MAX_TURN_MS (120 s) in the browser, or Lambda truncates
+    # a stream the client was still reading.
+    Timeout: 120
     ReservedConcurrentExecutions: 3
     Architectures:
       - x86_64

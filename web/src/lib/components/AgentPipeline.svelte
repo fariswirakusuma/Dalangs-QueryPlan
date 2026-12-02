@@ -1,15 +1,37 @@
 <script lang="ts">
 	let {
 		agents,
-		status
-	}: { agents: string[]; status: Record<string, 'active' | 'done' | 'failed'> } = $props();
+		status,
+		startedAt = {}
+	}: {
+		agents: string[];
+		status: Record<string, 'active' | 'done' | 'failed'>;
+		startedAt?: Record<string, number>;
+	} = $props();
+
+	// A model turn can stream for a minute; show that it is still moving.
+	let now = $state(0);
+	$effect(() => {
+		if (!Object.values(status).includes('active')) return;
+		now = performance.now();
+		const timer = setInterval(() => (now = performance.now()), 1000);
+		return () => clearInterval(timer);
+	});
+	const elapsed = (agent: string): number | null => {
+		const since = startedAt[agent];
+		return since === undefined ? null : Math.max(0, (now - since) / 1000);
+	};
 </script>
 
 <ol class="pipeline" aria-label="Agent pipeline">
 	{#each agents as agent, index (agent)}
+		{@const seconds = status[agent] === 'active' ? elapsed(agent) : null}
 		<li class="node" data-status={status[agent] ?? 'pending'}>
 			<span class="dot" aria-hidden="true"></span>
 			<span class="name">{agent}</span>
+			{#if seconds !== null}
+				<span class="elapsed">{Math.round(seconds)}s</span>
+			{/if}
 			{#if index < agents.length - 1}
 				<span class="edge" aria-hidden="true">→</span>
 			{/if}
@@ -59,6 +81,13 @@
 	.edge {
 		color: var(--border-strong);
 		font-size: 11px;
+	}
+
+	.elapsed {
+		color: var(--accent-hover);
+		font-family: var(--mono);
+		font-size: 10.5px;
+		font-variant-numeric: tabular-nums;
 	}
 
 	/* Active: pulse the dot, tint the pill. Never a jump. */

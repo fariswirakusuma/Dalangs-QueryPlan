@@ -42,7 +42,9 @@
 	const latency = $derived.by(() => {
 		const wasm = num('wasm_exec_duration_ms');
 		const bridge = num('js_wasm_bridge_overhead_ms');
-		const llm = num('llm_ttft_ms') + num('llm_stream_duration_ms');
+		// stream_duration already includes TTFT, so adding ttft would double-count.
+		// A turn that ended in a timeout is attributed here too (see the agent loop).
+		const llm = num('llm_stream_duration_ms');
 		const totalAgent = num('agent_loop_total_ms');
 		const orch = Math.max(0, totalAgent - wasm - bridge - llm);
 		const total = Math.max(wasm + bridge + llm + orch, 0.001);

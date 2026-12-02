@@ -61,7 +61,7 @@ test('computes the plan in the worker and projects a missing index', async ({ pa
 test('runs the agentic optimizer with 3 agents and shows rationale', async ({ page }) => {
 	// A real provider is slower than the deterministic path; the default 15s
 	// expect timeout is for local Wasm, not for three model turns. A slow free
-	// model can spend a full 55s turn cap and still finish the run.
+	// model can spend a full 120s turn cap and still finish the run.
 	test.setTimeout(360_000);
 	await ready(page);
 	await page.getByRole('button', { name: 'Run Agentic Optimizer' }).click();

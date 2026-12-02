@@ -59,6 +59,8 @@ export class PlaygroundSession {
 
 	/** Per-agent pipeline state for the progress indicator. */
 	agentStatus = $state<Record<string, 'active' | 'done' | 'failed'>>({});
+	/** Monotonic start time of the agent that is currently streaming. */
+	agentStartedAt = $state<Record<string, number>>({});
 	agentNames = $derived(this.network?.agents.map((agent) => agent.name) ?? []);
 
 	#bridge?: WasmBridge;
@@ -278,6 +280,7 @@ export class PlaygroundSession {
 		this.agenticFallback = false;
 		this.peerResult = null;
 		this.agentStatus = {};
+		this.agentStartedAt = {};
 		this.#telemetry.reset();
 
 		const meter = new LongTaskMeter();
@@ -368,6 +371,7 @@ export class PlaygroundSession {
 		this.agenticFallback = !this.hasInference;
 		this.peerResult = null;
 		this.agentStatus = {};
+		this.agentStartedAt = {};
 		this.result = null;
 		this.#telemetry.reset();
 
@@ -537,6 +541,12 @@ export class PlaygroundSession {
 			peerFallback: peer ? `/peers/${peer.id}/agent-manifest.json` : undefined,
 			onProgress: ({ agent, status }) => {
 				this.agentStatus = { ...this.agentStatus, [agent]: status };
+				// A live clock on the active pill: a 60s model turn must not look
+				// like a frozen UI.
+				const startedAt = { ...this.agentStartedAt };
+				if (status === 'active') startedAt[agent] = performance.now();
+				else delete startedAt[agent];
+				this.agentStartedAt = startedAt;
 			}
 		});
 	}

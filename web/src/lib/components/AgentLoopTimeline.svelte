@@ -9,6 +9,7 @@
 	let {
 		agents,
 		status,
+		startedAt = {},
 		trace,
 		invocations,
 		toolCalls,
@@ -17,6 +18,7 @@
 	}: {
 		agents: string[];
 		status: Record<string, 'active' | 'done' | 'failed'>;
+		startedAt?: Record<string, number>;
 		trace: TraceStep[];
 		invocations: number;
 		toolCalls: number;
@@ -43,7 +45,7 @@
 	{tag}
 	info="One card per agent: model or fallback mode, depth, tool calls, and the exact provider error when a step degrades."
 >
-	<AgentPipeline {agents} status={visibleStatus} />
+	<AgentPipeline {agents} status={visibleStatus} {startedAt} />
 	{#if fallbackReason}
 		<p class="llm-error" role="status">
 			<strong>Deterministic Fallback (LLM error: {fallbackReason})</strong> — the failed step ran from the local Wasm
