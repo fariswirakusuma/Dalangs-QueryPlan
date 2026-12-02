@@ -76,6 +76,11 @@ export interface PlanNode {
 	rows: number;
 	pages: number;
 	cost: number;
+	children?: PlanNode[];
+	isBottleneck?: boolean;
+	table?: string;
+	indexName?: string;
+	estimatedRows?: number;
 }
 
 export interface PlanTree {
@@ -90,6 +95,20 @@ export interface PlanSpec {
 	joins?: { table: string; column?: string; selectivity?: number }[];
 }
 
+export interface PlanCandidate {
+	ddl: string;
+	projectedCost: number;
+	costReductionPct: number;
+	estimatedSizeKb: number;
+	writeOverheadPct: number;
+	index: CatalogIndex;
+}
+
+export interface PlanTreeResult {
+	baseline: PlanNode;
+	projected: PlanNode;
+}
+
 export interface PlanResult {
 	before: PlanTree;
 	after: PlanTree;
@@ -97,4 +116,6 @@ export interface PlanResult {
 	recommended: CatalogIndex[] | null;
 	exportSql: string;
 	spec: PlanSpec;
+	planTree?: PlanTreeResult;
+	candidates?: PlanCandidate[];
 }

@@ -344,7 +344,7 @@
 							<h2>Plan cost</h2>
 							{#if session.result}<span class="tag">{session.result.metrics.ms.toFixed(0)} ms</span>{/if}
 						</div>
-						<PlanDiffView result={session.result} />
+						<PlanDiffView result={session.result} onApplyIndex={(index) => void session.applyRecommendedIndex(index)} />
 					</section>
 
 					{#if session.result && session.result.trace.length > 0}
@@ -394,6 +394,18 @@
 									<p>{session.result.projection.query_rewrite_suggestion}</p>
 								{/if}
 
+								{#if session.result.summary.accepted_candidates?.length || session.result.summary.rejected_candidates?.length}
+									<h3>Candidate verification (Wasm-scored)</h3>
+									<ul>
+										{#each (session.result.summary.accepted_candidates ?? []) as c}
+											<li><strong>Accepted</strong> — {String((c.index as any)?.name ?? c.ddl ?? 'candidate')}: {String(c.reason ?? '')}</li>
+										{/each}
+										{#each (session.result.summary.rejected_candidates ?? []) as c}
+											<li><strong>Rejected</strong> — {String((c.index as any)?.name ?? c.ddl ?? 'candidate')}: {String(c.reason ?? '')}</li>
+										{/each}
+									</ul>
+								{/if}
+
 								{#if verifySteps.length > 0}
 									<h3>Verification steps</h3>
 									<ul>
@@ -401,6 +413,13 @@
 											<li>{step}</li>
 										{/each}
 									</ul>
+								{/if}
+
+								{#if session.result.summary.dba_audit_required}
+									<div class="dba-audit" role="note">
+										<p><strong>DBA audit recommended:</strong> {session.result.summary.dba_audit_reason}</p>
+										<button class="secondary dba-btn" onclick={() => void session.askPeer()}>Ask DBA Policy Peer</button>
+									</div>
 								{/if}
 							</div>
 						</section>
@@ -1049,6 +1068,9 @@
 
 	.rationale h3 { margin: 0.8rem 0 0.25rem; color: var(--text-muted); font-size: 11px; font-weight: 700; letter-spacing: 0.07em; text-transform: uppercase; }
 	.rationale h3:first-child { margin-top: 0; }
+	.dba-audit { margin-top: 0.85rem; padding: 0.65rem 0.75rem; border: 1px solid #f59e0b; border-radius: 8px; background: #fffbeb; }
+	.dba-audit p { margin: 0 0 0.5rem; font-size: 12.5px; }
+	.dba-btn { font-size: 12px; padding: 0.35rem 0.6rem; }
 	.rationale p { margin: 0; font-size: 12px; line-height: 1.5; }
 	.rationale ul { margin: 0.3rem 0 0; padding-left: 1.1rem; font-size: 12px; display: grid; gap: 0.2rem; }
 	.rationale li { overflow-wrap: anywhere; }

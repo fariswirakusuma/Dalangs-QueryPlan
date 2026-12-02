@@ -232,6 +232,15 @@ export class PlaygroundSession {
 		this.presetName = 'custom';
 	}
 
+	/** Applies a recommended index to the catalog and recomputes the Wasm plan. */
+	async applyRecommendedIndex(index: CatalogIndex): Promise<void> {
+		const table = index.table ?? this.result?.plan.spec.table ?? this.catalog.tables[0]?.name;
+		if (!table) return;
+		const exists = this.catalog.tables.some((t) => t.name === table && (t.indexes ?? []).some((i) => i.name === index.name));
+		if (!exists) this.addIndex(table, { name: index.name, table, columns: index.columns, unique: index.unique });
+		await this.computePlan();
+	}
+
 	/** Saves the current editor contents as a named scenario. */
 	saveQuery(label?: string): void {
 		const sql = this.sql.trim();

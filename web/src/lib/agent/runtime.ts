@@ -98,6 +98,7 @@ export interface ProjectionResult {
 	export_sql: string;
 	write_overhead_tradeoff: string;
 	query_rewrite_suggestion?: string;
+	candidates_evaluated?: Array<Record<string, unknown>>;
 }
 
 export interface OrchestratorResult {
@@ -107,6 +108,10 @@ export interface OrchestratorResult {
 	executive_diagnosis: string;
 	tradeoffs: string[];
 	verification_steps: string[];
+	dba_audit_required?: boolean;
+	dba_audit_reason?: string;
+	accepted_candidates?: Array<Record<string, unknown>>;
+	rejected_candidates?: Array<Record<string, unknown>>;
 }
 
 export interface RunResult {
@@ -902,11 +907,21 @@ export class AgentRuntime {
 			const key = `${idx.table}|${idx.columns.join(',')}`;
 			return { ...idx, rationale: rationaleByKey.get(key) ?? `Covers ${idx.columns.join(', ')} for the scored predicate/join path.` };
 		});
+		const rescoredProjection = projectIndexes(scored);
+		// preserve any LLM rationale on accepted recs
+		if (Array.isArray(rescoredProjection.recommended_indexes)) {
+			rescoredProjection.recommended_indexes = rescoredProjection.recommended_indexes.map((idx) => {
+				const key = `${String(idx.table ?? '')}|${(Array.isArray(idx.columns) ? idx.columns : []).map(String).join(',')}`;
+				const r = rationaleByKey.get(key);
+				return r ? { ...idx, rationale: r } : idx;
+			});
+		}
 		return {
 			plan: scored,
 			projection: {
 				...projection,
-				recommended_indexes: recommended,
+				...rescoredProjection,
+				recommended_indexes: rescoredProjection.recommended_indexes,
 				delta_percent: Number(scored.deltaPercent.toFixed(2)),
 				export_sql: scored.exportSql ?? ''
 			}
@@ -925,15 +940,24 @@ export class AgentRuntime {
 		const uniq = (arr: string[]): string[] => [...new Set(arr.map((s) => s.trim()).filter(Boolean))];
 		const asStringArray = (v: unknown): string[] =>
 			uniq(Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
+		const asObjArray = (v: unknown): Array<Record<string, unknown>> =>
+			Array.isArray(v) ? v.filter((x): x is Record<string, unknown> => !!x && typeof x === 'object' && !Array.isArray(x)) : [];
 		const tradeoffs = asStringArray(out.tradeoffs);
 		const steps = asStringArray(out.verification_steps);
+		const accepted = asObjArray(out.accepted_candidates);
+		const rejected = asObjArray(out.rejected_candidates);
+		const dbaRequired = out.dba_audit_required === true || base.dba_audit_required === true;
+		const dbaReason = (typeof out.dba_audit_reason === 'string' && out.dba_audit_reason) ? out.dba_audit_reason : base.dba_audit_reason;
 		return {
 			plan_summary: typeof out.plan_summary === 'string' && out.plan_summary ? out.plan_summary : base.plan_summary,
 			recommendations: asStringArray(out.recommendations).length > 0 ? asStringArray(out.recommendations) : base.recommendations,
 			export_sql: projection.export_sql ?? base.export_sql,
 			executive_diagnosis: typeof out.executive_diagnosis === 'string' && out.executive_diagnosis ? out.executive_diagnosis : base.executive_diagnosis,
 			tradeoffs: tradeoffs.length > 0 ? tradeoffs : base.tradeoffs,
-			verification_steps: steps.length > 0 ? steps : base.verification_steps
+			verification_steps: steps.length > 0 ? steps : base.verification_steps,
+			...(dbaRequired ? { dba_audit_required: true, dba_audit_reason: dbaReason } : {}),
+			accepted_candidates: accepted.length > 0 ? accepted : base.accepted_candidates,
+			rejected_candidates: rejected.length > 0 ? rejected : base.rejected_candidates
 		};
 	}
 
@@ -1041,20 +1065,49 @@ export function detectBottleneck(plan: PlanResult): BottleneckResult {
 }
 
 export function projectIndexes(plan: PlanResult): ProjectionResult {
-	const recs = (plan.recommended ?? []).map((idx) => ({
+	const candidates = plan.candidates ?? [];
+	const evaluated = candidates.map((c) => {
+		const rejected = c.costReductionPct < 5 || c.writeOverheadPct > 15;
+		return {
+			ddl: c.ddl,
+			status: rejected ? 'Rejected' : 'Accepted',
+			reason: rejected
+				? (c.writeOverheadPct > 15
+					? `High write penalty (+${c.writeOverheadPct.toFixed(1)}%) outweighs benefit.`
+					: `Minimal read gain (${c.costReductionPct.toFixed(1)}%); not worth index maintenance.`)
+				: `Read gain ${c.costReductionPct.toFixed(1)}% with acceptable write penalty (+${c.writeOverheadPct.toFixed(1)}%).`,
+			projectedCost: c.projectedCost,
+			costReductionPct: c.costReductionPct,
+			estimatedSizeKb: c.estimatedSizeKb,
+			writeOverheadPct: c.writeOverheadPct,
+			index: c.index
+		};
+	});
+	const accepted = evaluated.filter((c) => c.status === 'Accepted');
+	const recs = (accepted.length > 0 ? accepted : evaluated.filter((c) => c.status !== 'Rejected')).map((c) => {
+		const idx = c.index as { name: string; table: string; columns: string[]; unique?: boolean };
+		return {
+			...idx,
+			rationale: `Columns ordered for the observed filter/join predicate on ${idx.table} (${idx.columns.join(', ')}); ${c.reason}`
+		};
+	});
+	// Fallback to legacy recommended when no candidates were produced.
+	const legacy = (plan.recommended ?? []).map((idx) => ({
 		...idx,
 		rationale:
 			(idx as { rationale?: string }).rationale ??
 			`Columns ordered for the observed filter/join predicate on ${idx.table} (${idx.columns.join(', ')}).`
 	}));
+	const finalRecs = recs.length > 0 ? recs : legacy;
 	const projection: ProjectionResult = {
-		recommended_indexes: recs,
+		recommended_indexes: finalRecs,
 		delta_percent: Number(plan.deltaPercent.toFixed(2)),
 		export_sql: plan.exportSql ?? '',
 		write_overhead_tradeoff:
-			recs.length > 0
+			finalRecs.length > 0
 				? `Each added index increases INSERT/UPDATE/DELETE maintenance on ${plan.spec.table}; keep only indexes justified by read-cost reduction.`
-				: 'No index change recommended; write overhead unchanged.'
+				: 'No index change recommended; write overhead unchanged.',
+		candidates_evaluated: evaluated
 	};
 	return projection;
 }
@@ -1066,14 +1119,34 @@ export function composeSummary(
 ): OrchestratorResult {
 	const detected = bottleneck as Partial<BottleneckResult>;
 	const projected = projection as Partial<ProjectionResult>;
+	const evaluated = (projected.candidates_evaluated ?? []) as Array<Record<string, unknown>>;
+	const accepted = evaluated.filter((c) => c.status === 'Accepted');
+	const rejected = evaluated.filter((c) => c.status === 'Rejected');
 	const recommendations: string[] = [];
 	if (detected.detail) recommendations.push(`Bottleneck (${detected.bottleneck ?? 'unknown'}): ${detected.detail}`);
-	if ((projected.recommended_indexes?.length ?? 0) > 0) {
+	if (accepted.length > 0) {
+		recommendations.push(`Accepted ${accepted.length} candidate(s) after Wasm cost verification.`);
+	}
+	if (rejected.length > 0) {
+		recommendations.push(`Rejected ${rejected.length} candidate(s) due to write penalty/minimal gain.`);
+	}
+	if ((projected.recommended_indexes?.length ?? 0) > 0 && accepted.length === 0) {
 		recommendations.push(
 			`Apply ${projected.recommended_indexes!.length} index candidate(s) for a ${(projected.delta_percent ?? 0).toFixed(1)}% estimated cost reduction.`
 		);
 	}
 	if (projected.write_overhead_tradeoff) recommendations.push(`Write trade-off: ${projected.write_overhead_tradeoff}`);
+
+	const dbaHits = evaluated.filter((c) => {
+		const sizeKb = Number(c.estimatedSizeKb ?? 0);
+		const write = Number(c.writeOverheadPct ?? 0);
+		return c.status === 'Accepted' && (sizeKb > 200 * 1024 || write > 15);
+	});
+	const dba_audit_required = dbaHits.length > 0;
+	const dba_audit_reason = dba_audit_required
+		? `Accepted candidate exceeds DBA threshold: ${dbaHits.map((c) => `${String((c.index as any)?.name ?? 'index')} (${(Number(c.estimatedSizeKb ?? 0) / 1024).toFixed(1)} MB, +${Number(c.writeOverheadPct ?? 0).toFixed(1)}% write)`).join('; ')}.`
+		: undefined;
+
 	return {
 		plan_summary: `${plan.before.root.op} on ${plan.spec.table} (${plan.before.total.toFixed(0)}) → ${plan.after.root.op} (${plan.after.total.toFixed(0)}).`,
 		recommendations,
@@ -1086,7 +1159,10 @@ export function composeSummary(
 			`Run EXPLAIN (ANALYZE, BUFFERS) on the target query before and after applying DDL.`,
 			`Validate index impact on representative write workload (INSERT/UPDATE/DELETE throughput).`,
 			`Confirm row estimates and selectivity against production statistics.`
-		]
+		],
+		...(dba_audit_required ? { dba_audit_required, dba_audit_reason } : {}),
+		accepted_candidates: accepted,
+		rejected_candidates: rejected
 	};
 }
 
