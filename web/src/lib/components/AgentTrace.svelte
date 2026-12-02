@@ -4,7 +4,7 @@
 	let { trace }: { trace: TraceStep[] } = $props();
 
 	function label(mode: TraceStep['mode']): string {
-		return mode === 'inference' ? 'LLM Reasoned' : 'Deterministic Fallback';
+		return mode === 'inference' ? 'LLM SSE' : 'Deterministic Fallback';
 	}
 
 	/** The agent's own ordered trail, when it reported one (LLM or deterministic). */
@@ -72,6 +72,10 @@
 						<span class="tag num">{step.ms.toFixed(1)} ms</span>
 					</span>
 				</div>
+
+				{#if step.error}
+					<p class="step-error">LLM step failed: {step.error}</p>
+				{/if}
 
 				{#if trail.length > 0}
 					<div class="reasoning">
@@ -165,6 +169,18 @@
 	.tag.mode.llm { color: #0F766E; background: #F0FDFA; border-color: #99F6E4; font-weight: 600; }
 	.tag.mode.det { color: #475569; background: #F8FAFC; border-color: #CBD5E1; font-weight: 600; }
 	.num { font-variant-numeric: tabular-nums; }
+
+	.step-error {
+		margin: 0;
+		border: 1px solid #fcd34d;
+		border-radius: 6px;
+		background: #fffbeb;
+		padding: 0.45rem 0.6rem;
+		color: #92400e;
+		font-size: 11.5px;
+		line-height: 1.45;
+		overflow-wrap: anywhere;
+	}
 
 	.subhead {
 		display: block;

@@ -66,9 +66,10 @@
 		<AgentLoopTimeline
 			agents={session.agentNames}
 			status={session.agentStatus}
-			trace={session.result?.trace ?? []}
+			trace={session.running ? [] : (session.result?.trace ?? [])}
 			invocations={session.result?.metrics.invocations ?? 0}
 			toolCalls={session.result?.metrics.toolCalls ?? 0}
+			running={session.running}
 			fallbackReason={session.fallbackReason}
 		/>
 	</div>

@@ -29,7 +29,7 @@ test('completes an inference-mode run through the router', async ({ page }) => {
 
 	const trace = panel(page, 'Agent loop');
 	await expect(trace).toContainText('query_orchestrator');
-	await expect(trace).toContainText('LLM Reasoned');
+	await expect(trace).toContainText('LLM SSE');
 	await expect(trace).toContainText('stub router');
 
 	// A model output that failed its schema would surface here.

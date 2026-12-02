@@ -523,6 +523,28 @@ describe('catalog authority and inference fallback', () => {
 		expect(typeof metrics.values.get('llm_ttft_ms')).toBe('number');
 		expect(typeof metrics.values.get('llm_stream_duration_ms')).toBe('number');
 	});
+
+	it('runs every specialist even when the front agent answered without delegating', async () => {
+		// One turn only: the front agent returns JSON, then each specialist's
+		// model answer fails its own schema and degrades with the reason on its card.
+		stubFetch([toolCallTurn({ sql: hostInput.query }), finalTurn]);
+
+		const { runtime, metrics } = harness({ inference: { mode: 'router', endpoint: '/api/chat' } });
+		const result = await runtime.run(hostInput);
+
+		expect(result.trace.map((step) => step.agent)).toEqual([
+			'query_orchestrator',
+			'plan_detector',
+			'index_projector'
+		]);
+		expect(result.metrics.invocations).toBe(3);
+		expect(metrics.values.get('total_agent_invocations')).toBe(3);
+
+		const projector = result.trace.find((step) => step.agent === 'index_projector');
+		expect(projector?.mode).toBe('deterministic');
+		expect(projector?.error).toContain('output rejected by its schema');
+		expect(result.fallbackReason).toContain('output rejected by its schema');
+	});
 });
 
 describe('metric names', () => {

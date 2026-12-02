@@ -12,6 +12,7 @@
 		trace,
 		invocations,
 		toolCalls,
+		running = false,
 		fallbackReason = ''
 	}: {
 		agents: string[];
@@ -19,12 +20,18 @@
 		trace: TraceStep[];
 		invocations: number;
 		toolCalls: number;
+		running?: boolean;
 		fallbackReason?: string;
 	} = $props();
 
+	// A deterministic compute leaves no trace and no invocations, so the pills
+	// must stay neutral instead of replaying statuses from an earlier run.
+	const visibleStatus = $derived(running || trace.length > 0 ? status : {});
+	const started = $derived(Object.keys(status).length);
+
 	const tag = $derived(
-		fallbackReason
-			? 'deterministic fallback'
+		running
+			? `${started} of ${agents.length} agents started`
 			: trace.length > 0
 				? `${invocations} invocations · ${toolCalls} tools`
 				: '0 invocations · local Wasm only'
@@ -32,11 +39,11 @@
 </script>
 
 <Panel title="Agent loop" {tag}>
-	<AgentPipeline {agents} {status} />
+	<AgentPipeline {agents} status={visibleStatus} />
 	{#if fallbackReason}
 		<p class="llm-error" role="status">
-			<strong>Deterministic Fallback (LLM error: {fallbackReason})</strong> — no model turn completed, so every step
-			below came from the local Wasm plan.
+			<strong>Deterministic Fallback (LLM error: {fallbackReason})</strong> — the failed step ran from the local Wasm
+			plan instead. The provider message is shown verbatim.
 		</p>
 	{/if}
 	<AgentTrace {trace} />

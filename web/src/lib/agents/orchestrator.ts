@@ -91,6 +91,8 @@ export interface TraceStep {
 	ms: number;
 	summary: string;
 	output: unknown;
+	/** Set when the model step failed and the local path produced the output. */
+	error?: string;
 }
 
 export interface BottleneckResult {
@@ -144,7 +146,7 @@ export interface RunResult {
 
 export interface AgentProgress {
 	agent: string;
-	status: 'active' | 'done';
+	status: 'active' | 'done' | 'failed';
 }
 
 export interface RuntimeOptions {
@@ -275,8 +277,11 @@ export class AgentRuntime {
 			if (!ctx.plan) throw new Error('the front agent returned without a plan');
 			let plan = ctx.plan;
 
-			const bottleneck = (ctx.agentOutputs.get('plan_detector') ?? detectBottleneck(plan)) as RunResult['bottleneck'];
-			let projection = (ctx.agentOutputs.get('index_projector') ?? projectIndexes(plan)) as RunResult['projection'];
+			// Every run reaches all three agents. A front agent that answered
+			// without delegating used to leave the specialists unrun, so the panel
+			// showed index_projector gray with nothing to explain it.
+			const bottleneck = (await this.#ensureAgent(ctx, 'plan_detector', { plan })) as RunResult['bottleneck'];
+			let projection = (await this.#ensureAgent(ctx, 'index_projector', { query: input.query })) as RunResult['projection'];
 
 			const projectorStep = ctx.trace.find((s) => s.agent === 'index_projector');
 			if (projectorStep?.mode === 'inference') {
@@ -351,26 +356,33 @@ export class AgentRuntime {
 		const started = performance.now();
 		this.#onProgress?.({ agent: agent.name, status: 'active' });
 		let output: unknown;
+		let stepError: string | undefined;
 		if (!slot) {
 			output = await this.#deterministicAgent(ctx, agent);
 		} else {
 			try {
 				output = await this.#inferenceAgent(ctx, agent, content, slot);
+				// A model answer that misses its schema is a failed step, not a
+				// result: degrade it here so the card can report what went wrong.
+				const invalid = validateAgainst(agent.output_schema, output);
+				if (invalid.length > 0) throw new Error(`output rejected by its schema: ${invalid.join('; ')}`);
 			} catch (error) {
 				if (ctx.signal.aborted || isAbort(error)) throw error;
 				// A provider failure must never pass as a model answer: the step runs
 				// locally instead, and the reason is reported verbatim.
-				ctx.inferenceError ??= describeInferenceFailure(error);
+				stepError = describeInferenceFailure(error);
+				ctx.inferenceError ??= stepError;
 				mode = 'deterministic';
 				output = await this.#deterministicAgent(ctx, agent);
 			}
 		}
-		this.#onProgress?.({ agent: agent.name, status: 'done' });
 
 		const problems = validateAgainst(agent.output_schema, output);
 		if (problems.length > 0) {
+			this.#onProgress?.({ agent: agent.name, status: 'failed' });
 			throw new Error(`${agent.name} output rejected by its schema: ${problems.join('; ')}`);
 		}
+		this.#onProgress?.({ agent: agent.name, status: 'done' });
 
 		ctx.trace.push({
 			agent: agent.name,
@@ -379,10 +391,27 @@ export class AgentRuntime {
 			mode,
 			ms: performance.now() - started,
 			summary: summarise(output),
-			output
+			output,
+			...(stepError ? { error: stepError } : {})
 		});
 		ctx.agentOutputs.set(agent.name, output);
 		return output;
+	}
+
+	/**
+	 * Runs a specialist only when the front agent did not already delegate to it,
+	 * so every run has one card per agent regardless of how the model answered.
+	 */
+	async #ensureAgent(ctx: RunContext, name: string, payload: Record<string, unknown>): Promise<unknown> {
+		const existing = ctx.agentOutputs.get(name);
+		if (existing !== undefined) return existing;
+		const agent = this.#agent(name);
+		ctx.depth++;
+		try {
+			return await this.#runAgent(ctx, agent, JSON.stringify(payload));
+		} finally {
+			ctx.depth--;
+		}
 	}
 
 	async #deterministicAgent(ctx: RunContext, agent: NetworkDefinition['agents'][number]): Promise<unknown> {
