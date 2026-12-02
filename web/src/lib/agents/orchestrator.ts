@@ -27,7 +27,12 @@ import {
 import type { ConsentGate } from './consentGuard';
 import { SlyData } from './slydataGuard';
 import { composeSummary, detectBottleneck, projectIndexes } from './wasmVerifierTool';
-import { validateAgainst, validateNetwork, validatePeerNetwork } from './validator';
+import { isAbort } from './errors';
+import { PeerClient } from './peerClient';
+import type { PeerResult } from './peerUrl';
+import { validateAgainst, validateNetwork } from './validator';
+
+export type { PeerOutcome, PeerResult } from './peerUrl';
 
 /** Every metric name this module emits. A test asserts each one is declared. */
 export const RUNTIME_METRICS = [
@@ -129,14 +134,6 @@ export interface RunResult {
 	metrics: { invocations: number; toolCalls: number; depth: number; ms: number };
 }
 
-export type PeerOutcome = 'answered' | 'unknown_outcome' | 'refused' | 'unreachable';
-
-export interface PeerResult {
-	outcome: PeerOutcome;
-	source: string;
-	body?: unknown;
-	detail?: string;
-}
 
 export interface AgentProgress {
 	agent: string;
@@ -171,71 +168,6 @@ interface RunContext {
 	agentOutputs: Map<string, unknown>;
 }
 
-const LOCAL_DEV_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', '::1']);
-
-/**
- * Validates and normalizes a peer URL before any consent dialog or fetch.
- * Enforces HTTPS for remote origins, blocks embedded URL credentials and
- * protocol-relative URLs, and maps a base network URL to agent-manifest.json.
- */
-export function validatePeerUrl(rawUrl: string): string {
-	const trimmed = rawUrl.trim();
-	if (!trimmed) throw new Error('peer URL cannot be empty');
-	if (trimmed.startsWith('//')) throw new Error('protocol-relative peer URLs are not allowed');
-	if (trimmed.startsWith('/')) {
-		const [pathOnly] = trimmed.split(/[?#]/);
-		return pathOnly.endsWith('.json') ? trimmed : `${trimmed.replace(/\/+$/, '')}/agent-manifest.json`;
-	}
-	let url: URL;
-	try {
-		url = new URL(trimmed);
-	} catch {
-		throw new Error(`invalid peer URL: ${rawUrl}`);
-	}
-	if (url.username !== '' || url.password !== '') {
-		throw new Error('peer URL must not contain embedded credentials');
-	}
-	const allowedHttp = url.protocol === 'http:' && LOCAL_DEV_HOSTS.has(url.hostname);
-	if (url.protocol !== 'https:' && !allowedHttp) {
-		throw new Error('peer URL must use HTTPS (only localhost may use HTTP)');
-	}
-	if (!url.pathname.endsWith('.json')) {
-		url.pathname = `${url.pathname.replace(/\/+$/, '')}/agent-manifest.json`;
-	}
-	return url.toString();
-}
-
-function resolvePeerDefinitionUrl(rawDefUrl: unknown, manifestUrl: string): string {
-	if (typeof rawDefUrl !== 'string' || rawDefUrl.trim() === '') {
-		throw new Error('peer agent-manifest.json is missing network.network_definition');
-	}
-	const trimmed = rawDefUrl.trim();
-	if (trimmed.startsWith('//')) {
-		throw new Error('protocol-relative peer network_definition URLs are not allowed');
-	}
-	if (manifestUrl.startsWith('/')) {
-		if (!trimmed.startsWith('/')) {
-			throw new Error('relative peer manifest requires a same-origin / path for network_definition');
-		}
-		return trimmed;
-	}
-	const manifestParsed = new URL(manifestUrl);
-	let resolved: URL;
-	try {
-		resolved = new URL(trimmed, manifestParsed);
-	} catch {
-		throw new Error(`invalid peer network_definition URL: ${trimmed}`);
-	}
-	if (resolved.username !== '' || resolved.password !== '') {
-		throw new Error('peer network_definition URL must not contain embedded credentials');
-	}
-	if (resolved.origin !== manifestParsed.origin) {
-		throw new Error(
-			`peer network_definition origin (${resolved.origin}) does not match consented manifest origin (${manifestParsed.origin})`
-		);
-	}
-	return resolved.toString();
-}
 
 export class AgentRuntime {
 	#network: NetworkDefinition;
@@ -244,11 +176,9 @@ export class AgentRuntime {
 	#consent: ConsentGate;
 	#inference: InferenceConfig | null;
 	#agentInference: Record<string, InferenceConfig>;
-	#peerFallback?: string;
-	#peerTimeoutMs: number;
+	#peers: PeerClient;
 	#onProgress?: (event: AgentProgress) => void;
 	#controller: AbortController | null = null;
-	#remoteCalls = 0;
 
 	constructor(options: RuntimeOptions) {
 		const problems = validateNetwork(options.network);
@@ -261,9 +191,16 @@ export class AgentRuntime {
 		this.#consent = options.consent;
 		this.#inference = options.inference ?? null;
 		this.#agentInference = options.agentInference ?? {};
-		this.#peerFallback = options.peerFallback;
-		this.#peerTimeoutMs = options.peerTimeoutMs ?? 8000;
 		this.#onProgress = options.onProgress;
+		this.#peers = new PeerClient({
+			network: this.#network,
+			consent: this.#consent,
+			metrics: this.#metrics,
+			inference: this.#inference,
+			agentInference: this.#agentInference,
+			fallback: options.peerFallback,
+			timeoutMs: options.peerTimeoutMs
+		});
 	}
 
 	get mode(): RuntimeMode {
@@ -356,7 +293,7 @@ export class AgentRuntime {
 				metrics: { invocations: ctx.invocations, toolCalls: ctx.toolCalls, depth: ctx.maxDepth, ms }
 			};
 		} catch (error) {
-			const cancelled = controller.signal.aborted || isAbortError(error);
+			const cancelled = controller.signal.aborted || isAbort(error);
 			this.#metrics.record('operation_outcome_status', cancelled ? 'cancelled' : 'failed');
 			throw error;
 		} finally {
@@ -368,308 +305,16 @@ export class AgentRuntime {
 		}
 	}
 
-	/**
-	 * Cross-site peer call. Consent is required before the network is loaded, and
-	 * the payload is the peer export of sly_data, which drops every field the
-	 * contract does not allow to cross. When `peerUrl` is provided, loads that
-	 * peer site's agent-manifest.json and network definition via CORS GET
-	 * without credentials, validates fail-closed, and executes its front agent
-	 * locally in this browser using only the caller's inference config.
-	 */
-	async callPeer(input: {
-		query: string;
-		planSummary: string;
-		preset?: string;
-		peerUrl?: string;
-		catalogStats?: unknown;
-	}): Promise<PeerResult> {
-		const customPeer = input.peerUrl?.trim();
-		if (customPeer) {
-			const manifestUrl = validatePeerUrl(customPeer);
-			const decision = await this.#consent.request({
-				kind: 'peer_network_load',
-				title: 'Load cross-origin peer network?',
-				detail:
-					'This fetches agent-manifest.json without credentials, validates its network fail-closed, and executes its front agent locally in this browser. Only peer_allowed sly_data fields are shared; local_only stats and BYOK keys never leave this tab.',
-				target: manifestUrl,
-				arguments: { manifest_url: manifestUrl, sly_data_in: ['query_text', 'plan_summary'] }
-			});
-			if (decision === 'denied') return { outcome: 'refused', source: 'consent', detail: 'visitor declined' };
 
-			const exported = this.#preparePeerSlyData(input);
-			return this.#loadAndExecutePeer(manifestUrl, exported);
-		}
 
-		const peer = this.#network.peers[0];
-		if (!peer) throw new Error('this network declares no peer');
-
-		const decision = await this.#consent.request({
-			kind: 'peer_network_load',
-			title: `Load the ${peer.id} peer network?`,
-			detail:
-				'This sends a same-origin-safe summary to a cross-origin agent site. Only the sly_data fields the network declares as peer_allowed will travel; everything else stays in this tab.',
-			target: peer.manifest,
-			arguments: { agent: peer.agent, sly_data_in: peer.sly_data_in }
-		});
-		if (decision === 'denied') return { outcome: 'refused', source: 'consent', detail: 'visitor declined' };
-
-		const exported = this.#preparePeerSlyData(input);
-		const direct = await this.#attemptPeer(peer.manifest, peer.agent, exported);
-		// Falling back is only safe when the connection never opened: a request
-		// that was dispatched and then timed out reports unknown_outcome and is
-		// never retried, because a retry could repeat a write.
-		if (direct.outcome === 'unreachable' && this.#peerFallback) {
-			return this.#readDemoPeer(this.#peerFallback);
-		}
-		return direct;
+	/** Cross-site peer call. Delegated to PeerClient after consent. */
+	callPeer(input: Parameters<PeerClient['callPeer']>[0]): Promise<PeerResult> {
+		return this.#peers.callPeer(input);
 	}
 
 	/** MCP discovery is gated even when the network declares no MCP servers. */
-	async discoverMcp(): Promise<{ servers: string[] }> {
-		const decision = await this.#consent.request({
-			kind: 'mcp_discovery',
-			title: 'Discover MCP services?',
-			detail:
-				'Discovery contacts third-party MCP endpoints. This network declares none, so nothing will be contacted; the consent gate still applies.',
-			target: 'mcp://declared-servers'
-		});
-		if (decision === 'denied') return { servers: [] };
-		const declared = (this.#network as unknown as { mcp?: { servers?: string[] } }).mcp?.servers ?? [];
-		return { servers: declared };
-	}
-
-	#preparePeerSlyData(input: { query: string; planSummary: string; catalogStats?: unknown }): Record<string, unknown> {
-		const sly = SlyData.fromNetwork(this.#network.sly_data.fields);
-		sly.put('query_text', input.query);
-		sly.put('plan_summary', input.planSummary);
-		if (input.catalogStats !== undefined) {
-			sly.put('catalog_stats', input.catalogStats);
-		}
-		const exported = sly.exportForPeer();
-		this.#metrics.record('sly_data_filtered_fields_count', exported.filtered);
-		return exported.data;
-	}
-
-	async #fetchPeerJson(url: string): Promise<{ data: unknown } | { result: PeerResult }> {
-		const controller = new AbortController();
-		const timer = setTimeout(() => controller.abort(), this.#peerTimeoutMs);
-		try {
-			const response = await fetch(url, {
-				method: 'GET',
-				headers: { Accept: 'application/json' },
-				credentials: 'omit',
-				signal: controller.signal
-			});
-			if (!response.ok) {
-				this.#metrics.record('operation_outcome_status', 'failed');
-				return {
-					result: {
-						outcome: 'unreachable',
-						source: 'peer',
-						detail: `peer replied ${response.status} for ${url}`
-					}
-				};
-			}
-			const data = await response.json();
-			return { data };
-		} catch (error) {
-			if (controller.signal.aborted || isAbortError(error)) {
-				this.#metrics.record('operation_outcome_status', 'unknown_outcome');
-				return {
-					result: {
-						outcome: 'unknown_outcome',
-						source: 'peer',
-						detail: 'the peer did not answer before the timeout; the request is not retried'
-					}
-				};
-			}
-			this.#metrics.record('operation_outcome_status', 'failed');
-			return {
-				result: {
-					outcome: 'unreachable',
-					source: 'peer',
-					detail: error instanceof Error ? error.message : String(error)
-				}
-			};
-		} finally {
-			clearTimeout(timer);
-		}
-	}
-
-	async #loadAndExecutePeer(manifestUrl: string, slyData: Record<string, unknown>): Promise<PeerResult> {
-		const source = 'peer_local_runtime';
-		const limits = this.#network.limits;
-		if (this.#remoteCalls >= limits.max_remote_calls) {
-			return { outcome: 'refused', source, detail: 'max_remote_calls reached' };
-		}
-		this.#remoteCalls++;
-
-		const manifestFetch = await this.#fetchPeerJson(manifestUrl);
-		if ('result' in manifestFetch) return manifestFetch.result;
-		const manifest = isRecord(manifestFetch.data) ? manifestFetch.data : {};
-		const networkMeta = isRecord(manifest.network) ? manifest.network : {};
-
-		const peerSly =
-			isRecord(manifest.sly_data) && Array.isArray(manifest.sly_data.accepts)
-				? new Set(manifest.sly_data.accepts.filter((f): f is string => typeof f === 'string'))
-				: null;
-		const peerScopedData = peerSly
-			? Object.fromEntries(Object.entries(slyData).filter(([key]) => peerSly.has(key)))
-			: slyData;
-
-		let definitionUrl: string;
-		try {
-			definitionUrl = resolvePeerDefinitionUrl(networkMeta.network_definition, manifestUrl);
-		} catch (error) {
-			this.#metrics.record('operation_outcome_status', 'failed');
-			return {
-				outcome: 'refused',
-				source: 'peer_validation',
-				detail: error instanceof Error ? error.message : String(error)
-			};
-		}
-
-		let definition: unknown = manifest;
-		if (definitionUrl !== manifestUrl) {
-			if (this.#remoteCalls >= limits.max_remote_calls) {
-				return { outcome: 'refused', source, detail: 'max_remote_calls reached' };
-			}
-			this.#remoteCalls++;
-			const defFetch = await this.#fetchPeerJson(definitionUrl);
-			if ('result' in defFetch) return defFetch.result;
-			definition = defFetch.data;
-		}
-
-		const declaredFront = typeof networkMeta.front_agent === 'string' ? networkMeta.front_agent : undefined;
-		const validated = validatePeerNetwork(definition, declaredFront);
-		if (validated.problems.length > 0 || !validated.frontAgent) {
-			this.#metrics.record('operation_outcome_status', 'failed');
-			return {
-				outcome: 'refused',
-				source: 'peer_validation',
-				detail: `peer network rejected before execution: ${validated.problems.join('; ')}`
-			};
-		}
-
-		const peerId = typeof networkMeta.id === 'string' && networkMeta.id ? networkMeta.id : manifestUrl;
-		const slot = this.#inference ?? Object.values(this.#agentInference)[0] ?? null;
-		if (!slot) {
-			this.#metrics.record('operation_outcome_status', 'success');
-			return {
-				outcome: 'answered',
-				source,
-				body: {
-					peer: peerId,
-					front_agent: validated.frontAgent.name,
-					validated_agents: validated.frontAgent.agents,
-					mode: 'deterministic',
-					sly_data_sent: Object.keys(peerScopedData),
-					instructions_preview: validated.frontAgent.instructions.slice(0, 180),
-					policy: manifest.policy ?? null
-				}
-			};
-		}
-
-		const controller = new AbortController();
-		const timer = setTimeout(() => controller.abort(), Math.max(this.#peerTimeoutMs, 15000));
-		try {
-			const messages: ChatMessage[] = [
-				{
-					role: 'system',
-					content: `${validated.frontAgent.instructions}\nRespond read-only with a concise JSON verdict or summary based only on the provided sly_data.`
-				},
-				{
-					role: 'user',
-					content: JSON.stringify({
-						peer: peerId,
-						front_agent: validated.frontAgent.name,
-						sly_data: peerScopedData
-					})
-				}
-			];
-			const result = await streamChat(slot, messages, [], { signal: controller.signal });
-			this.#metrics.record('llm_ttft_ms', result.ttftMs);
-			this.#metrics.record('llm_stream_duration_ms', result.streamMs);
-			this.#metrics.record('proxy_sse_chunks', result.chunkCount);
-			this.#metrics.record('proxy_bytes_transferred', result.bytesTransferred);
-			this.#metrics.record('operation_outcome_status', 'success');
-			const parsed = parseJsonAnswer(result.text);
-			return {
-				outcome: 'answered',
-				source,
-				body: {
-					peer: peerId,
-					front_agent: validated.frontAgent.name,
-					validated_agents: validated.frontAgent.agents,
-					mode: 'inference',
-					sly_data_sent: Object.keys(peerScopedData),
-					response: parsed ?? result.text
-				}
-			};
-		} catch (error) {
-			if (controller.signal.aborted || isAbortError(error)) {
-				this.#metrics.record('operation_outcome_status', 'unknown_outcome');
-				return {
-					outcome: 'unknown_outcome',
-					source,
-					detail: 'peer inference timed out in the browser; operation outcome is unknown'
-				};
-			}
-			this.#metrics.record('operation_outcome_status', 'failed');
-			return {
-				outcome: 'unreachable',
-				source,
-				detail: error instanceof Error ? error.message : String(error)
-			};
-		} finally {
-			clearTimeout(timer);
-		}
-	}
-
-	async #attemptPeer(url: string, agent: string, slyData: Record<string, unknown>): Promise<PeerResult> {
-		const source = 'peer';
-		const limits = this.#network.limits;
-		if (this.#remoteCalls >= limits.max_remote_calls) {
-			return { outcome: 'refused', source, detail: 'max_remote_calls reached' };
-		}
-		this.#remoteCalls++;
-
-		const controller = new AbortController();
-		const timer = setTimeout(() => controller.abort(), this.#peerTimeoutMs);
-		try {
-			const response = await fetch(url, {
-				method: 'POST',
-				headers: { 'Content-Type': 'application/json', 'X-Dalangs-Peer': agent },
-				credentials: 'omit',
-				body: JSON.stringify({ agent, sly_data: slyData }),
-				signal: controller.signal
-			});
-			if (!response.ok) {
-				this.#metrics.record('operation_outcome_status', 'failed');
-				return { outcome: 'unreachable', source, detail: `peer replied ${response.status}` };
-			}
-			const body = await response.json().catch(() => null);
-			this.#metrics.record('operation_outcome_status', 'success');
-			return { outcome: 'answered', source, body };
-		} catch (error) {
-			// Dispatched and then cut off: the write may have happened.
-			if (controller.signal.aborted || isAbortError(error)) {
-				this.#metrics.record('operation_outcome_status', 'unknown_outcome');
-				return {
-					outcome: 'unknown_outcome',
-					source,
-					detail: 'the peer did not answer before the timeout; the request may have been processed, so it is not retried'
-				};
-			}
-			if (error instanceof TypeError) {
-				// Connection never opened: safe to fall back to the demo manifest.
-				return { outcome: 'unreachable', source, detail: error.message };
-			}
-			this.#metrics.record('operation_outcome_status', 'unknown_outcome');
-			return { outcome: 'unknown_outcome', source, detail: String(error) };
-		} finally {
-			clearTimeout(timer);
-		}
+	discoverMcp(): Promise<{ servers: string[] }> {
+		return this.#peers.discoverMcp();
 	}
 
 	/** OS/browser facts recorded once per run. */
@@ -1000,34 +645,6 @@ export class AgentRuntime {
 		return tools;
 	}
 
-	/**
-	 * Same-origin demo answer, used only when the peer host never opened a
-	 * connection. It is a GET of the published manifest: nothing is written, and
-	 * the result is labelled demo_fallback so the UI cannot pass it off as the
-	 * real peer.
-	 */
-	async #readDemoPeer(url: string): Promise<PeerResult> {
-		try {
-			const response = await fetch(url, { headers: { Accept: 'application/json' } });
-			if (!response.ok) return { outcome: 'unreachable', source: 'demo_fallback', detail: `${response.status}` };
-			const body = (await response.json()) as {
-				network?: { id?: string };
-				sly_data?: { accepts?: string[] };
-				policy?: unknown;
-			};
-			return {
-				outcome: 'answered',
-				source: 'demo_fallback',
-				body: { peer: body.network?.id ?? 'unknown', accepts: body.sly_data?.accepts ?? [], policy: body.policy }
-			};
-		} catch (error) {
-			return {
-				outcome: 'unreachable',
-				source: 'demo_fallback',
-				detail: error instanceof Error ? error.message : String(error)
-			};
-		}
-	}
 
 	#agent(name: string): NetworkDefinition['agents'][number] {
 		const agent = this.#network.agents.find((candidate) => candidate.name === name);
@@ -1065,15 +682,4 @@ function runMode(trace: TraceStep[]): RuntimeMode {
 function summarise(output: unknown): string {
 	const text = JSON.stringify(output);
 	return text.length > 160 ? `${text.slice(0, 157)}...` : text;
-}
-
-function isAbortError(error: unknown): boolean {
-	return (
-		(error instanceof DOMException && error.name === 'AbortError') ||
-		(error instanceof Error && (error.name === 'AbortError' || error.name === 'SupersededError'))
-	);
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-	return typeof value === 'object' && value !== null && !Array.isArray(value);
 }

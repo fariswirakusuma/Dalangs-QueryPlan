@@ -24,7 +24,7 @@ export interface RunError {
 	canComputeLocally: boolean;
 }
 
-function isAbort(error: unknown): boolean {
+export function isAbort(error: unknown): boolean {
 	return (
 		(error instanceof DOMException && error.name === 'AbortError') ||
 		(error instanceof Error && (error.name === 'AbortError' || error.name === 'SupersededError'))

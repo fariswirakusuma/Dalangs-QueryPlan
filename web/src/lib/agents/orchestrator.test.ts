@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { AgentRuntime, RUNTIME_METRICS, validatePeerUrl, type ActionClient } from './orchestrator';
+import { AgentRuntime, RUNTIME_METRICS, type ActionClient } from './orchestrator';
+import { validatePeerUrl } from './peerUrl';
 import { ConsentGate } from './consentGuard';
 import type { MetricValue, MetricsSink } from '#lib/types/telemetry';
 import type { NetworkDefinition } from '#lib/types/agent';
