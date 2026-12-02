@@ -2,11 +2,13 @@
 	let {
 		agents,
 		status,
-		startedAt = {}
+		startedAt = {},
+		models = {}
 	}: {
 		agents: string[];
 		status: Record<string, 'active' | 'done' | 'failed'>;
 		startedAt?: Record<string, number>;
+		models?: Record<string, string>;
 	} = $props();
 
 	// A model turn can stream for a minute; show that it is still moving.
@@ -28,10 +30,17 @@
 		{@const seconds = status[agent] === 'active' ? elapsed(agent) : null}
 		<li class="node" data-status={status[agent] ?? 'pending'}>
 			<span class="dot" aria-hidden="true"></span>
-			<span class="name">{agent}</span>
-			{#if seconds !== null}
-				<span class="elapsed">{Math.round(seconds)}s</span>
-			{/if}
+			<span class="stack">
+				<span class="name">
+					{agent}
+					{#if seconds !== null}
+						<span class="elapsed">{Math.round(seconds)}s</span>
+					{/if}
+				</span>
+				{#if models[agent]}
+					<span class="model" title={models[agent]}>{models[agent]}</span>
+				{/if}
+			</span>
 			{#if index < agents.length - 1}
 				<span class="edge" aria-hidden="true">→</span>
 			{/if}
@@ -43,8 +52,8 @@
 	.pipeline {
 		display: flex;
 		flex-wrap: wrap;
-		align-items: center;
-		gap: 0.4rem;
+		align-items: flex-start;
+		gap: 0.5rem;
 		list-style: none;
 		margin: 0 0 0.85rem;
 		padding: 0;
@@ -52,11 +61,22 @@
 
 	.node {
 		display: inline-flex;
-		align-items: center;
+		align-items: flex-start;
 		gap: 0.4rem;
+		min-width: 0;
+	}
+
+	.stack {
+		display: flex;
+		flex-direction: column;
+		gap: 0.15rem;
+		min-width: 0;
 	}
 
 	.name {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.35rem;
 		border: 1px solid var(--border-crisp);
 		border-radius: 999px;
 		background: var(--bg-surface);
@@ -70,15 +90,28 @@
 			background-color 120ms ease;
 	}
 
+	.model {
+		max-width: 230px;
+		overflow: hidden;
+		padding-left: 0.15rem;
+		color: var(--text-muted);
+		font-family: var(--mono);
+		font-size: 9.5px;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
 	.dot {
 		width: 7px;
 		height: 7px;
+		margin-top: 0.35rem;
 		border-radius: 50%;
 		background: var(--border-strong);
 		transition: background-color 120ms ease;
 	}
 
 	.edge {
+		margin-top: 0.3rem;
 		color: var(--border-strong);
 		font-size: 11px;
 	}

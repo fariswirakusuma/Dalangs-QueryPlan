@@ -2,6 +2,7 @@
 	// Agent loop panel: which agent is running, the reasoning each one produced
 	// this run, and any provider failure that forced a deterministic fallback.
 	import type { TraceStep } from '#lib/agents/orchestrator';
+	import type { NetworkDefinition } from '#lib/types/agent';
 	import AgentPipeline from './AgentPipeline.svelte';
 	import AgentTrace from './AgentTrace.svelte';
 	import Panel from './Panel.svelte';
@@ -10,6 +11,8 @@
 		agents,
 		status,
 		startedAt = {},
+		models = {},
+		limits,
 		trace,
 		invocations,
 		toolCalls,
@@ -19,6 +22,8 @@
 		agents: string[];
 		status: Record<string, 'active' | 'done' | 'failed'>;
 		startedAt?: Record<string, number>;
+		models?: Record<string, string>;
+		limits?: NetworkDefinition['limits'];
 		trace: TraceStep[];
 		invocations: number;
 		toolCalls: number;
@@ -30,12 +35,13 @@
 	// must stay neutral instead of replaying statuses from an earlier run.
 	const visibleStatus = $derived(running || trace.length > 0 ? status : {});
 	const started = $derived(Object.keys(status).length);
+	const maxDepth = $derived(trace.reduce((max, step) => Math.max(max, step.depth), 0));
 
 	const tag = $derived(
 		running
 			? `${started} of ${agents.length} agents started`
 			: trace.length > 0
-				? `${invocations} invocations · ${toolCalls} tools`
+				? `${invocations} invocations${limits ? ` / ${limits.max_agent_invocations}` : ''} · ${toolCalls} tools · depth ${maxDepth}${limits ? ` / ${limits.max_delegation_depth}` : ''}`
 				: '0 invocations · local Wasm only'
 	);
 </script>
@@ -45,7 +51,7 @@
 	{tag}
 	info="One card per agent: model or fallback mode, depth, tool calls, and the exact provider error when a step degrades."
 >
-	<AgentPipeline {agents} status={visibleStatus} {startedAt} />
+	<AgentPipeline {agents} status={visibleStatus} {startedAt} {models} />
 	{#if fallbackReason}
 		<p class="llm-error" role="status">
 			<strong>Deterministic Fallback (LLM error: {fallbackReason})</strong> — the failed step ran from the local Wasm

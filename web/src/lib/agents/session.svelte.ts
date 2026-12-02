@@ -108,6 +108,19 @@ export class PlaygroundSession {
 	clearFailedModels(): void {
 		this.inference.clearFailedModels();
 	}
+	/** Effective slot per agent, for the live pipeline labels. */
+	get agentModels(): Record<string, string> {
+		const perAgent = this.inference.agentConfig();
+		const base = this.inference.config();
+		const out: Record<string, string> = {};
+		for (const name of this.agentNames) {
+			const slot = perAgent[name] ?? base;
+			out[name] = slot
+				? `${slot.mode === 'byok' ? 'BYOK' : 'router'} · ${slot.model || 'proxy default'}`
+				: 'local Wasm';
+		}
+		return out;
+	}
 
 	/**
 	 * Boots the worker on first use. The module is ~4 MB raw, so letting it race
