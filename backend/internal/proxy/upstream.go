@@ -30,7 +30,7 @@ func newUpstream(cfg Config) *upstream {
 			Timeout: 0,
 			Transport: &http.Transport{
 				Proxy:                 http.ProxyFromEnvironment,
-				ResponseHeaderTimeout: 60 * time.Second,
+				ResponseHeaderTimeout: 30 * time.Second,
 				MaxIdleConns:          8,
 				IdleConnTimeout:       90 * time.Second,
 			},

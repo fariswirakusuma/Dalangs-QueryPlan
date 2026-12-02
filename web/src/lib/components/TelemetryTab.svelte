@@ -9,10 +9,39 @@
 </script>
 
 <Panel
+	as="article"
+	title="Active inference & agent models"
+	info="The router the browser called, the concrete model the proxy resolved, and the model each agent actually used."
+>
+	<dl class="inference">
+		<div><dt>Router endpoint</dt><dd><code>{session.settings.routerEndpoint}</code></dd></div>
+		<div><dt>Mode</dt><dd>{session.inferenceTarget}</dd></div>
+		<div><dt>Resolved model</dt><dd><code>{session.resolvedModel || '—'}</code></dd></div>
+	</dl>
+	<table class="models">
+		<thead>
+			<tr><th>Agent</th><th>Model &amp; mode</th></tr>
+		</thead>
+		<tbody>
+			{#each session.agentNames as agent (agent)}
+				<tr>
+					<td class="mono">{agent}</td>
+					<td>{session.agentModels[agent] ?? '—'}</td>
+				</tr>
+			{/each}
+		</tbody>
+	</table>
+</Panel>
+
+<Panel
 	title="Wasm telemetry"
 	tag="declared by telemetry.json · values as emitted"
 	info="Metrics emitted by the Go Wasm worker and the browser runtime for this run. LLM Inference includes a turn that ended in a timeout. n/a means the contract declares it but this run did not measure it."
 >
+	<p class="panel-sub">
+		<b>Local (WebAssembly):</b> SQL parse, plan cost, index projection — milliseconds, no network.
+		<b>Network (SSE):</b> LLM tokens.
+	</p>
 	<TelemetryPanel rows={session.rows} unknown={session.unknownMetrics} />
 </Panel>
 
@@ -70,6 +99,56 @@
 </div>
 
 <style>
+	.inference {
+		display: grid;
+		grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+		gap: 0.5rem;
+		margin: 0 0 0.75rem;
+	}
+	.inference div {
+		min-width: 0;
+		border: 1px solid var(--border-crisp);
+		border-radius: 6px;
+		background: var(--bg-subtle);
+		padding: 0.5rem 0.65rem;
+	}
+	.inference dt {
+		color: #334155;
+		font-size: 10.5px;
+		font-weight: 700;
+		letter-spacing: 0.06em;
+		text-transform: uppercase;
+	}
+	.inference dd {
+		margin: 0.2rem 0 0;
+		color: #1e293b;
+		font-size: 12.5px;
+		overflow-wrap: anywhere;
+	}
+	.models {
+		width: 100%;
+		border-collapse: collapse;
+		font-size: 12.5px;
+		color: #1e293b;
+	}
+	.models th,
+	.models td {
+		border-bottom: 1px solid var(--border-crisp);
+		padding: 0.35rem 0.45rem;
+		text-align: left;
+	}
+	.models th {
+		color: #334155;
+		font-size: 10.5px;
+		letter-spacing: 0.06em;
+		text-transform: uppercase;
+	}
+	.panel-sub {
+		margin: 0 0 0.7rem;
+		color: #334155;
+		font-size: 12.5px;
+		line-height: 1.55;
+	}
 	.audit {
 		display: grid;
 		grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));

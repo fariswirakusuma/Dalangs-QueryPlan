@@ -48,11 +48,13 @@ export class InferenceStore {
 	/** Re-reads whether the router holds a key, and how many slots are set. */
 	async refresh(): Promise<void> {
 		this.target =
-			this.settings.mode === 'router'
-				? (await this.#routerConfigured(this.settings.routerEndpoint))
+			this.settings.mode === 'byok'
+				? this.settings.byokKey.trim() === ''
+					? 'none'
+					: 'byok'
+				: (await this.#routerConfigured(this.settings.routerEndpoint))
 					? 'router'
-					: 'none'
-				: 'byok';
+					: 'none';
 		this.agentSlotCount = Object.keys(this.agentConfig()).length;
 	}
 

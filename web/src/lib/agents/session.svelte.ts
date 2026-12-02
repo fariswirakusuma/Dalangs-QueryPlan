@@ -110,16 +110,30 @@ export class PlaygroundSession {
 	}
 	/** Effective slot per agent, for the live pipeline labels. */
 	get agentModels(): Record<string, string> {
+		const trace = this.result?.trace ?? [];
+		const byAgent = new Map(trace.map((step) => [step.agent, step]));
 		const perAgent = this.inference.agentConfig();
 		const base = this.inference.config();
 		const out: Record<string, string> = {};
 		for (const name of this.agentNames) {
+			const step = byAgent.get(name);
+			if (step) {
+				out[name] = step.provider
+					? `${step.mode === 'inference' ? 'LLM SSE' : 'fallback'} · ${step.model ?? step.requestedModel ?? 'unknown'}`
+					: 'local Wasm';
+				continue;
+			}
 			const slot = perAgent[name] ?? base;
 			out[name] = slot
 				? `${slot.mode === 'byok' ? 'BYOK' : 'router'} · ${slot.model || 'proxy default'}`
 				: 'local Wasm';
 		}
 		return out;
+	}
+
+	/** The concrete model the proxy reported for the last run, if any. */
+	get resolvedModel(): string {
+		return this.result?.trace.find((step) => step.model)?.model ?? '';
 	}
 
 	/**
@@ -440,13 +454,15 @@ export class PlaygroundSession {
 	}
 
 	async askPeer(): Promise<void> {
-		if (!this.#runtime || !this.result) return;
+		if (!this.#runtime) return;
 		this.error = null;
 		this.peerResult = null;
 		try {
 			this.peerResult = await this.#runtime.callPeer({
 				query: this.sql,
-				planSummary: this.result.summary.plan_summary,
+				// A peer can answer a query before a plan exists; say so instead
+				// of leaving Ask peer disabled until Compute was pressed.
+				planSummary: this.result?.summary.plan_summary ?? 'No plan computed yet.',
 				preset: this.presetName,
 				peerUrl: this.peerUrl,
 				catalogStats: $state.snapshot(this.catalog)

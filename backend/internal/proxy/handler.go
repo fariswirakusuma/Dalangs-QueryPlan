@@ -111,6 +111,9 @@ func chat(client *upstream) fiber.Handler {
 			})
 		}
 
+		// The browser must see which concrete model the server key spent, even
+		// when the request left UPSTREAM_MODEL to decide. CORS must expose it.
+		c.Set("X-Resolved-Model", model)
 		resp, err := client.stream(in, model)
 		if err != nil {
 			return c.Status(fiber.StatusBadGateway).JSON(fiber.Map{"error": "upstream_unreachable"})

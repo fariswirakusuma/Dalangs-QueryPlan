@@ -90,7 +90,7 @@
 		Run Agentic Optimizer
 	</button>
 	{#if running}
-		<button class="btn-stop" onclick={onCancel}>Stop</button>
+		<button class="btn-stop" onclick={onCancel}>Stop Run</button>
 	{/if}
 	<button class="btn-peer" onclick={onAsk} disabled={running || !canAsk}>
 		Ask peer

@@ -67,6 +67,8 @@ export interface StreamResult {
 	ttftMs: number;
 	streamMs: number;
 	status: number;
+	/** Concrete model the proxy resolved (X-Resolved-Model) or the BYOK id. */
+	resolvedModel?: string;
 	/** Number of SSE frames received from the proxy. */
 	chunkCount: number;
 	/** Byte size of the SSE body received from the proxy. */
@@ -146,10 +148,10 @@ interface StreamDelta {
  * Hard ceiling for one model turn even when the provider keeps sending
  * keep-alive bytes. Kept under the Lambda Function URL timeout (120 s) so
  * the browser aborts with a readable reason instead of a truncated stream.
- * The idle timeout is the fast failure path; this only bounds a stream that
- * never ends.
+ * The two-phase timer is the fast failure path; this only bounds a stream
+ * that never ends.
  */
-const MAX_TURN_MS = 120_000;
+const MAX_TURN_MS = 115_000;
 
 export async function streamChat(
 	config: InferenceConfig,
@@ -158,41 +160,61 @@ export async function streamChat(
 	options: {
 		signal?: AbortSignal;
 		onDelta?: (text: string) => void;
-		timeoutMs?: number;
+		/** Time allowed for headers plus the first byte (free tiers are slow to start). */
+		ttftTimeoutMs?: number;
+		/** Time allowed between bytes once the stream has started. */
+		idleTimeoutMs?: number;
 	} = {}
 ): Promise<StreamResult> {
-	const idleMs = options.timeoutMs ?? 0;
-	if (idleMs <= 0) return streamChatOnce(config, messages, tools, options);
+	const ttftMs = options.ttftTimeoutMs ?? 0;
+	const idleMs = options.idleTimeoutMs ?? 0;
+	if (ttftMs <= 0 && idleMs <= 0) return streamChatOnce(config, messages, tools, options);
 
 	const controller = new AbortController();
 	const relay = () => controller.abort(options.signal?.reason);
 	if (options.signal?.aborted) relay();
 	else options.signal?.addEventListener('abort', relay, { once: true });
 
-	// Idle, not total: a reasoning model may stream for 30s and still be making
-	// progress, while a provider that accepted the request and went silent is
-	// dead. Abort only after `idleMs` without a byte.
+	// Two phases: a free model may take 30s to emit its first chunk, but once
+	// bytes flow a 10s silence means the connection is dead, not thinking.
 	let failure = '';
-	let idleTimer: ReturnType<typeof setTimeout> | undefined;
-	const armIdle = () => {
-		clearTimeout(idleTimer);
-		idleTimer = setTimeout(() => {
-			failure = `${config.endpoint} timed out after ${idleMs} ms without receiving data`;
+	let firstChunk = false;
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	let rejectFailure: ((error: InferenceError) => void) | undefined;
+	// Race the timer as well as aborting the request: a mocked body that ignores
+	// the signal must still fail the same way a real connection does.
+	const deadline = new Promise<never>((_, reject) => {
+		rejectFailure = reject;
+	});
+	const arm = () => {
+		clearTimeout(timer);
+		const ms = firstChunk ? idleMs : ttftMs;
+		if (ms <= 0) return;
+		timer = setTimeout(() => {
+			failure = firstChunk ? `Stream stalled for ${ms} ms` : `TTFT timeout after ${ms} ms`;
 			controller.abort();
-		}, idleMs);
+			rejectFailure?.(new InferenceError(failure, 0));
+		}, ms);
 	};
 	const hardTimer = setTimeout(() => {
 		failure = `${config.endpoint} exceeded the ${MAX_TURN_MS} ms turn limit`;
 		controller.abort();
+		rejectFailure?.(new InferenceError(failure, 0));
 	}, MAX_TURN_MS);
-	armIdle();
+	arm();
 
 	try {
-		return await streamChatOnce(config, messages, tools, {
-			...options,
-			signal: controller.signal,
-			onActivity: armIdle
-		});
+		return await Promise.race([
+			streamChatOnce(config, messages, tools, {
+				...options,
+				signal: controller.signal,
+				onActivity: () => {
+					firstChunk = true;
+					arm();
+				}
+			}),
+			deadline
+		]);
 	} catch (error) {
 		// A caller abort is a cancellation, not a provider failure.
 		if (options.signal?.aborted) throw error;
@@ -203,7 +225,7 @@ export async function streamChat(
 		// breaker instead of spending another deadline per agent.
 		throw new InferenceError(error instanceof Error ? error.message : String(error), 0);
 	} finally {
-		clearTimeout(idleTimer);
+		clearTimeout(timer);
 		clearTimeout(hardTimer);
 		options.signal?.removeEventListener('abort', relay);
 	}
@@ -258,7 +280,6 @@ async function streamChatOnce(
 	}
 	if (!response.body) throw new InferenceError('inference returned no body', response.status);
 
-	options.onActivity?.();
 	const reader = response.body.getReader();
 	const decoder = new TextDecoder();
 	let buffer = '';
@@ -333,6 +354,7 @@ async function streamChatOnce(
 		ttftMs: ttftMs < 0 ? streamMs : ttftMs,
 		streamMs,
 		status: response.status,
+		resolvedModel: response.headers.get('X-Resolved-Model') ?? config.model ?? undefined,
 		chunkCount,
 		bytesTransferred
 	};

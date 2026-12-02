@@ -36,9 +36,10 @@ func OriginGuard(allowed []string) fiber.Handler {
 // OriginGuard, so a foreign origin never reaches the CORS handler.
 func CORS(allowed []string) fiber.Handler {
 	return cors.New(cors.Config{
-		AllowOrigins: strings.Join(allowed, ","),
-		AllowMethods: "GET,POST,OPTIONS",
-		AllowHeaders: "Content-Type,Authorization,X-Dalangs-Peer",
-		MaxAge:       600,
+		AllowOrigins:  strings.Join(allowed, ","),
+		AllowMethods:  "GET,POST,OPTIONS",
+		AllowHeaders:  "Content-Type,Authorization,X-Dalangs-Peer",
+		ExposeHeaders: "X-Resolved-Model",
+		MaxAge:        600,
 	})
 }

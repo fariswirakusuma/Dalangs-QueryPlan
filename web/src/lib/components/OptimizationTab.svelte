@@ -26,16 +26,14 @@
 			onAddIndex={(table, index) => session.addIndex(table, index)}
 			onDeleteIndex={(table, name) => session.deleteIndex(table, name)}
 		/>
-	</div>
 
-	<div class="column">
 		<SqlEditorPanel
 			value={session.sql}
 			oninput={(value) => (session.sql = value)}
 			peerUrl={session.peerUrl}
 			onPeerUrlInput={(value) => (session.peerUrl = value)}
 			running={session.running}
-			canAsk={Boolean(session.result)}
+			canAsk={Boolean(session.peerUrl.trim() || session.network?.peers.length)}
 			error={session.error}
 			peer={session.peerResult}
 			mcpNote={session.mcpNote}
@@ -62,7 +60,9 @@
 				onApplyIndex={(index) => void session.applyRecommendedIndex(index)}
 			/>
 		</Panel>
+	</div>
 
+	<div class="column">
 		{#if session.result && session.result.trace.length > 0}
 			<RationalePanel result={session.result} onAskPeer={() => void session.askPeer()} />
 		{/if}
@@ -85,7 +85,7 @@
 <style>
 	main {
 		display: grid;
-		grid-template-columns: minmax(320px, 380px) minmax(0, 1fr);
+		grid-template-columns: minmax(0, 1.15fr) minmax(340px, 0.85fr);
 		gap: 1rem;
 		align-items: start;
 	}
@@ -94,7 +94,7 @@
 		gap: 1rem;
 		min-width: 0;
 	}
-	@media (max-width: 900px) {
+	@media (max-width: 1023px) {
 		main {
 			grid-template-columns: 1fr;
 		}

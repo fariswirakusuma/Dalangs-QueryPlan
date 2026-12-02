@@ -68,6 +68,9 @@ func TestChatStreamsSSEToDone(t *testing.T) {
 	if got := resp.Header.Get("Content-Type"); !strings.HasPrefix(got, "text/event-stream") {
 		t.Fatalf("content type: %q", got)
 	}
+	if got := resp.Header.Get("X-Resolved-Model"); got != "test-model" {
+		t.Fatalf("resolved model header %q, want test-model", got)
+	}
 	if !strings.HasSuffix(strings.TrimSpace(payload), "data: [DONE]") {
 		t.Fatalf("stream must terminate with data: [DONE], got %q", payload)
 	}

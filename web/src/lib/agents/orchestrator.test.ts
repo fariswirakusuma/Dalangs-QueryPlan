@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { AgentRuntime, RUNTIME_METRICS, type ActionClient } from './orchestrator';
+import { AgentRuntime, parseToolArguments, RUNTIME_METRICS, type ActionClient } from './orchestrator';
 import { validatePeerUrl } from './peerUrl';
 import { ConsentGate } from './consentGuard';
 import type { MetricValue, MetricsSink } from '#lib/types/telemetry';
@@ -394,6 +394,18 @@ describe('peer boundary', () => {
 		expect(result.source).toBe('peer_validation');
 		expect(result.detail).toContain('delegation cycle');
 		expect(metrics.values.get('operation_outcome_status')).toBe('failed');
+	});
+});
+
+describe('parseToolArguments', () => {
+	it('repairs fenced JSON, prose wrappers and trailing commas', () => {
+		expect(parseToolArguments('```json\n{"a":1,}\n```')).toEqual({ a: 1 });
+		expect(parseToolArguments('here {"a":[1,2,],} done')).toEqual({ a: [1, 2] });
+		expect(parseToolArguments('```\n{"b":2}\n```')).toEqual({ b: 2 });
+	});
+
+	it('still fails closed on non-JSON', () => {
+		expect(() => parseToolArguments('not json at all')).toThrow(/valid JSON/);
 	});
 });
 

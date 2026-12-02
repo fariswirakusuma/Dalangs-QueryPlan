@@ -76,6 +76,19 @@
 
 	const fmtMs = (n: number) => `${n.toFixed(1)} ms`;
 	const fmtMb = (n: number) => `${(n / (1024 * 1024)).toFixed(1)} MB`;
+
+	// One plain-English line for the metrics a reviewer is most likely to scan.
+	const HINTS: Record<string, string> = {
+		wasm_exec_duration_ms: 'Go Wasm work for this call',
+		js_wasm_bridge_overhead_ms: 'JS ↔ Web Worker message overhead',
+		wasm_linear_memory_pages: 'Wasm linear memory (64 KiB pages)',
+		llm_ttft_ms: 'Wait for the first model token',
+		llm_stream_duration_ms: 'Full model stream, including TTFT',
+		agent_loop_total_ms: 'Whole agent run, start to finish',
+		main_thread_blocking_ms: 'Long tasks on the UI thread',
+		sly_data_filtered_fields_count: 'Private fields removed for the peer',
+		tool_call_count: 'Tool calls executed in this run'
+	};
 </script>
 
 <div class="viz-grid">
@@ -139,7 +152,12 @@
 			{#each visible as row (row.definition.name)}
 				<tr>
 					<td class="dim">{row.definition.phase}</td>
-					<td class="metric">{row.definition.name}</td>
+					<td class="metric">
+						<span class="metric-name">{row.definition.name}</span>
+						{#if HINTS[row.definition.name]}
+							<span class="metric-hint">{HINTS[row.definition.name]}</span>
+						{/if}
+					</td>
 					<td class="dim">{row.definition.emitted_by}</td>
 					<td class="dim">{row.definition.unit}</td>
 					<td class="num">{show(row.value)}</td>
@@ -152,7 +170,7 @@
 	</table>
 </div>
 
-<p class="note">
+<p class="callout">
 	n/a = this run produced no such measurement: deterministic mode has no LLM call, and a run that opens no
 	proxy request or consent prompt has nothing to report for those rows.
 </p>
@@ -169,9 +187,10 @@
 	.viz-total { font-size: 11px; color: var(--text-muted); }
 	.bar-track { display: flex; width: 100%; height: 12px; border-radius: 6px; overflow: hidden; background: #E2E8F0; }
 	.seg { height: 100%; min-width: 0; transition: width 200ms ease; }
-	.legend { display: flex; flex-wrap: wrap; gap: 0.35rem 0.75rem; margin-top: 0.45rem; font-size: 11px; color: var(--text-muted); }
-	.legend-item { display: inline-flex; align-items: center; gap: 0.3rem; }
-	.legend-item i { width: 8px; height: 8px; border-radius: 2px; display: inline-block; }
+	.legend { display: grid; grid-template-columns: repeat(auto-fit, minmax(155px, 1fr)); gap: 0.4rem; margin-top: 0.55rem; color: #334155; font-size: 12.5px; }
+	.legend-item { display: inline-flex; align-items: center; justify-content: space-between; gap: 0.35rem; border: 1px solid var(--border-crisp); border-radius: 6px; background: var(--bg-surface); padding: 0.3rem 0.45rem; min-width: 0; min-height: 2rem; }
+	.legend-item i { width: 9px; height: 9px; border-radius: 2px; display: inline-block; flex: none; }
+	.legend-item .num { margin-left: auto; white-space: nowrap; }
 	.num { font-family: var(--mono); font-variant-numeric: tabular-nums; }
 
 	.filters { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-bottom: 0.65rem; }
@@ -179,15 +198,17 @@
 	.pill.active { color: #0F766E; background: #F0FDFA; border-color: #99F6E4; }
 
 	.table-scroll { overflow-x: auto; border: 1px solid var(--border-crisp); border-radius: 6px; }
-	table { width: 100%; border-collapse: collapse; font-size: 13px; }
-	th, td { border-bottom: 1px solid var(--border-crisp); padding: 0.35rem 0.5rem; text-align: left; }
+	table { width: 100%; min-width: 680px; border-collapse: collapse; font-size: 13px; }
+	th, td { border-bottom: 1px solid var(--border-crisp); padding: 0.35rem 0.5rem; text-align: left; white-space: nowrap; }
 	tbody tr:last-child td { border-bottom: 0; }
-	th { background: var(--bg-subtle); color: var(--text-muted); font-size: 10.5px; font-weight: 700; letter-spacing: 0.07em; text-transform: uppercase; }
+	th { background: var(--bg-subtle); color: #334155; font-size: 10.5px; font-weight: 700; letter-spacing: 0.07em; text-transform: uppercase; }
 	.num { text-align: right; }
 	td.num, th.num { font-family: var(--mono); font-variant-numeric: tabular-nums; }
-	.metric { font-family: var(--mono); }
-	.dim { color: var(--text-muted); font-size: 12px; }
+	.metric { font-family: var(--mono); white-space: normal; min-width: 220px; }
+	.metric-name { display: block; }
+	.metric-hint { display: block; margin-top: 0.12rem; color: #475569; font-family: var(--sans, inherit); font-size: 11.5px; line-height: 1.4; }
+	.dim { color: #334155; font-size: 12.5px; }
 	.empty { text-align: center; padding: 0.8rem; }
-	.note { margin: 0.5rem 0 0; color: var(--text-muted); font-size: 11.5px; line-height: 1.45; }
+	.callout { margin: 0.6rem 0 0; border: 1px solid var(--border-crisp); border-left: 3px solid #0D9488; border-radius: 6px; background: #F8FAFC; padding: 0.55rem 0.7rem; color: #334155; font-size: 12.5px; line-height: 1.55; }
 	.error { color: var(--danger); font-family: var(--mono); font-size: 12px; white-space: pre-wrap; }
 </style>

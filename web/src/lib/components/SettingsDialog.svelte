@@ -264,7 +264,14 @@
 			<div class="actions">
 				<span class="left">
 					<button type="button" class="ghost" onclick={wipeAllKeys}>Clear keys</button>
-					<button type="button" class="ghost" onclick={resetProfile}>Reset profile</button>
+					<button
+						type="button"
+						class="ghost"
+						onclick={resetProfile}
+						title="Wipe memory-only keys and return to the proxy default"
+					>
+						Clear key &amp; profile
+					</button>
 				</span>
 				<span class="right">
 					<button type="button" class="ghost" onclick={onClose}>Cancel</button>

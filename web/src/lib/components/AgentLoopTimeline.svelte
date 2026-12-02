@@ -36,6 +36,8 @@
 	const visibleStatus = $derived(running || trace.length > 0 ? status : {});
 	const started = $derived(Object.keys(status).length);
 	const maxDepth = $derived(trace.reduce((max, step) => Math.max(max, step.depth), 0));
+	const activeAgent = $derived(agents.find((agent) => status[agent] === 'active'));
+	const activeModel = $derived(activeAgent ? (models[activeAgent] ?? '') : '');
 
 	const tag = $derived(
 		running
@@ -52,6 +54,17 @@
 	info="One card per agent: model or fallback mode, depth, tool calls, and the exact provider error when a step degrades."
 >
 	<AgentPipeline {agents} status={visibleStatus} {startedAt} {models} />
+	{#if running}
+		<p class="live" role="status">
+			{#if activeAgent}
+				{activeModel.startsWith('local')
+					? `Running local Wasm for ${activeAgent}…`
+					: `Streaming response from ${activeModel || 'the model'}…`}
+			{:else}
+				Starting the run…
+			{/if}
+		</p>
+	{/if}
 	{#if fallbackReason}
 		<p class="llm-error" role="status">
 			<strong>Deterministic Fallback (LLM error: {fallbackReason})</strong> — the failed step ran from the local Wasm
@@ -62,6 +75,12 @@
 </Panel>
 
 <style>
+	.live {
+		margin: 0 0 0.6rem;
+		color: #334155;
+		font-size: 12px;
+		line-height: 1.5;
+	}
 	.llm-error {
 		margin: 0 0 0.6rem;
 		border: 1px solid #f59e0b;

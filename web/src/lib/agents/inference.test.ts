@@ -169,8 +169,11 @@ describe('streamChat', () => {
 		);
 
 		await expect(
-			streamChat({ mode: 'router', endpoint: '/api/chat', model: 'm' }, messages, [], { timeoutMs: 10 })
-		).rejects.toThrow(/timed out after 10 ms/);
+			streamChat({ mode: 'router', endpoint: '/api/chat', model: 'm' }, messages, [], {
+				ttftTimeoutMs: 10,
+				idleTimeoutMs: 10
+			})
+		).rejects.toThrow(/TTFT timeout after 10 ms/);
 		expect(aborted).toBe(true);
 	});
 
@@ -183,7 +186,10 @@ describe('streamChat', () => {
 		);
 
 		await expect(
-			streamChat({ mode: 'router', endpoint: '/api/chat', model: 'm' }, messages, [], { timeoutMs: 1_000 })
+			streamChat({ mode: 'router', endpoint: '/api/chat', model: 'm' }, messages, [], {
+				ttftTimeoutMs: 1_000,
+				idleTimeoutMs: 1_000
+			})
 		).rejects.toBeInstanceOf(InferenceError);
 	});
 
@@ -204,8 +210,43 @@ describe('streamChat', () => {
 		vi.stubGlobal('fetch', vi.fn(async () => new Response(stream, { status: 200 })));
 
 		const result = await streamChat({ mode: 'router', endpoint: '/api/chat', model: 'm' }, messages, [], {
-			timeoutMs: 40
+			ttftTimeoutMs: 40,
+			idleTimeoutMs: 40
 		});
 		expect(result.text).toBe('xxxxx');
+	});
+
+	it('reports a mid-stream stall separately from a slow first chunk', async () => {
+		const encoder = new TextEncoder();
+		const stream = new ReadableStream<Uint8Array>({
+			start(controller) {
+				controller.enqueue(encoder.encode('data: {"choices":[{"delta":{"content":"x"}}]}\n\n'));
+				// Never close: after the first byte the idle timer must fire.
+			}
+		});
+		vi.stubGlobal('fetch', vi.fn(async () => new Response(stream, { status: 200 })));
+
+		await expect(
+			streamChat({ mode: 'router', endpoint: '/api/chat', model: 'm' }, messages, [], {
+				ttftTimeoutMs: 1_000,
+				idleTimeoutMs: 10
+			})
+		).rejects.toThrow(/Stream stalled for 10 ms/);
+	});
+
+	it('reads the concrete model the proxy resolved', async () => {
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(
+				async () =>
+					new Response('data: [DONE]\n\n', {
+						status: 200,
+						headers: { 'X-Resolved-Model': 'nvidia/nemotron-3.5-lightning:free' }
+					})
+			)
+		);
+
+		const result = await streamChat({ mode: 'router', endpoint: '/api/chat' }, messages, []);
+		expect(result.resolvedModel).toBe('nvidia/nemotron-3.5-lightning:free');
 	});
 });

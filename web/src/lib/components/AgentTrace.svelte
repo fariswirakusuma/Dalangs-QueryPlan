@@ -7,6 +7,15 @@
 		return mode === 'inference' ? 'LLM SSE' : 'Deterministic Fallback';
 	}
 
+	/** One badge that survives an old proxy without X-Resolved-Model. */
+	function modelBadge(step: TraceStep): string {
+		if (!step.provider) return 'model: local-wasm (fallback)';
+		const model = step.model ?? step.requestedModel ?? 'proxy default';
+		const origin =
+			step.provider === 'byok' ? ' · BYOK' : step.model && !step.requestedModel ? ' · proxy default' : '';
+		return `model: ${model}${origin}`;
+	}
+
 	/** The agent's own ordered trail, when it reported one (LLM or deterministic). */
 	function reasoning(step: TraceStep): string[] {
 		const o = step.output as Record<string, unknown> | null;
@@ -65,14 +74,12 @@
 				<div class="top-row">
 					<span class="agent">{step.agent}</span>
 					<span class="badges">
-						{#if step.provider}
-							<span
-								class="tag model"
-								title={`${step.provider === 'byok' ? 'BYOK' : 'router'} · ${step.model || 'proxy default'}${step.endpoint ? ` · ${step.endpoint}` : ''}`}
-							>
-								{step.provider === 'byok' ? 'BYOK' : 'router'} · {step.model || 'proxy default'}
-							</span>
-						{/if}
+						<span
+							class="tag model"
+							title={`${step.provider === 'byok' ? 'BYOK' : 'router'}${step.endpoint ? ` · ${step.endpoint}` : ''}`}
+						>
+							{modelBadge(step)}
+						</span>
 						<span class="tag mode" class:llm={step.mode === 'inference'} class:det={step.mode !== 'inference'}>
 							{label(step.mode)}
 						</span>
@@ -86,16 +93,17 @@
 				{/if}
 
 				{#if trail.length > 0}
-					<div class="reasoning">
-						<span class="subhead">Step-by-step reasoning</span>
+					<details class="reasoning">
+						<summary class="subhead">Detailed trace · {trail.length} steps</summary>
 						<ol class="steps">
 							{#each trail as item}
 								<li>{item}</li>
 							{/each}
 						</ol>
-					</div>
+					</details>
 				{/if}
 
+				<span class="subhead">Verdict &amp; trade-offs</span>
 				<ul class="bullets">
 					{#each items as item}
 						<li>{item}</li>
@@ -199,17 +207,28 @@
 	.subhead {
 		display: block;
 		margin-bottom: 0.3rem;
-		color: var(--text-muted);
+		color: #334155;
 		font-size: 10.5px;
 		font-weight: 700;
 		letter-spacing: 0.07em;
 		text-transform: uppercase;
+	}
+	.reasoning {
+		min-width: 0;
+	}
+	.reasoning > summary {
+		cursor: pointer;
+		user-select: none;
+	}
+	.reasoning[open] > summary {
+		margin-bottom: 0.35rem;
 	}
 	.steps {
 		margin: 0;
 		padding-left: 1.35rem;
 		display: grid;
 		gap: 0.25rem;
+		color: #334155;
 		font-size: 12px;
 		line-height: 1.5;
 		overflow-wrap: anywhere;
@@ -223,7 +242,7 @@
 		padding-left: 1.1rem;
 		display: grid;
 		gap: 0.25rem;
-		color: var(--text-primary);
+		color: #1e293b;
 		font-size: 12px;
 		line-height: 1.5;
 		white-space: normal;

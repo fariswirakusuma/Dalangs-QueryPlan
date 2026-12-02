@@ -36,11 +36,9 @@ import { validateAgainst, validateNetwork } from './validator';
 
 export type { PeerOutcome, PeerResult } from './peerUrl';
 
-/** A model turn that never finishes must degrade, not hang the loop. */
-// Idle bound for one streamed model turn, not a total duration: a free
-// reasoning model may legitimately stream for 30s, but 12s of silence means
-// the provider is gone and the deterministic path should take over.
-const INFERENCE_TIMEOUT_MS = 12_000;
+/** Two-phase stream bound: slow first byte, then a tight stall detector. */
+const INFERENCE_TTFT_MS = 30_000;
+const INFERENCE_IDLE_MS = 10_000;
 
 /** Every metric name this module emits. A test asserts each one is declared. */
 export const RUNTIME_METRICS = [
@@ -103,6 +101,8 @@ export interface TraceStep {
 	provider?: 'router' | 'byok';
 	/** Set when the model step failed and the local path produced the output. */
 	error?: string;
+	/** The model id the slot asked for (empty means proxy default). */
+	requestedModel?: string;
 }
 
 export interface BottleneckResult {
@@ -195,6 +195,8 @@ interface RunContext {
 	modelUnavailable?: string;
 	/** Summed streaming metrics across every model turn. */
 	llm?: { ttftMs: number; streamMs: number; chunks: number; bytes: number };
+	/** Concrete model the proxy resolved, per agent. */
+	resolvedModels: Map<string, string>;
 }
 
 
@@ -285,7 +287,8 @@ export class AgentRuntime {
 			toolCalls: 0,
 			remoteCalls: 0,
 			maxDepth: 0,
-			agentOutputs: new Map()
+			agentOutputs: new Map(),
+			resolvedModels: new Map()
 		};
 
 		try {
@@ -419,7 +422,14 @@ export class AgentRuntime {
 			ms: performance.now() - started,
 			summary: summarise(output),
 			output,
-			...(slot ? { model: slot.model, endpoint: slot.endpoint, provider: slot.mode } : {}),
+			...(slot
+				? {
+						model: ctx.resolvedModels.get(agent.name) ?? slot.model,
+						requestedModel: slot.model,
+						endpoint: slot.endpoint,
+						provider: slot.mode
+					}
+				: {}),
 			...(stepError ? { error: stepError } : {})
 		});
 		ctx.agentOutputs.set(agent.name, output);
@@ -495,7 +505,8 @@ export class AgentRuntime {
 			try {
 				result = await streamChat(slot, messages, tools, {
 					signal: ctx.signal,
-					timeoutMs: INFERENCE_TIMEOUT_MS
+					ttftTimeoutMs: INFERENCE_TTFT_MS,
+					idleTimeoutMs: INFERENCE_IDLE_MS
 				});
 			} catch (error) {
 				// The visitor still waited on the model, so the time belongs to
@@ -503,7 +514,7 @@ export class AgentRuntime {
 				if (error instanceof InferenceError) this.#recordLlmFailure(ctx, performance.now() - turnStarted);
 				throw error;
 			}
-			this.#recordLlm(ctx, result);
+			this.#recordLlm(ctx, agent.name, result);
 			// A 200 with no SSE frames is a broken stream, not an empty answer:
 			// without this the loop retries until max_turns and hides the cause.
 			if (result.chunkCount === 0) {
@@ -547,7 +558,8 @@ export class AgentRuntime {
 		this.#metrics.record('proxy_bytes_transferred', llm.bytes);
 	}
 
-	#recordLlm(ctx: RunContext, result: StreamResult): void {
+	#recordLlm(ctx: RunContext, agent: string, result: StreamResult): void {
+		if (result.resolvedModel) ctx.resolvedModels.set(agent, result.resolvedModel);
 		const first = ctx.llm === undefined;
 		const llm = ctx.llm ?? { ttftMs: result.ttftMs, streamMs: 0, chunks: 0, bytes: 0 };
 		llm.streamMs += result.streamMs;
@@ -780,8 +792,23 @@ function systemPrompt(agent: NetworkDefinition['agents'][number]): string {
 }
 
 function parseArguments(raw: string): Record<string, unknown> {
+	return parseToolArguments(raw);
+}
+
+/**
+ * Free models sometimes wrap tool arguments in a markdown fence or leave a
+ * trailing comma. Repair only those shapes; strict schema validation still
+ * runs afterwards, so a wrong structure fails closed.
+ */
+export function parseToolArguments(raw: string): Record<string, unknown> {
+	let text = raw.trim();
+	text = text.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
+	const start = text.indexOf('{');
+	const end = text.lastIndexOf('}');
+	if (start >= 0 && end > start) text = text.slice(start, end + 1);
+	text = text.replace(/,(\s*[}\]])/g, '$1');
 	try {
-		const parsed = JSON.parse(raw || '{}');
+		const parsed = JSON.parse(text || '{}');
 		return typeof parsed === 'object' && parsed !== null ? (parsed as Record<string, unknown>) : {};
 	} catch {
 		throw new Error('tool arguments were not valid JSON');

@@ -14,6 +14,19 @@
 		result: RunResult | null;
 		onApplyIndex?: (index: CatalogIndex) => void;
 	} = $props();
+
+	let copied = $state(false);
+	async function copyDdl() {
+		const sql = result?.summary.export_sql?.trim();
+		if (!sql) return;
+		try {
+			await navigator.clipboard.writeText(sql);
+			copied = true;
+			setTimeout(() => (copied = false), 1500);
+		} catch {
+			// Clipboard permission can be denied; the SQL stays selectable below.
+		}
+	}
 </script>
 
 {#if !result}
@@ -63,7 +76,10 @@
 	{/if}
 
 	{#if result.summary.export_sql}
-		<h3>Exported DDL</h3>
+		<div class="ddl-head">
+			<h3>Exported DDL</h3>
+			<button type="button" class="copy" onclick={copyDdl}>{copied ? 'Copied!' : 'Copy DDL'}</button>
+		</div>
 		<pre>{result.summary.export_sql.trim()}</pre>
 	{/if}
 {/if}
@@ -71,6 +87,25 @@
 <style>
 	.muted {
 		color: var(--text-muted);
+	}
+	.ddl-head {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.5rem;
+	}
+	.copy {
+		border: 1px solid var(--border-crisp);
+		border-radius: 6px;
+		background: var(--bg-surface);
+		padding: 0.2rem 0.5rem;
+		color: #1e293b;
+		font-size: 11.5px;
+		font-weight: 600;
+		cursor: pointer;
+	}
+	.copy:hover {
+		background: var(--bg-subtle);
 	}
 	.kpi-grid {
 		display: grid;
