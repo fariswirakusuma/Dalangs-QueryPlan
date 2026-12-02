@@ -61,10 +61,10 @@ test('computes the plan in the worker and projects a missing index', async ({ pa
 test('runs the agentic optimizer with 3 agents and shows rationale', async ({ page }) => {
 	// A real provider is slower than the deterministic path; the default 15s
 	// expect timeout is for local Wasm, not for three model turns.
-	test.setTimeout(120_000);
+	test.setTimeout(180_000);
 	await ready(page);
 	await page.getByRole('button', { name: 'Run Agentic Optimizer' }).click();
-	await expect(page.getByRole('button', { name: 'Stop' })).toHaveCount(0, { timeout: 90_000 });
+	await expect(page.getByRole('button', { name: 'Stop' })).toHaveCount(0, { timeout: 150_000 });
 	await expect(page.getByRole('button', { name: 'Run Agentic Optimizer' })).toBeEnabled();
 
 	await expect(panel(page, 'Agent loop')).toContainText('3 invocations');
@@ -132,6 +132,25 @@ test('refuses the cross-site peer call when consent is denied', async ({ page })
 	await openTab(page, 'Telemetry & Audit');
 	const consentRow = panel(page, 'Wasm telemetry').getByRole('row', { name: /consent_decision/ });
 	await expect(consentRow).toContainText('denied');
+});
+
+test('fails closed on an invalid MCP endpoint before any consent or contact', async ({ page }) => {
+	await ready(page);
+	await page.getByRole('button', { name: 'MCP' }).click();
+
+	const dialog = page.getByRole('dialog', { name: 'Discover MCP service' });
+	await expect(dialog).toBeVisible();
+
+	// Plaintext remote endpoint: rejected locally, nothing is contacted.
+	await dialog.locator('#mcp-url').fill('http://tools.example/mcp');
+	await dialog.getByRole('button', { name: 'Allow & discover' }).click();
+	await expect(dialog.getByRole('alert')).toContainText('Fail-closed');
+	await expect(dialog.getByRole('alert')).toContainText('HTTPS');
+
+	// A denied request is reported and stays fail-closed.
+	await dialog.locator('#mcp-url').fill('https://tools.example/mcp');
+	await dialog.getByRole('button', { name: 'Deny' }).click();
+	await expect(dialog.getByRole('status')).toContainText('denied');
 });
 
 test('reports an out-of-catalog query with a source position', async ({ page }) => {

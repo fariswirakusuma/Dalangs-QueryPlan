@@ -15,7 +15,7 @@ import { CatalogStore } from '#lib/state/catalogStore.svelte';
 import { QueryTabsStore } from '#lib/state/queryTabsStore.svelte';
 import { InferenceStore, type InferenceTarget } from '#lib/state/inferenceStore.svelte';
 import { WasmBridge } from '#lib/wasm/workerClient';
-import { ConsentGate, type ConsentDecision, type ConsentRequest } from './consentGuard';
+import { ConsentGate, type ConsentDecision, type ConsentKind, type ConsentRequest } from './consentGuard';
 import type { InferenceSettings } from './inference';
 import { AgentRuntime, type ActionClient, type PeerResult, type RunResult } from './orchestrator';
 import { composeSummary, detectBottleneck, projectIndexes } from './wasmVerifierTool';
@@ -67,6 +67,7 @@ export class PlaygroundSession {
 	#consent?: ConsentGate;
 	#runtime?: AgentRuntime;
 	#computeController: AbortController | null = null;
+	#mcpOpenedAt = 0;
 
 	// --- state owned by the stores, re-exposed for the page -------------------
 	get catalog(): Catalog {
@@ -433,13 +434,13 @@ export class PlaygroundSession {
 
 	async approveMcpDiscovery(rawUrl: string): Promise<void> {
 		if (!this.#runtime) return;
-		this.mcpNote = '';
 		let target: string;
 		try {
 			target = validateMcpUrl(rawUrl);
 		} catch (error) {
 			const detail = error instanceof Error ? error.message : String(error);
-			this.#recordConsent('mcp_discovery', rawUrl.trim() || '(empty)', 'denied');
+			// The raw string may embed credentials: never copy it into the audit log.
+			this.#recordConsent('mcp_discovery', '(invalid endpoint)', 'denied');
 			this.mcpNote = `Fail-closed: ${detail}`;
 			this.#refreshMetrics();
 			return;
@@ -447,8 +448,7 @@ export class PlaygroundSession {
 
 		this.#recordConsent('mcp_discovery', target, 'granted');
 		try {
-			const result = await this.#runtime.probeMcpEndpoint(target);
-			this.mcpNote = result.detail;
+			this.mcpNote = await this.#runtime.probeMcpEndpoint(target);
 		} catch (error) {
 			this.mcpNote = `Fail-closed: ${error instanceof Error ? error.message : String(error)}`;
 		} finally {
@@ -457,20 +457,27 @@ export class PlaygroundSession {
 	}
 
 	denyMcpDiscovery(rawUrl: string): void {
-		const target = rawUrl.trim() || '(empty)';
-		let normalized = target;
+		let normalized = '(invalid endpoint)';
 		try {
 			normalized = validateMcpUrl(rawUrl);
 		} catch {
-			// Invalid URL is still denied fail-closed; keep the raw target for audit.
+			// An invalid URL is still a refusal, but it must not reach the log raw.
 		}
 		this.#recordConsent('mcp_discovery', normalized, 'denied');
 		this.mcpNote = `Fail-closed: MCP discovery denied for ${normalized}.`;
 		this.#refreshMetrics();
 	}
 
-	#recordConsent(kind: string, target: string, decision: ConsentDecision): void {
-		this.#consent?.record(decision);
+	/** Opens the MCP dialog and starts the consent wait clock. */
+	beginMcpDialog(): void {
+		this.mcpNote = '';
+		this.#mcpOpenedAt = performance.now();
+	}
+
+	#recordConsent(kind: ConsentKind, target: string, decision: ConsentDecision): void {
+		const waitMs = this.#mcpOpenedAt > 0 ? performance.now() - this.#mcpOpenedAt : 0;
+		this.#mcpOpenedAt = 0;
+		this.#consent?.record(decision, waitMs);
 		this.consentLog = [
 			{ at: new Date().toISOString(), kind, target, decision },
 			...this.consentLog

@@ -17,7 +17,9 @@ const apiBase = (import.meta.env.VITE_API_BASE ?? '').replace(/\/$/, '');
 const DEFAULT_SETTINGS: InferenceSettings = {
 	mode: 'router',
 	routerEndpoint: `${apiBase}/api/chat`,
-	routerModel: 'openrouter/free',
+	// Empty means "whatever UPSTREAM_MODEL the proxy holds": the site owns its
+	// default model, and a pinned client id would silently override it.
+	routerModel: '',
 	byokEndpoint: 'https://api.openai.com/v1/chat/completions',
 	byokModel: 'gpt-4o-mini',
 	byokKey: '',

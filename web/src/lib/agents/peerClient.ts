@@ -104,60 +104,61 @@ export class PeerClient {
 		return direct;
 	}
 
-	/** MCP discovery is gated even when the network declares no MCP servers. */
-	async discoverMcp(): Promise<{ servers: string[] }> {
-		const decision = await this.#consent.request({
-			kind: 'mcp_discovery',
-			title: 'Discover MCP services?',
-			detail:
-				'Discovery contacts third-party MCP endpoints. This network declares none, so nothing will be contacted; the consent gate still applies.',
-			target: 'mcp://declared-servers'
-		});
-		if (decision === 'denied') return { servers: [] };
-		const declared = (this.#network as unknown as { mcp?: { servers?: string[] } }).mcp?.servers ?? [];
-		return { servers: declared };
-	}
-
 	/**
 	 * Probes a user-supplied MCP endpoint after explicit consent. Validation is
-	 * fail-closed and the probe never sends credentials.
+	 * fail-closed, the probe never sends credentials, and it speaks the MCP
+	 * JSON-RPC handshake instead of guessing with a GET.
 	 */
-	async probeMcpEndpoint(rawUrl: string): Promise<{ ok: boolean; detail: string }> {
+	async probeMcpEndpoint(rawUrl: string): Promise<string> {
 		let target: string;
 		try {
 			target = validateMcpUrl(rawUrl);
 		} catch (error) {
 			const detail = error instanceof Error ? error.message : String(error);
 			this.#metrics.record('operation_outcome_status', 'failed');
-			return { ok: false, detail: `Fail-closed: ${detail}` };
+			return `Fail-closed: ${detail}`;
 		}
 
 		const controller = new AbortController();
 		const timer = setTimeout(() => controller.abort(), this.#transport.timeoutMs);
 		try {
 			const response = await fetch(target, {
-				method: 'GET',
-				headers: { Accept: 'application/json, text/event-stream, */*' },
+				method: 'POST',
+				headers: {
+					'Content-Type': 'application/json',
+					Accept: 'application/json, text/event-stream'
+				},
 				credentials: 'omit',
+				body: JSON.stringify({
+					jsonrpc: '2.0',
+					id: 1,
+					method: 'initialize',
+					params: {
+						protocolVersion: '2025-06-18',
+						capabilities: {},
+						clientInfo: { name: 'dalangs-queryplan', version: '1.0.0' }
+					}
+				}),
 				signal: controller.signal
 			});
+			if (response.status === 401 || response.status === 403) {
+				this.#metrics.record('operation_outcome_status', 'refused');
+				return `Fail-closed: MCP endpoint ${target} requires authorization (HTTP ${response.status}); no credentials were sent.`;
+			}
 			if (!response.ok) {
 				this.#metrics.record('operation_outcome_status', 'failed');
-				return { ok: false, detail: `Fail-closed: MCP endpoint ${target} replied HTTP ${response.status}.` };
+				return `Fail-closed: MCP endpoint ${target} rejected initialize with HTTP ${response.status}.`;
 			}
 			this.#metrics.record('operation_outcome_status', 'success');
-			return { ok: true, detail: `MCP endpoint reachable with consent: ${target} (HTTP ${response.status}).` };
+			return `MCP endpoint answered initialize with consent: ${target} (HTTP ${response.status}).`;
 		} catch (error) {
 			if (controller.signal.aborted) {
 				this.#metrics.record('operation_outcome_status', 'unknown_outcome');
-				return {
-					ok: false,
-					detail: `Fail-closed: MCP endpoint ${target} did not answer before timeout; no retry was attempted.`
-				};
+				return `Fail-closed: MCP endpoint ${target} did not answer before timeout; no retry was attempted.`;
 			}
 			this.#metrics.record('operation_outcome_status', 'failed');
 			const detail = error instanceof Error ? error.message : String(error);
-			return { ok: false, detail: `Fail-closed: MCP endpoint unreachable (${detail}).` };
+			return `Fail-closed: MCP endpoint unreachable (${detail}).`;
 		} finally {
 			clearTimeout(timer);
 		}

@@ -62,7 +62,7 @@
 	{runtimeLabel}
 	onOpenSettings={() => (settingsOpen = true)}
 	onDiscoverMcp={() => {
-		session.mcpNote = '';
+		session.beginMcpDialog();
 		mcpOpen = true;
 	}}
 />

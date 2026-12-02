@@ -37,6 +37,10 @@ import { validateAgainst, validateNetwork } from './validator';
 export type { PeerOutcome, PeerResult } from './peerUrl';
 
 /** A model turn that never finishes must degrade, not hang the loop. */
+// Fail-fast bound for one streamed model turn. The router's free tier can
+// stream reasoning for longer than this; waiting more only delays the
+// deterministic fallback, so a fixed slow model is fixed in the Inference
+// dialog or UPSTREAM_MODEL, not by raising this.
 const INFERENCE_TIMEOUT_MS = 12_000;
 
 /** Every metric name this module emits. A test asserts each one is declared. */
@@ -344,13 +348,8 @@ export class AgentRuntime {
 		return this.#peers.callPeer(input);
 	}
 
-	/** MCP discovery is gated even when the network declares no MCP servers. */
-	discoverMcp(): Promise<{ servers: string[] }> {
-		return this.#peers.discoverMcp();
-	}
-
 	/** Probes a user-supplied MCP endpoint. Validation and fetch are fail-closed. */
-	probeMcpEndpoint(target: string): Promise<{ ok: boolean; detail: string }> {
+	probeMcpEndpoint(target: string): Promise<string> {
 		return this.#peers.probeMcpEndpoint(target);
 	}
 
@@ -393,8 +392,10 @@ export class AgentRuntime {
 				stepError = describeInferenceFailure(error);
 				ctx.inferenceError ??= stepError;
 				// One transport failure is enough: every later agent would hit
-				// the same wall, so they run locally immediately instead.
-				if (error instanceof InferenceError) ctx.modelUnavailable ??= stepError;
+				// the same wall, so they run locally immediately instead. The
+				// agent name keeps a delegated failure from being reported as
+				// the parent agent's own error.
+				if (error instanceof InferenceError) ctx.modelUnavailable ??= `${agent.name}: ${stepError}`;
 				mode = 'deterministic';
 				output = await this.#deterministicAgent(ctx, agent);
 			}

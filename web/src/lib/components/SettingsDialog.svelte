@@ -75,7 +75,7 @@
 		onSave({
 			...form,
 			mode: 'router',
-			routerModel: 'openrouter/free',
+			routerModel: '',
 			byokEndpoint: 'https://api.openai.com/v1/chat/completions',
 			byokModel: 'gpt-4o-mini',
 			byokKey: '',

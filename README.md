@@ -102,7 +102,7 @@ sam build --template deploy/template.yaml && sam deploy --guided
 
 `deploy/Dockerfile.backend` runs the proxy under the Lambda-equivalent caps: 256 MB, 0.25 vCPU, read-only root filesystem. Its healthcheck invokes the binary (`/server -healthcheck`) because the distroless image has no shell or curl.
 
-`deploy/Dockerfile.frontend` builds the static SvelteKit output in a `node:24-alpine` stage and serves it from nginx with `application/wasm` and a `200.html` fallback. `VITE_API_BASE` is a build argument that sets the proxy origin the browser calls.
+`deploy/Dockerfile.frontend` builds the static SvelteKit output in a `node:24-alpine` stage and serves it from nginx with `application/wasm` and a `200.html` fallback. In the full compose profile the browser calls same-origin `/api/chat` and nginx forwards it to the proxy container; elsewhere `VITE_API_BASE` is a build argument that sets the proxy origin the browser calls.
 
 `deploy/template.yaml` deploys the Lambda image behind a Function URL in `InvokeMode: RESPONSE_STREAM`. Function-level CORS is not configured; the Fiber origin guard is the only CORS authority. `cmd/lambda` is the function itself (no adapter extension): it replays each Function URL event onto the Fiber app over a loopback socket, so `/api/chat` still streams SSE frames instead of buffering the completion. The Function URL source IP becomes the rate-limit key over that loopback hop.
 
