@@ -14,7 +14,10 @@
     "surface": "browser",
     "runtime": "js-agent-runtime",
     "agent_invocation": "in-browser",
-    "validation": { "mode": "json_schema", "when": "pre_execution" },
+    "validation": {
+      "mode": "json_schema",
+      "when": "pre_execution"
+    },
     "limits": {
       "max_delegation_depth": 4,
       "max_agent_invocations": 12,
@@ -36,7 +39,11 @@
   "inference": {
     "default_router": "/api/chat",
     "protocol": "https_sse",
-    "byok": { "supported": true, "credential_storage": "memory_only", "wipe": "explicit_and_on_unload" }
+    "byok": {
+      "supported": true,
+      "credential_storage": "memory_only",
+      "wipe": "explicit_and_on_unload"
+    }
   },
   "peers": [
     {
@@ -46,7 +53,10 @@
       "demo_fallback": "/peers/dba-policy/agent-manifest.json",
       "policy": {
         "sly_data": "deny_by_default",
-        "allowed_fields": ["query_text", "plan_summary"],
+        "allowed_fields": [
+          "query_text",
+          "plan_summary"
+        ],
         "consent_required": true
       }
     }
@@ -66,6 +76,7 @@
       "/presets/ecommerce_scale.json",
       "/presets/airlines_scale.json",
       "/presets/campus_scale.json",
+      "/presets/warehouse_mesh.json",
       "/schemas/local-site-action.schema.json"
     ]
   }

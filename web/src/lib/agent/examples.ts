@@ -14,7 +14,9 @@ export const PRESET_QUERIES: Record<string, string> = {
 	airlines:
 		'SELECT b.id, b.fare_class FROM bookings b JOIN flights f ON b.flight_id = f.id WHERE f.aircraft_id = 77 AND b.passenger_id = 123456',
 	campus:
-		'SELECT e.id, e.grade FROM enrollments e JOIN courses c ON e.course_id = c.id WHERE e.course_id = 4242'
+		'SELECT e.id, e.grade FROM enrollments e JOIN courses c ON e.course_id = c.id WHERE e.course_id = 4242',
+	warehouse:
+		'SELECT l.id, l.amount_cents FROM sales_order_lines l JOIN products p ON l.product_id = p.id WHERE p.brand_id = 4242 AND l.amount_cents = 4999'
 };
 
 const IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_$]*$/;

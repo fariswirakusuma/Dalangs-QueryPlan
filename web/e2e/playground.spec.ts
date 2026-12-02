@@ -73,7 +73,7 @@ test('runs the agentic optimizer with 3 agents and shows rationale', async ({ pa
 test('every preset example query runs against its own catalog', async ({ page }) => {
 	await ready(page);
 
-	for (const preset of ['E-Commerce Scale', 'Airlines Scale', 'Campus Scale']) {
+	for (const preset of ['E-Commerce Scale', 'Airlines Scale', 'Campus Scale', 'Warehouse Mesh']) {
 		await page.locator('#preset').selectOption({ label: preset });
 		await runPlan(page);
 		await expect(page.getByRole('alert')).toHaveCount(0);

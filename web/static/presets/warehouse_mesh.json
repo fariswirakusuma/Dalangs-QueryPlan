@@ -1,0 +1,2355 @@
+{
+  "name": "warehouse",
+  "display_name": "Warehouse Mesh",
+  "tables": [
+    {
+      "name": "sales_order_lines",
+      "rows": 80000000,
+      "pageSize": 8192,
+      "columns": [
+        {
+          "name": "id",
+          "distinct": 80000000,
+          "indexed": true
+        },
+        {
+          "name": "order_id",
+          "distinct": 20000000,
+          "indexed": true
+        },
+        {
+          "name": "product_id",
+          "distinct": 2400000,
+          "indexed": true
+        },
+        {
+          "name": "quantity",
+          "distinct": 12,
+          "indexed": false
+        },
+        {
+          "name": "amount_cents",
+          "distinct": 3100000,
+          "indexed": false
+        },
+        {
+          "name": "line_status",
+          "distinct": 7,
+          "indexed": false
+        }
+      ],
+      "indexes": [
+        {
+          "name": "pk_sales_order_lines",
+          "columns": [
+            "id"
+          ],
+          "unique": true
+        },
+        {
+          "name": "idx_sales_order_lines_order",
+          "columns": [
+            "order_id"
+          ],
+          "unique": false
+        }
+      ]
+    },
+    {
+      "name": "web_events",
+      "rows": 95000000,
+      "pageSize": 8192,
+      "columns": [
+        {
+          "name": "id",
+          "distinct": 95000000,
+          "indexed": true
+        },
+        {
+          "name": "session_id",
+          "distinct": 60000000,
+          "indexed": true
+        },
+        {
+          "name": "customer_id",
+          "distinct": 5000000,
+          "indexed": false
+        },
+        {
+          "name": "event_type",
+          "distinct": 42,
+          "indexed": false
+        },
+        {
+          "name": "page_id",
+          "distinct": 180000,
+          "indexed": false
+        },
+        {
+          "name": "occurred_at_ms",
+          "distinct": 95000000,
+          "indexed": true
+        }
+      ],
+      "indexes": [
+        {
+          "name": "pk_web_events",
+          "columns": [
+            "id"
+          ],
+          "unique": true
+        }
+      ]
+    },
+    {
+      "name": "inventory_movements",
+      "rows": 42000000,
+      "pageSize": 8192,
+      "columns": [
+        {
+          "name": "id",
+          "distinct": 42000000,
+          "indexed": true
+        },
+        {
+          "name": "product_id",
+          "distinct": 2400000,
+          "indexed": true
+        },
+        {
+          "name": "warehouse_id",
+          "distinct": 420,
+          "indexed": true
+        },
+        {
+          "name": "movement_type",
+          "distinct": 9,
+          "indexed": false
+        },
+        {
+          "name": "quantity",
+          "distinct": 400,
+          "indexed": false
+        },
+        {
+          "name": "moved_at_ms",
+          "distinct": 42000000,
+          "indexed": true
+        }
+      ],
+      "indexes": [
+        {
+          "name": "pk_inventory_movements",
+          "columns": [
+            "id"
+          ],
+          "unique": true
+        }
+      ]
+    },
+    {
+      "name": "payments",
+      "rows": 28000000,
+      "pageSize": 8192,
+      "columns": [
+        {
+          "name": "id",
+          "distinct": 28000000,
+          "indexed": true
+        },
+        {
+          "name": "order_id",
+          "distinct": 20000000,
+          "indexed": true
+        },
+        {
+          "name": "method_id",
+          "distinct": 24,
+          "indexed": false
+        },
+        {
+          "name": "amount_cents",
+          "distinct": 2400000,
+          "indexed": false
+        },
+        {
+          "name": "captured",
+          "distinct": 2,
+          "indexed": false
+        }
+      ],
+      "indexes": [
+        {
+          "name": "pk_payments",
+          "columns": [
+            "id"
+          ],
+          "unique": true
+        }
+      ]
+    },
+    {
+      "name": "shipments",
+      "rows": 18000000,
+      "pageSize": 8192,
+      "columns": [
+        {
+          "name": "id",
+          "distinct": 18000000,
+          "indexed": true
+        },
+        {
+          "name": "order_id",
+          "distinct": 18000000,
+          "indexed": true
+        },
+        {
+          "name": "carrier_id",
+          "distinct": 140,
+          "indexed": false
+        },
+        {
+          "name": "route_id",
+          "distinct": 3600,
+          "indexed": false
+        },
+        {
+          "name": "delivered",
+          "distinct": 2,
+          "indexed": false
+        }
+      ],
+      "indexes": [
+        {
+          "name": "pk_shipments",
+          "columns": [
+            "id"
+          ],
+          "unique": true
+        }
+      ]
+    },
+    {
+      "name": "returns",
+      "rows": 4200000,
+      "pageSize": 8192,
+      "columns": [
+        {
+          "name": "id",
+          "distinct": 4200000,
+          "indexed": true
+        },
+        {
+          "name": "order_line_id",
+          "distinct": 4200000,
+          "indexed": true
+        },
+        {
+          "name": "reason_id",
+          "distinct": 36,
+          "indexed": false
+        },
+        {
+          "name": "refund_cents",
+          "distinct": 900000,
+          "indexed": false
+        }
+      ],
+      "indexes": [
+        {
+          "name": "pk_returns",
+          "columns": [
+            "id"
+          ],
+          "unique": true
+        }
+      ]
+    },
+    {
+      "name": "support_tickets",
+      "rows": 7500000,
+      "pageSize": 8192,
+      "columns": [
+        {
+          "name": "id",
+          "distinct": 7500000,
+          "indexed": true
+        },
+        {
+          "name": "customer_id",
+          "distinct": 5000000,
+          "indexed": true
+        },
+        {
+          "name": "queue_id",
+          "distinct": 64,
+          "indexed": false
+        },
+        {
+          "name": "priority",
+          "distinct": 5,
+          "indexed": false
+        },
+        {
+          "name": "resolved",
+          "distinct": 2,
+          "indexed": false
+        }
+      ],
+      "indexes": [
+        {
+          "name": "pk_support_tickets",
+          "columns": [
+            "id"
+          ],
+          "unique": true
+        }
+      ]
+    },
+    {
+      "name": "clickstream_sessions",
+      "rows": 60000000,
+      "pageSize": 8192,
+      "columns": [
+        {
+          "name": "id",
+          "distinct": 60000000,
+          "indexed": true
+        },
+        {
+          "name": "customer_id",
+          "distinct": 5000000,
+          "indexed": false
+        },
+        {
+          "name": "channel_id",
+          "distinct": 24,
+          "indexed": false
+        },
+        {
+          "name": "device_id",
+          "distinct": 12,
+          "indexed": false
+        },
+        {
+          "name": "started_at_ms",
+          "distinct": 60000000,
+          "indexed": true
+        }
+      ],
+      "indexes": [
+        {
+          "name": "pk_clickstream_sessions",
+          "columns": [
+            "id"
+          ],
+          "unique": true
+        }
+      ]
+    },
+    {
+      "name": "ad_impressions",
+      "rows": 88000000,
+      "pageSize": 8192,
+      "columns": [
+        {
+          "name": "id",
+          "distinct": 88000000,
+          "indexed": true
+        },
+        {
+          "name": "campaign_id",
+          "distinct": 12000,
+          "indexed": true
+        },
+        {
+          "name": "ad_group_id",
+          "distinct": 96000,
+          "indexed": false
+        },
+        {
+          "name": "cost_micros",
+          "distinct": 8800000,
+          "indexed": false
+        },
+        {
+          "name": "clicked",
+          "distinct": 2,
+          "indexed": false
+        }
+      ],
+      "indexes": [
+        {
+          "name": "pk_ad_impressions",
+          "columns": [
+            "id"
+          ],
+          "unique": true
+        }
+      ]
+    },
+    {
+      "name": "usage_records",
+      "rows": 50000000,
+      "pageSize": 8192,
+      "columns": [
+        {
+          "name": "id",
+          "distinct": 50000000,
+          "indexed": true
+        },
+        {
+          "name": "tenant_id",
+          "distinct": 6500,
+          "indexed": true
+        },
+        {
+          "name": "plan_id",
+          "distinct": 48,
+          "indexed": false
+        },
+        {
+          "name": "units",
+          "distinct": 12000,
+          "indexed": false
+        },
+        {
+          "name": "billed",
+          "distinct": 2,
+          "indexed": false
+        }
+      ],
+      "indexes": [
+        {
+          "name": "pk_usage_records",
+          "columns": [
+            "id"
+          ],
+          "unique": true
+        }
+      ]
+    },
+    {
+      "name": "ledger_entries",
+      "rows": 70000000,
+      "pageSize": 8192,
+      "columns": [
+        {
+          "name": "id",
+          "distinct": 70000000,
+          "indexed": true
+        },
+        {
+          "name": "account_id",
+          "distinct": 2400,
+          "indexed": true
+        },
+        {
+          "name": "cost_center_id",
+          "distinct": 600,
+          "indexed": false
+        },
+        {
+          "name": "debit_cents",
+          "distinct": 7000000,
+          "indexed": false
+        },
+        {
+          "name": "credit_cents",
+          "distinct": 7000000,
+          "indexed": false
+        }
+      ],
+      "indexes": [
+        {
+          "name": "pk_ledger_entries",
+          "columns": [
+            "id"
+          ],
+          "unique": true
+        }
+      ]
+    },
+    {
+      "name": "time_entries",
+      "rows": 30000000,
+      "pageSize": 8192,
+      "columns": [
+        {
+          "name": "id",
+          "distinct": 30000000,
+          "indexed": true
+        },
+        {
+          "name": "employee_id",
+          "distinct": 52000,
+          "indexed": true
+        },
+        {
+          "name": "project_id",
+          "distinct": 14000,
+          "indexed": false
+        },
+        {
+          "name": "hours_milli",
+          "distinct": 24000,
+          "indexed": false
+        },
+        {
+          "name": "approved",
+          "distinct": 2,
+          "indexed": false
+        }
+      ],
+      "indexes": [
+        {
+          "name": "pk_time_entries",
+          "columns": [
+            "id"
+          ],
+          "unique": true
+        }
+      ]
+    },
+    {
+      "name": "api_requests",
+      "rows": 99000000,
+      "pageSize": 8192,
+      "columns": [
+        {
+          "name": "id",
+          "distinct": 99000000,
+          "indexed": true
+        },
+        {
+          "name": "tenant_id",
+          "distinct": 6500,
+          "indexed": true
+        },
+        {
+          "name": "endpoint_id",
+          "distinct": 4200,
+          "indexed": false
+        },
+        {
+          "name": "status_code",
+          "distinct": 48,
+          "indexed": false
+        },
+        {
+          "name": "latency_us",
+          "distinct": 99000000,
+          "indexed": false
+        }
+      ],
+      "indexes": [
+        {
+          "name": "pk_api_requests",
+          "columns": [
+            "id"
+          ],
+          "unique": true
+        }
+      ]
+    },
+    {
+      "name": "sensor_readings",
+      "rows": 90000000,
+      "pageSize": 8192,
+      "columns": [
+        {
+          "name": "id",
+          "distinct": 90000000,
+          "indexed": true
+        },
+        {
+          "name": "server_id",
+          "distinct": 18000,
+          "indexed": true
+        },
+        {
+          "name": "metric_id",
+          "distinct": 320,
+          "indexed": false
+        },
+        {
+          "name": "value_milli",
+          "distinct": 9000000,
+          "indexed": false
+        },
+        {
+          "name": "sampled_at_ms",
+          "distinct": 90000000,
+          "indexed": true
+        }
+      ],
+      "indexes": [
+        {
+          "name": "pk_sensor_readings",
+          "columns": [
+            "id"
+          ],
+          "unique": true
+        }
+      ]
+    },
+    {
+      "name": "price_changes",
+      "rows": 12000000,
+      "pageSize": 8192,
+      "columns": [
+        {
+          "name": "id",
+          "distinct": 12000000,
+          "indexed": true
+        },
+        {
+          "name": "product_id",
+          "distinct": 2400000,
+          "indexed": true
+        },
+        {
+          "name": "old_price_cents",
+          "distinct": 480000,
+          "indexed": false
+        },
+        {
+          "name": "new_price_cents",
+          "distinct": 480000,
+          "indexed": false
+        },
+        {
+          "name": "reason_id",
+          "distinct": 18,
+          "indexed": false
+        }
+      ],
+      "indexes": [
+        {
+          "name": "pk_price_changes",
+          "columns": [
+            "id"
+          ],
+          "unique": true
+        }
+      ]
+    },
+    {
+      "name": "stock_counts",
+      "rows": 9000000,
+      "pageSize": 8192,
+      "columns": [
+        {
+          "name": "id",
+          "distinct": 9000000,
+          "indexed": true
+        },
+        {
+          "name": "product_id",
+          "distinct": 2400000,
+          "indexed": true
+        },
+        {
+          "name": "warehouse_id",
+          "distinct": 420,
+          "indexed": true
+        },
+        {
+          "name": "counted_units",
+          "distinct": 900,
+          "indexed": false
+        },
+        {
+          "name": "variance_units",
+          "distinct": 200,
+          "indexed": false
+        }
+      ],
+      "indexes": [
+        {
+          "name": "pk_stock_counts",
+          "columns": [
+            "id"
+          ],
+          "unique": true
+        }
+      ]
+    },
+    {
+      "name": "forecast_rows",
+      "rows": 25000000,
+      "pageSize": 8192,
+      "columns": [
+        {
+          "name": "id",
+          "distinct": 25000000,
+          "indexed": true
+        },
+        {
+          "name": "product_id",
+          "distinct": 2400000,
+          "indexed": true
+        },
+        {
+          "name": "warehouse_id",
+          "distinct": 420,
+          "indexed": false
+        },
+        {
+          "name": "forecast_units",
+          "distinct": 24000,
+          "indexed": false
+        },
+        {
+          "name": "model_id",
+          "distinct": 96,
+          "indexed": false
+        }
+      ],
+      "indexes": [
+        {
+          "name": "pk_forecast_rows",
+          "columns": [
+            "id"
+          ],
+          "unique": true
+        }
+      ]
+    },
+    {
+      "name": "experiment_exposures",
+      "rows": 40000000,
+      "pageSize": 8192,
+      "columns": [
+        {
+          "name": "id",
+          "distinct": 40000000,
+          "indexed": true
+        },
+        {
+          "name": "experiment_id",
+          "distinct": 2800,
+          "indexed": true
+        },
+        {
+          "name": "variant_id",
+          "distinct": 2,
+          "indexed": false
+        },
+        {
+          "name": "customer_id",
+          "distinct": 5000000,
+          "indexed": false
+        },
+        {
+          "name": "converted",
+          "distinct": 2,
+          "indexed": false
+        }
+      ],
+      "indexes": [
+        {
+          "name": "pk_experiment_exposures",
+          "columns": [
+            "id"
+          ],
+          "unique": true
+        }
+      ]
+    },
+    {
+      "name": "loyalty_transactions",
+      "rows": 15000000,
+      "pageSize": 8192,
+      "columns": [
+        {
+          "name": "id",
+          "distinct": 15000000,
+          "indexed": true
+        },
+        {
+          "name": "customer_id",
+          "distinct": 5000000,
+          "indexed": true
+        },
+        {
+          "name": "points",
+          "distinct": 15000,
+          "indexed": false
+        },
+        {
+          "name": "kind",
+          "distinct": 6,
+          "indexed": false
+        }
+      ],
+      "indexes": [
+        {
+          "name": "pk_loyalty_transactions",
+          "columns": [
+            "id"
+          ],
+          "unique": true
+        }
+      ]
+    },
+    {
+      "name": "gift_card_redemptions",
+      "rows": 6000000,
+      "pageSize": 8192,
+      "columns": [
+        {
+          "name": "id",
+          "distinct": 6000000,
+          "indexed": true
+        },
+        {
+          "name": "gift_card_id",
+          "distinct": 900000,
+          "indexed": true
+        },
+        {
+          "name": "order_id",
+          "distinct": 6000000,
+          "indexed": false
+        },
+        {
+          "name": "amount_cents",
+          "distinct": 600000,
+          "indexed": false
+        }
+      ],
+      "indexes": [
+        {
+          "name": "pk_gift_card_redemptions",
+          "columns": [
+            "id"
+          ],
+          "unique": true
+        }
+      ]
+    },
+    {
+      "name": "invoice_lines",
+      "rows": 34000000,
+      "pageSize": 8192,
+      "columns": [
+        {
+          "name": "id",
+          "distinct": 34000000,
+          "indexed": true
+        },
+        {
+          "name": "invoice_id",
+          "distinct": 11000000,
+          "indexed": true
+        },
+        {
+          "name": "product_id",
+          "distinct": 2400000,
+          "indexed": false
+        },
+        {
+          "name": "amount_cents",
+          "distinct": 3400000,
+          "indexed": false
+        },
+        {
+          "name": "tax_cents",
+          "distinct": 900000,
+          "indexed": false
+        }
+      ],
+      "indexes": [
+        {
+          "name": "pk_invoice_lines",
+          "columns": [
+            "id"
+          ],
+          "unique": true
+        }
+      ]
+    },
+    {
+      "name": "alerts",
+      "rows": 4500000,
+      "pageSize": 8192,
+      "columns": [
+        {
+          "name": "id",
+          "distinct": 4500000,
+          "indexed": true
+        },
+        {
+          "name": "server_id",
+          "distinct": 18000,
+          "indexed": true
+        },
+        {
+          "name": "rule_id",
+          "distinct": 640,
+          "indexed": false
+        },
+        {
+          "name": "severity",
+          "distinct": 5,
+          "indexed": false
+        },
+        {
+          "name": "acked",
+          "distinct": 2,
+          "indexed": false
+        }
+      ],
+      "indexes": [
+        {
+          "name": "pk_alerts",
+          "columns": [
+            "id"
+          ],
+          "unique": true
+        }
+      ]
+    },
+    {
+      "name": "tasks",
+      "rows": 3200000,
+      "pageSize": 8192,
+      "columns": [
+        {
+          "name": "id",
+          "distinct": 3200000,
+          "indexed": true
+        },
+        {
+          "name": "project_id",
+          "distinct": 14000,
+          "indexed": true
+        },
+        {
+          "name": "assignee_id",
+          "distinct": 52000,
+          "indexed": false
+        },
+        {
+          "name": "status_id",
+          "distinct": 8,
+          "indexed": false
+        },
+        {
+          "name": "story_points",
+          "distinct": 21,
+          "indexed": false
+        }
+      ],
+      "indexes": [
+        {
+          "name": "pk_tasks",
+          "columns": [
+            "id"
+          ],
+          "unique": true
+        }
+      ]
+    },
+    {
+      "name": "audit_log",
+      "rows": 65000000,
+      "pageSize": 8192,
+      "columns": [
+        {
+          "name": "id",
+          "distinct": 65000000,
+          "indexed": true
+        },
+        {
+          "name": "actor_id",
+          "distinct": 52000,
+          "indexed": true
+        },
+        {
+          "name": "action_id",
+          "distinct": 240,
+          "indexed": false
+        },
+        {
+          "name": "entity_id",
+          "distinct": 9000000,
+          "indexed": false
+        },
+        {
+          "name": "occurred_at_ms",
+          "distinct": 65000000,
+          "indexed": true
+        }
+      ],
+      "indexes": [
+        {
+          "name": "pk_audit_log",
+          "columns": [
+            "id"
+          ],
+          "unique": true
+        }
+      ]
+    },
+    {
+      "name": "customers",
+      "rows": 5000000,
+      "pageSize": 8192,
+      "columns": [
+        {
+          "name": "id",
+          "distinct": 5000000,
+          "indexed": true
+        },
+        {
+          "name": "country",
+          "distinct": 195,
+          "indexed": false
+        },
+        {
+          "name": "segment_id",
+          "distinct": 320,
+          "indexed": false
+        },
+        {
+          "name": "cohort_id",
+          "distinct": 2800,
+          "indexed": false
+        },
+        {
+          "name": "created_at_ms",
+          "distinct": 5000000,
+          "indexed": false
+        }
+      ],
+      "indexes": [
+        {
+          "name": "pk_customers",
+          "columns": [
+            "id"
+          ],
+          "unique": true
+        }
+      ]
+    },
+    {
+      "name": "products",
+      "rows": 2400000,
+      "pageSize": 8192,
+      "columns": [
+        {
+          "name": "id",
+          "distinct": 2400000,
+          "indexed": true
+        },
+        {
+          "name": "brand_id",
+          "distinct": 4800,
+          "indexed": false
+        },
+        {
+          "name": "category_id",
+          "distinct": 1200,
+          "indexed": false
+        },
+        {
+          "name": "supplier_id",
+          "distinct": 8400,
+          "indexed": false
+        },
+        {
+          "name": "list_price_cents",
+          "distinct": 480000,
+          "indexed": false
+        },
+        {
+          "name": "active",
+          "distinct": 2,
+          "indexed": false
+        }
+      ],
+      "indexes": [
+        {
+          "name": "pk_products",
+          "columns": [
+            "id"
+          ],
+          "unique": true
+        }
+      ]
+    },
+    {
+      "name": "product_variants",
+      "rows": 9600000,
+      "pageSize": 8192,
+      "columns": [
+        {
+          "name": "id",
+          "distinct": 9600000,
+          "indexed": true
+        },
+        {
+          "name": "product_id",
+          "distinct": 2400000,
+          "indexed": true
+        },
+        {
+          "name": "sku",
+          "distinct": 9600000,
+          "indexed": false
+        },
+        {
+          "name": "size_id",
+          "distinct": 24,
+          "indexed": false
+        }
+      ],
+      "indexes": [
+        {
+          "name": "pk_product_variants",
+          "columns": [
+            "id"
+          ],
+          "unique": true
+        }
+      ]
+    },
+    {
+      "name": "categories",
+      "rows": 1200,
+      "pageSize": 8192,
+      "columns": [
+        {
+          "name": "id",
+          "distinct": 1200,
+          "indexed": true
+        },
+        {
+          "name": "parent_id",
+          "distinct": 60,
+          "indexed": false
+        },
+        {
+          "name": "name_key",
+          "distinct": 1200,
+          "indexed": false
+        }
+      ],
+      "indexes": [
+        {
+          "name": "pk_categories",
+          "columns": [
+            "id"
+          ],
+          "unique": true
+        }
+      ]
+    },
+    {
+      "name": "brands",
+      "rows": 4800,
+      "pageSize": 8192,
+      "columns": [
+        {
+          "name": "id",
+          "distinct": 4800,
+          "indexed": true
+        },
+        {
+          "name": "owner_id",
+          "distinct": 4800,
+          "indexed": false
+        },
+        {
+          "name": "country",
+          "distinct": 195,
+          "indexed": false
+        }
+      ],
+      "indexes": [
+        {
+          "name": "pk_brands",
+          "columns": [
+            "id"
+          ],
+          "unique": true
+        }
+      ]
+    },
+    {
+      "name": "suppliers",
+      "rows": 8400,
+      "pageSize": 8192,
+      "columns": [
+        {
+          "name": "id",
+          "distinct": 8400,
+          "indexed": true
+        },
+        {
+          "name": "country",
+          "distinct": 195,
+          "indexed": false
+        },
+        {
+          "name": "rating",
+          "distinct": 10,
+          "indexed": false
+        }
+      ],
+      "indexes": [
+        {
+          "name": "pk_suppliers",
+          "columns": [
+            "id"
+          ],
+          "unique": true
+        }
+      ]
+    },
+    {
+      "name": "warehouses",
+      "rows": 420,
+      "pageSize": 8192,
+      "columns": [
+        {
+          "name": "id",
+          "distinct": 420,
+          "indexed": true
+        },
+        {
+          "name": "region_id",
+          "distinct": 180,
+          "indexed": false
+        },
+        {
+          "name": "capacity_units",
+          "distinct": 420,
+          "indexed": false
+        }
+      ],
+      "indexes": [
+        {
+          "name": "pk_warehouses",
+          "columns": [
+            "id"
+          ],
+          "unique": true
+        }
+      ]
+    },
+    {
+      "name": "stores",
+      "rows": 1850,
+      "pageSize": 8192,
+      "columns": [
+        {
+          "name": "id",
+          "distinct": 1850,
+          "indexed": true
+        },
+        {
+          "name": "region_id",
+          "distinct": 180,
+          "indexed": false
+        },
+        {
+          "name": "warehouse_id",
+          "distinct": 420,
+          "indexed": false
+        }
+      ],
+      "indexes": [
+        {
+          "name": "pk_stores",
+          "columns": [
+            "id"
+          ],
+          "unique": true
+        }
+      ]
+    },
+    {
+      "name": "employees",
+      "rows": 52000,
+      "pageSize": 8192,
+      "columns": [
+        {
+          "name": "id",
+          "distinct": 52000,
+          "indexed": true
+        },
+        {
+          "name": "department_id",
+          "distinct": 240,
+          "indexed": false
+        },
+        {
+          "name": "grade_id",
+          "distinct": 18,
+          "indexed": false
+        },
+        {
+          "name": "manager_id",
+          "distinct": 4800,
+          "indexed": false
+        }
+      ],
+      "indexes": [
+        {
+          "name": "pk_employees",
+          "columns": [
+            "id"
+          ],
+          "unique": true
+        }
+      ]
+    },
+    {
+      "name": "departments",
+      "rows": 240,
+      "pageSize": 8192,
+      "columns": [
+        {
+          "name": "id",
+          "distinct": 240,
+          "indexed": true
+        },
+        {
+          "name": "cost_center_id",
+          "distinct": 240,
+          "indexed": false
+        }
+      ],
+      "indexes": [
+        {
+          "name": "pk_departments",
+          "columns": [
+            "id"
+          ],
+          "unique": true
+        }
+      ]
+    },
+    {
+      "name": "job_grades",
+      "rows": 18,
+      "pageSize": 8192,
+      "columns": [
+        {
+          "name": "id",
+          "distinct": 18,
+          "indexed": true
+        },
+        {
+          "name": "band",
+          "distinct": 6,
+          "indexed": false
+        }
+      ],
+      "indexes": [
+        {
+          "name": "pk_job_grades",
+          "columns": [
+            "id"
+          ],
+          "unique": true
+        }
+      ]
+    },
+    {
+      "name": "cost_centers",
+      "rows": 600,
+      "pageSize": 8192,
+      "columns": [
+        {
+          "name": "id",
+          "distinct": 600,
+          "indexed": true
+        },
+        {
+          "name": "department_id",
+          "distinct": 240,
+          "indexed": false
+        }
+      ],
+      "indexes": [
+        {
+          "name": "pk_cost_centers",
+          "columns": [
+            "id"
+          ],
+          "unique": true
+        }
+      ]
+    },
+    {
+      "name": "regions",
+      "rows": 180,
+      "pageSize": 8192,
+      "columns": [
+        {
+          "name": "id",
+          "distinct": 180,
+          "indexed": true
+        },
+        {
+          "name": "country",
+          "distinct": 180,
+          "indexed": false
+        }
+      ],
+      "indexes": [
+        {
+          "name": "pk_regions",
+          "columns": [
+            "id"
+          ],
+          "unique": true
+        }
+      ]
+    },
+    {
+      "name": "countries",
+      "rows": 195,
+      "pageSize": 8192,
+      "columns": [
+        {
+          "name": "id",
+          "distinct": 195,
+          "indexed": true
+        },
+        {
+          "name": "currency_id",
+          "distinct": 32,
+          "indexed": false
+        }
+      ],
+      "indexes": [
+        {
+          "name": "pk_countries",
+          "columns": [
+            "id"
+          ],
+          "unique": true
+        }
+      ]
+    },
+    {
+      "name": "currencies",
+      "rows": 32,
+      "pageSize": 8192,
+      "columns": [
+        {
+          "name": "id",
+          "distinct": 32,
+          "indexed": true
+        },
+        {
+          "name": "minor_units",
+          "distinct": 4,
+          "indexed": false
+        }
+      ],
+      "indexes": [
+        {
+          "name": "pk_currencies",
+          "columns": [
+            "id"
+          ],
+          "unique": true
+        }
+      ]
+    },
+    {
+      "name": "tax_rates",
+      "rows": 96,
+      "pageSize": 8192,
+      "columns": [
+        {
+          "name": "id",
+          "distinct": 96,
+          "indexed": true
+        },
+        {
+          "name": "country",
+          "distinct": 96,
+          "indexed": false
+        },
+        {
+          "name": "rate_bp",
+          "distinct": 96,
+          "indexed": false
+        }
+      ],
+      "indexes": [
+        {
+          "name": "pk_tax_rates",
+          "columns": [
+            "id"
+          ],
+          "unique": true
+        }
+      ]
+    },
+    {
+      "name": "promotions",
+      "rows": 24000,
+      "pageSize": 8192,
+      "columns": [
+        {
+          "name": "id",
+          "distinct": 24000,
+          "indexed": true
+        },
+        {
+          "name": "campaign_id",
+          "distinct": 12000,
+          "indexed": true
+        },
+        {
+          "name": "discount_bp",
+          "distinct": 900,
+          "indexed": false
+        },
+        {
+          "name": "active",
+          "distinct": 2,
+          "indexed": false
+        }
+      ],
+      "indexes": [
+        {
+          "name": "pk_promotions",
+          "columns": [
+            "id"
+          ],
+          "unique": true
+        }
+      ]
+    },
+    {
+      "name": "coupons",
+      "rows": 900000,
+      "pageSize": 8192,
+      "columns": [
+        {
+          "name": "id",
+          "distinct": 900000,
+          "indexed": true
+        },
+        {
+          "name": "promotion_id",
+          "distinct": 24000,
+          "indexed": true
+        },
+        {
+          "name": "code_hash",
+          "distinct": 900000,
+          "indexed": false
+        },
+        {
+          "name": "redeemed",
+          "distinct": 2,
+          "indexed": false
+        }
+      ],
+      "indexes": [
+        {
+          "name": "pk_coupons",
+          "columns": [
+            "id"
+          ],
+          "unique": true
+        }
+      ]
+    },
+    {
+      "name": "campaigns",
+      "rows": 12000,
+      "pageSize": 8192,
+      "columns": [
+        {
+          "name": "id",
+          "distinct": 12000,
+          "indexed": true
+        },
+        {
+          "name": "channel_id",
+          "distinct": 24,
+          "indexed": false
+        },
+        {
+          "name": "budget_cents",
+          "distinct": 12000,
+          "indexed": false
+        }
+      ],
+      "indexes": [
+        {
+          "name": "pk_campaigns",
+          "columns": [
+            "id"
+          ],
+          "unique": true
+        }
+      ]
+    },
+    {
+      "name": "ad_groups",
+      "rows": 96000,
+      "pageSize": 8192,
+      "columns": [
+        {
+          "name": "id",
+          "distinct": 96000,
+          "indexed": true
+        },
+        {
+          "name": "campaign_id",
+          "distinct": 12000,
+          "indexed": true
+        },
+        {
+          "name": "bid_micros",
+          "distinct": 9600,
+          "indexed": false
+        }
+      ],
+      "indexes": [
+        {
+          "name": "pk_ad_groups",
+          "columns": [
+            "id"
+          ],
+          "unique": true
+        }
+      ]
+    },
+    {
+      "name": "channels",
+      "rows": 24,
+      "pageSize": 8192,
+      "columns": [
+        {
+          "name": "id",
+          "distinct": 24,
+          "indexed": true
+        },
+        {
+          "name": "kind",
+          "distinct": 6,
+          "indexed": false
+        }
+      ],
+      "indexes": [
+        {
+          "name": "pk_channels",
+          "columns": [
+            "id"
+          ],
+          "unique": true
+        }
+      ]
+    },
+    {
+      "name": "carriers",
+      "rows": 140,
+      "pageSize": 8192,
+      "columns": [
+        {
+          "name": "id",
+          "distinct": 140,
+          "indexed": true
+        },
+        {
+          "name": "mode_id",
+          "distinct": 5,
+          "indexed": false
+        },
+        {
+          "name": "sla_hours",
+          "distinct": 48,
+          "indexed": false
+        }
+      ],
+      "indexes": [
+        {
+          "name": "pk_carriers",
+          "columns": [
+            "id"
+          ],
+          "unique": true
+        }
+      ]
+    },
+    {
+      "name": "routes",
+      "rows": 3600,
+      "pageSize": 8192,
+      "columns": [
+        {
+          "name": "id",
+          "distinct": 3600,
+          "indexed": true
+        },
+        {
+          "name": "carrier_id",
+          "distinct": 140,
+          "indexed": false
+        },
+        {
+          "name": "origin_id",
+          "distinct": 420,
+          "indexed": false
+        }
+      ],
+      "indexes": [
+        {
+          "name": "pk_routes",
+          "columns": [
+            "id"
+          ],
+          "unique": true
+        }
+      ]
+    },
+    {
+      "name": "vehicles",
+      "rows": 7200,
+      "pageSize": 8192,
+      "columns": [
+        {
+          "name": "id",
+          "distinct": 7200,
+          "indexed": true
+        },
+        {
+          "name": "carrier_id",
+          "distinct": 140,
+          "indexed": false
+        },
+        {
+          "name": "capacity_units",
+          "distinct": 720,
+          "indexed": false
+        }
+      ],
+      "indexes": [
+        {
+          "name": "pk_vehicles",
+          "columns": [
+            "id"
+          ],
+          "unique": true
+        }
+      ]
+    },
+    {
+      "name": "drivers",
+      "rows": 8900,
+      "pageSize": 8192,
+      "columns": [
+        {
+          "name": "id",
+          "distinct": 8900,
+          "indexed": true
+        },
+        {
+          "name": "carrier_id",
+          "distinct": 140,
+          "indexed": false
+        },
+        {
+          "name": "license_class",
+          "distinct": 6,
+          "indexed": false
+        }
+      ],
+      "indexes": [
+        {
+          "name": "pk_drivers",
+          "columns": [
+            "id"
+          ],
+          "unique": true
+        }
+      ]
+    },
+    {
+      "name": "contracts",
+      "rows": 4400,
+      "pageSize": 8192,
+      "columns": [
+        {
+          "name": "id",
+          "distinct": 4400,
+          "indexed": true
+        },
+        {
+          "name": "supplier_id",
+          "distinct": 4400,
+          "indexed": false
+        },
+        {
+          "name": "ends_at_ms",
+          "distinct": 4400,
+          "indexed": false
+        }
+      ],
+      "indexes": [
+        {
+          "name": "pk_contracts",
+          "columns": [
+            "id"
+          ],
+          "unique": true
+        }
+      ]
+    },
+    {
+      "name": "invoices",
+      "rows": 11000000,
+      "pageSize": 8192,
+      "columns": [
+        {
+          "name": "id",
+          "distinct": 11000000,
+          "indexed": true
+        },
+        {
+          "name": "customer_id",
+          "distinct": 5000000,
+          "indexed": true
+        },
+        {
+          "name": "status_id",
+          "distinct": 6,
+          "indexed": false
+        },
+        {
+          "name": "total_cents",
+          "distinct": 1100000,
+          "indexed": false
+        }
+      ],
+      "indexes": [
+        {
+          "name": "pk_invoices",
+          "columns": [
+            "id"
+          ],
+          "unique": true
+        }
+      ]
+    },
+    {
+      "name": "credit_notes",
+      "rows": 800000,
+      "pageSize": 8192,
+      "columns": [
+        {
+          "name": "id",
+          "distinct": 800000,
+          "indexed": true
+        },
+        {
+          "name": "invoice_id",
+          "distinct": 800000,
+          "indexed": true
+        },
+        {
+          "name": "amount_cents",
+          "distinct": 800000,
+          "indexed": false
+        }
+      ],
+      "indexes": [
+        {
+          "name": "pk_credit_notes",
+          "columns": [
+            "id"
+          ],
+          "unique": true
+        }
+      ]
+    },
+    {
+      "name": "refunds",
+      "rows": 2300000,
+      "pageSize": 8192,
+      "columns": [
+        {
+          "name": "id",
+          "distinct": 2300000,
+          "indexed": true
+        },
+        {
+          "name": "payment_id",
+          "distinct": 2300000,
+          "indexed": true
+        },
+        {
+          "name": "amount_cents",
+          "distinct": 1100000,
+          "indexed": false
+        },
+        {
+          "name": "reason_id",
+          "distinct": 36,
+          "indexed": false
+        }
+      ],
+      "indexes": [
+        {
+          "name": "pk_refunds",
+          "columns": [
+            "id"
+          ],
+          "unique": true
+        }
+      ]
+    },
+    {
+      "name": "disputes",
+      "rows": 120000,
+      "pageSize": 8192,
+      "columns": [
+        {
+          "name": "id",
+          "distinct": 120000,
+          "indexed": true
+        },
+        {
+          "name": "payment_id",
+          "distinct": 120000,
+          "indexed": true
+        },
+        {
+          "name": "status_id",
+          "distinct": 5,
+          "indexed": false
+        }
+      ],
+      "indexes": [
+        {
+          "name": "pk_disputes",
+          "columns": [
+            "id"
+          ],
+          "unique": true
+        }
+      ]
+    },
+    {
+      "name": "chargebacks",
+      "rows": 95000,
+      "pageSize": 8192,
+      "columns": [
+        {
+          "name": "id",
+          "distinct": 95000,
+          "indexed": true
+        },
+        {
+          "name": "dispute_id",
+          "distinct": 95000,
+          "indexed": true
+        },
+        {
+          "name": "amount_cents",
+          "distinct": 95000,
+          "indexed": false
+        }
+      ],
+      "indexes": [
+        {
+          "name": "pk_chargebacks",
+          "columns": [
+            "id"
+          ],
+          "unique": true
+        }
+      ]
+    },
+    {
+      "name": "subscriptions",
+      "rows": 1900000,
+      "pageSize": 8192,
+      "columns": [
+        {
+          "name": "id",
+          "distinct": 1900000,
+          "indexed": true
+        },
+        {
+          "name": "tenant_id",
+          "distinct": 6500,
+          "indexed": true
+        },
+        {
+          "name": "plan_id",
+          "distinct": 48,
+          "indexed": false
+        },
+        {
+          "name": "state_id",
+          "distinct": 4,
+          "indexed": false
+        }
+      ],
+      "indexes": [
+        {
+          "name": "pk_subscriptions",
+          "columns": [
+            "id"
+          ],
+          "unique": true
+        }
+      ]
+    },
+    {
+      "name": "plans",
+      "rows": 48,
+      "pageSize": 8192,
+      "columns": [
+        {
+          "name": "id",
+          "distinct": 48,
+          "indexed": true
+        },
+        {
+          "name": "interval_id",
+          "distinct": 3,
+          "indexed": false
+        },
+        {
+          "name": "seats",
+          "distinct": 48,
+          "indexed": false
+        }
+      ],
+      "indexes": [
+        {
+          "name": "pk_plans",
+          "columns": [
+            "id"
+          ],
+          "unique": true
+        }
+      ]
+    },
+    {
+      "name": "tenants",
+      "rows": 6500,
+      "pageSize": 8192,
+      "columns": [
+        {
+          "name": "id",
+          "distinct": 6500,
+          "indexed": true
+        },
+        {
+          "name": "region_id",
+          "distinct": 180,
+          "indexed": false
+        },
+        {
+          "name": "plan_id",
+          "distinct": 48,
+          "indexed": false
+        }
+      ],
+      "indexes": [
+        {
+          "name": "pk_tenants",
+          "columns": [
+            "id"
+          ],
+          "unique": true
+        }
+      ]
+    },
+    {
+      "name": "segments",
+      "rows": 320,
+      "pageSize": 8192,
+      "columns": [
+        {
+          "name": "id",
+          "distinct": 320,
+          "indexed": true
+        },
+        {
+          "name": "rule_id",
+          "distinct": 96,
+          "indexed": false
+        }
+      ],
+      "indexes": [
+        {
+          "name": "pk_segments",
+          "columns": [
+            "id"
+          ],
+          "unique": true
+        }
+      ]
+    },
+    {
+      "name": "cohorts",
+      "rows": 2800,
+      "pageSize": 8192,
+      "columns": [
+        {
+          "name": "id",
+          "distinct": 2800,
+          "indexed": true
+        },
+        {
+          "name": "segment_id",
+          "distinct": 320,
+          "indexed": false
+        },
+        {
+          "name": "starts_at_ms",
+          "distinct": 2800,
+          "indexed": false
+        }
+      ],
+      "indexes": [
+        {
+          "name": "pk_cohorts",
+          "columns": [
+            "id"
+          ],
+          "unique": true
+        }
+      ]
+    },
+    {
+      "name": "projects",
+      "rows": 14000,
+      "pageSize": 8192,
+      "columns": [
+        {
+          "name": "id",
+          "distinct": 14000,
+          "indexed": true
+        },
+        {
+          "name": "department_id",
+          "distinct": 240,
+          "indexed": false
+        },
+        {
+          "name": "owner_id",
+          "distinct": 14000,
+          "indexed": false
+        }
+      ],
+      "indexes": [
+        {
+          "name": "pk_projects",
+          "columns": [
+            "id"
+          ],
+          "unique": true
+        }
+      ]
+    },
+    {
+      "name": "incidents",
+      "rows": 260000,
+      "pageSize": 8192,
+      "columns": [
+        {
+          "name": "id",
+          "distinct": 260000,
+          "indexed": true
+        },
+        {
+          "name": "server_id",
+          "distinct": 18000,
+          "indexed": true
+        },
+        {
+          "name": "severity",
+          "distinct": 5,
+          "indexed": false
+        },
+        {
+          "name": "resolved",
+          "distinct": 2,
+          "indexed": false
+        }
+      ],
+      "indexes": [
+        {
+          "name": "pk_incidents",
+          "columns": [
+            "id"
+          ],
+          "unique": true
+        }
+      ]
+    },
+    {
+      "name": "servers",
+      "rows": 18000,
+      "pageSize": 8192,
+      "columns": [
+        {
+          "name": "id",
+          "distinct": 18000,
+          "indexed": true
+        },
+        {
+          "name": "region_id",
+          "distinct": 180,
+          "indexed": false
+        },
+        {
+          "name": "role_id",
+          "distinct": 12,
+          "indexed": false
+        }
+      ],
+      "indexes": [
+        {
+          "name": "pk_servers",
+          "columns": [
+            "id"
+          ],
+          "unique": true
+        }
+      ]
+    },
+    {
+      "name": "budgets",
+      "rows": 9600,
+      "pageSize": 8192,
+      "columns": [
+        {
+          "name": "id",
+          "distinct": 9600,
+          "indexed": true
+        },
+        {
+          "name": "cost_center_id",
+          "distinct": 600,
+          "indexed": false
+        },
+        {
+          "name": "quarter",
+          "distinct": 8,
+          "indexed": false
+        }
+      ],
+      "indexes": [
+        {
+          "name": "pk_budgets",
+          "columns": [
+            "id"
+          ],
+          "unique": true
+        }
+      ]
+    },
+    {
+      "name": "forecasts",
+      "rows": 26000,
+      "pageSize": 8192,
+      "columns": [
+        {
+          "name": "id",
+          "distinct": 26000,
+          "indexed": true
+        },
+        {
+          "name": "product_id",
+          "distinct": 26000,
+          "indexed": false
+        },
+        {
+          "name": "model_id",
+          "distinct": 96,
+          "indexed": false
+        }
+      ],
+      "indexes": [
+        {
+          "name": "pk_forecasts",
+          "columns": [
+            "id"
+          ],
+          "unique": true
+        }
+      ]
+    },
+    {
+      "name": "releases",
+      "rows": 4200,
+      "pageSize": 8192,
+      "columns": [
+        {
+          "name": "id",
+          "distinct": 4200,
+          "indexed": true
+        },
+        {
+          "name": "project_id",
+          "distinct": 4200,
+          "indexed": false
+        },
+        {
+          "name": "state_id",
+          "distinct": 5,
+          "indexed": false
+        }
+      ],
+      "indexes": [
+        {
+          "name": "pk_releases",
+          "columns": [
+            "id"
+          ],
+          "unique": true
+        }
+      ]
+    },
+    {
+      "name": "sprints",
+      "rows": 1900,
+      "pageSize": 8192,
+      "columns": [
+        {
+          "name": "id",
+          "distinct": 1900,
+          "indexed": true
+        },
+        {
+          "name": "project_id",
+          "distinct": 1900,
+          "indexed": false
+        },
+        {
+          "name": "state_id",
+          "distinct": 5,
+          "indexed": false
+        }
+      ],
+      "indexes": [
+        {
+          "name": "pk_sprints",
+          "columns": [
+            "id"
+          ],
+          "unique": true
+        }
+      ]
+    }
+  ]
+}

@@ -50,7 +50,8 @@
 	const presetCopy: Record<string, { blurb: string; meta: string }> = {
 		ecommerce: { blurb: '5M orders · multi-table JOIN & filter latency', meta: '4 tables' },
 		airlines: { blurb: 'Flights + bookings · date ranges & aggregations', meta: '3 tables' },
-		campus: { blurb: 'Students + courses · nested loops & index projection', meta: '3 tables' }
+		campus: { blurb: 'Students + courses · nested loops & index projection', meta: '3 tables' },
+		warehouse: { blurb: 'star schema · 99M-row facts & deep joins', meta: '67 tables' }
 	};
 
 	const agentCopy: Record<string, string> = {
