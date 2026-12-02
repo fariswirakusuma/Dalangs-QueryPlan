@@ -1,4 +1,4 @@
-# Dalangs-QueryPlan-Agentic
+# Dalangs-QueryPlan
 
 <p align="center"><img src="assets/svg/logo.svg" alt="Dalangs QueryPlan logo" width="200" height="200" /></p>
 
