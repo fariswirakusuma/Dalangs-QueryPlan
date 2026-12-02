@@ -41,6 +41,7 @@ node_modules/
 .svelte-kit/
 .vercel/
 web/build/
+.aws-sam/
 
 # Playwright E2E artifacts
 web/test-results/

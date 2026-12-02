@@ -52,8 +52,8 @@ Judges evaluate **technical conformance to the Worldwide Agentic Web MVP (Profil
 - **Language & Compute:** Use **pure Go (`CGO_ENABLED=0`)** for shared packages (`internal/`), WebAssembly modules (`GOOS=js GOARCH=wasm`), and backend proxy (`Go + Fiber` on AWS Lambda Container). **DO NOT** add C/C++, Rust, or distributed consensus protocols such as Raft.
 - **Database:** **DO NOT** use external server databases (PostgreSQL, MySQL, MongoDB) or ORMs such as GORM. Use in-memory catalog structs in Go Wasm, static JSON presets, and local browser storage (`IndexedDB` / JSON export) where needed.
 - **AWS Lambda Role (Go Fiber):** Acts as a *stateless thin proxy* (such as a default LLM router/proxy or lightweight stateless MCP endpoint) behind an origin allowlist and proper CORS policy. Primary simulation and agent orchestration stay in the **browser client**.
-- **Hard artifact boundary (one `go.mod`, two targets):** `cmd/server` must never import `internal/catalog`, `internal/cost`, `internal/rpc`, or `internal/sqlparse`; `cmd/wasm` must never import Fiber or `net/http`. The proxy is a `GOOS=linux` binary inside the container, the engine is a `GOOS=js GOARCH=wasm` module on the CDN, and `./scripts/verify.sh` asserts both import graphs stay clean.
-  The container side enforces the same boundary structurally: `deploy/Dockerfile.*` copies only `backend/cmd/server` and `backend/internal/proxy` into the build context, so the Wasm engine is not present in the image at all. A stray import into `cmd/server` fails the image build instead of silently linking the engine into Lambda. `verify.sh` also greps both Dockerfiles to keep that true.
+- **Hard artifact boundary (one `go.mod`, two targets):** `cmd/server` and `cmd/lambda` must never import `internal/catalog`, `internal/cost`, `internal/rpc`, or `internal/sqlparse`; `cmd/wasm` must never import Fiber or `net/http`. The proxy is a `GOOS=linux` binary inside the container, the engine is a `GOOS=js GOARCH=wasm` module on the CDN, and `./scripts/verify.sh` asserts both import graphs stay clean.
+  The container side enforces the same boundary structurally: `deploy/Dockerfile.backend` copies only `backend/cmd/server` and `backend/internal/proxy`; `deploy/Dockerfile.lambda` copies only `backend/cmd/lambda` and `backend/internal/proxy`. The Wasm engine is not present in either image at all. A stray import into an entrypoint fails the image build instead of silently linking the engine into Lambda. `verify.sh` also greps both Dockerfiles to keep that true.
 - **Frontend UI (SvelteKit):** Separate presentation components from the browser agent runtime and execute Go Wasm modules inside a **Web Worker** so the UI main thread is not blocked.
 
 ---
@@ -96,6 +96,7 @@ The development agent is split into four subagents under `.opencode/agents/`. Ea
 ```text
 backend/          Go module (go.mod lives here, not at the repo root)
   cmd/server      stateless Go Fiber proxy (no DB, no session, no cost engine)
+  cmd/lambda      the same proxy as the Go Lambda function (Function URL, RESPONSE_STREAM)
   internal/proxy  Fiber app + CORS/origin guard + SSE passthrough (tested against
                   contracts/openapi.yaml)
   cmd/wasm        JSON-RPC bridge over the cost engine
@@ -123,7 +124,7 @@ Go commands run from `backend/`; everything else (scripts, contracts, wasm outpu
 
 All container files live in `deploy/`:
 
-- `Dockerfile.backend` (local dev) and `Dockerfile.lambda` (AWS Lambda Container with the Lambda Web Adapter). Both copy only `backend/cmd/server` and `backend/internal/proxy`.
+- `Dockerfile.backend` (local dev, `cmd/server`) and `Dockerfile.lambda` (AWS Lambda Container on the Go provided runtime, `cmd/lambda`, response streaming). Each copies only its own entrypoint plus `backend/internal/proxy`.
 - `Dockerfile.frontend` builds the static SvelteKit output with `npm ci && npm run build` and serves it from nginx, so `--profile full` runs the same artifact Vercel publishes. It is not the Lambda profile: it does not carry the 256 MB / read-only caps.
 - `docker-compose.yml` applies the Lambda-equivalent caps (`--memory=256m --memory-swap=256m --cpus=0.25 --read-only`) on `localhost:9090`, so OOM and write-to-disk bugs surface on day one. Its healthcheck runs `/server -healthcheck` because the distroless image has no shell and no curl; `scripts/run_local_proxy.sh --wait` blocks on it.
 - `template.yaml` is the SAM template for the Lambda image (Function URL, no function-level CORS: the Fiber origin guard is the single authority).
@@ -140,7 +141,7 @@ All container files live in `deploy/`:
 
 Three layers, three different failure modes. Do not add mutexes the architecture does not need.
 
-- **Proxy (`backend/cmd/server`):** stateless, so there is no shared state to guard. The one exception — the rate-limit counters — lives inside `fiber`'s limiter storage, which embeds `sync.RWMutex`. Never introduce a package-level map, and never perform network I/O while holding a lock.
+- **Proxy (`backend/cmd/server`, `backend/cmd/lambda`):** stateless, so there is no shared state to guard. The one exception — the rate-limit counters — lives inside `fiber`'s limiter storage, which embeds `sync.RWMutex`. Never introduce a package-level map, and never perform network I/O while holding a lock.
 - **Wasm engine (`backend/cmd/wasm`, `backend/internal/*`):** one dedicated Web Worker delivers messages in order and `rpc.Handle` is synchronous. Keep it that way: no goroutines touching catalog or cost state, no package-level mutable state. `TestHandleHoldsNoSharedState` fails under `-race` if that changes.
 - **Browser runtime (`web/`):** JavaScript is single-threaded, but async ordering still races. Every worker request carries a monotonic `id` and the main thread drops any response older than the latest id; every run has one `AbortController` cancelled before a new turn starts; the Run control is disabled while `isRunning` is true.
 

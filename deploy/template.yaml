@@ -4,7 +4,7 @@ Description: >
   Dalangs QueryPlan stateless inference proxy. This function holds no database,
   no session, and no SQL cost engine: the deterministic WebAssembly engine ships
   to the browser from the SvelteKit static root, and deploy/Dockerfile.lambda
-  copies only backend/cmd/server plus backend/internal/proxy.
+  copies only backend/cmd/lambda plus backend/internal/proxy.
 
 Parameters:
   ImageUri:
@@ -59,7 +59,6 @@ Resources:
       ImageUri: !Ref ImageUri
       Environment:
         Variables:
-          PORT: "8080"
           ALLOWED_ORIGINS: !Join [",", !Ref AllowedOrigins]
           UPSTREAM_URL: !Ref UpstreamUrl
           UPSTREAM_MODEL: !Ref UpstreamModel
@@ -72,8 +71,12 @@ Resources:
       # answer a preflight the proxy would have refused.
       FunctionUrlConfig:
         AuthType: NONE
+        # RESPONSE_STREAM is what keeps /api/chat an SSE passthrough: the Go
+        # runtime hands Lambda each frame as cmd/lambda reads it. In BUFFERED
+        # mode the browser would get one blob after the model finished.
+        InvokeMode: RESPONSE_STREAM
     Metadata:
-      Dockerfile: Dockerfile.lambda
+      Dockerfile: deploy/Dockerfile.lambda
       DockerContext: ../
 
 Outputs:

@@ -158,3 +158,42 @@ func repoRoot(t *testing.T) string {
 	}
 	return filepath.Clean(filepath.Join(filepath.Dir(file), "..", "..", ".."))
 }
+
+// A published document the Vercel headers do not expose cross-origin is
+// unreachable for the competition validator and for peer sites, even though
+// every local test passes. Pin the two path patterns the config relies on.
+func TestVercelCORSMatchesPublishedDocuments(t *testing.T) {
+	cfg := vercelConfig{}
+	add := func(source, value string) {
+		var rule struct {
+			Source  string `json:"source"`
+			Headers []struct {
+				Key   string `json:"key"`
+				Value string `json:"value"`
+			} `json:"headers"`
+		}
+		rule.Source = source
+		rule.Headers = append(rule.Headers, struct {
+			Key   string `json:"key"`
+			Value string `json:"value"`
+		}{Key: "Access-Control-Allow-Origin", Value: value})
+		cfg.Headers = append(cfg.Headers, rule)
+	}
+	add("/agent-manifest.json", "*")
+	add("/presets/:file", "*")
+	add("/peers/:path*", "*")
+	add("/(.*)", "")
+
+	cases := map[string]bool{
+		"/agent-manifest.json":                  true,
+		"/presets/warehouse_mesh.json":          true,
+		"/peers/dba-policy/agent-manifest.json": true,
+		"/dalangs_network.json":                 false, // no rule: must be reported
+		"/presets/nested/file.json":             false, // :file is one segment
+	}
+	for document, want := range cases {
+		if got := corsCovers(cfg, document); got != want {
+			t.Errorf("corsCovers(%q) = %v, want %v", document, got, want)
+		}
+	}
+}

@@ -22,11 +22,13 @@ fi
 
 step "artifact separation"
 if [ -f backend/go.mod ]; then
-  server_deps="$(cd backend && go list -deps ./cmd/server)" || server_deps=""
-  for pkg in internal/cost internal/catalog internal/rpc internal/sqlparse; do
-    if printf '%s\n' "$server_deps" | grep -q "$pkg"; then
-      fail_one "cmd/server must not link $pkg"
-    fi
+  for entry in ./cmd/server ./cmd/lambda; do
+    entry_deps="$(cd backend && go list -deps "$entry")" || entry_deps=""
+    for pkg in internal/cost internal/catalog internal/rpc internal/sqlparse; do
+      if printf '%s\n' "$entry_deps" | grep -q "$pkg"; then
+        fail_one "$entry must not link $pkg"
+      fi
+    done
   done
   # The container build context is the other half of the boundary: the proxy
   # image must not see the wasm engine, so a stray import fails the image build
@@ -43,6 +45,15 @@ if [ -f backend/go.mod ]; then
       fail_one "$dockerfile must copy internal/proxy explicitly"
     fi
   done
+  # One entrypoint per image: the local/compose image runs cmd/server, the
+  # Lambda image runs cmd/lambda. Copying the other one is how the Lambda
+  # handler silently stops being the deployed code.
+  grep -qE '^COPY backend/cmd/server ./cmd/server$' deploy/Dockerfile.backend ||
+    fail_one "deploy/Dockerfile.backend must copy backend/cmd/server"
+  grep -qE '^COPY backend/cmd/lambda ./cmd/lambda$' deploy/Dockerfile.lambda ||
+    fail_one "deploy/Dockerfile.lambda must copy backend/cmd/lambda"
+  grep -qE '^RUN .*-tags lambda\.norpc' deploy/Dockerfile.lambda ||
+    fail_one "deploy/Dockerfile.lambda must build with -tags lambda.norpc for response streaming"
   wasm_deps="$(cd backend && GOOS=js GOARCH=wasm go list -deps ./cmd/wasm)" || wasm_deps=""
   for pkg in gofiber/fiber net/http; do
     if printf '%s\n' "$wasm_deps" | grep -q "$pkg"; then
@@ -120,6 +131,25 @@ if [ "${VERIFY_E2E:-0}" = "1" ] && [ -d web/node_modules ]; then
   ./scripts/e2e-inference.sh || fail_one "inference e2e"
 else
   skip "set VERIFY_E2E=1 (needs docker + the Playwright browser)"
+fi
+
+step "deploy: Lambda defaults match the published origin"
+# A Lambda that allows a different origin than the manifest publishes is the one
+# failure mode no browser test can see: the app works locally and the production
+# preflight is refused. Keep both values in one place and compare them here.
+if [ -f deploy/template.yaml ] && [ -f web/static/agent-manifest.json ]; then
+  origin="$(sed -n 's/.*"origin": "\(https:\/\/[^"]*\)".*/\1/p' web/static/agent-manifest.json | head -1)"
+  if [ -z "$origin" ]; then
+    fail_one "agent-manifest.json declares no network origin"
+  elif ! grep -qF "Default: $origin" deploy/template.yaml; then
+    fail_one "deploy/template.yaml AllowedOrigins default must be $origin (the origin agent-manifest.json publishes)"
+  fi
+  grep -qE '^[[:space:]]+MemorySize: 256$' deploy/template.yaml ||
+    fail_one "deploy/template.yaml must cap the function at MemorySize: 256"
+  grep -qE '^[[:space:]]+InvokeMode: RESPONSE_STREAM$' deploy/template.yaml ||
+    fail_one "deploy/template.yaml Function URL must use InvokeMode: RESPONSE_STREAM or /api/chat stops streaming"
+else
+  skip "no deploy/template.yaml or agent-manifest.json"
 fi
 
 step "public contracts"

@@ -22,7 +22,16 @@ listing="$(mktemp)"
 trap 'rm -f "$listing"; docker rm -f "$cid" >/dev/null 2>&1' EXIT
 docker export "$cid" | tar -tf - > "$listing"
 
-grep -qxF 'server' "$listing" || fail_one "image is missing /server"
+if [ "$flavour" = "lambda" ]; then
+  # The Go runtime starts /var/task/bootstrap: no /server and no adapter extension.
+  grep -qxF 'var/task/bootstrap' "$listing" ||
+    fail_one "lambda image is missing /var/task/bootstrap"
+  if grep -qE 'lambda-adapter' "$listing"; then
+    fail_one "lambda image still carries the Web Adapter extension"
+  fi
+else
+  grep -qxF 'server' "$listing" || fail_one "image is missing /server"
+fi
 
 # The wasm engine ships to the browser from web/static. If any of it appears
 # here, the boundary broke and the container is carrying code it must not have.
@@ -31,11 +40,6 @@ for forbidden in '\.wasm$' 'wasm_exec\.js' '(^|/)go\.mod$' '(^|/)node_modules/' 
     fail_one "image contains /$forbidden — the wasm engine belongs in the browser, not the container"
   fi
 done
-
-if [ "$flavour" = "lambda" ]; then
-  grep -qxF 'opt/extensions/lambda-adapter' "$listing" ||
-    fail_one "lambda image is missing /opt/extensions/lambda-adapter"
-fi
 
 if [ "$fail" -ne 0 ]; then
   exit 1

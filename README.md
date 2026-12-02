@@ -22,7 +22,8 @@ Three zones:
 
 ```text
 backend/                 Go module
-  cmd/server             stateless proxy binary
+  cmd/server             stateless proxy binary (local, compose, container smoke)
+  cmd/lambda             the same proxy on the Go Lambda runtime, SSE streaming
   cmd/wasm               JSON-RPC bridge over the cost engine
   internal/catalog       DDL and CSV parsing, statistics model
   internal/sqlparse      lexer, scoped AST, lowering to a plan spec
@@ -72,7 +73,7 @@ Each of the three agents can use its own inference endpoint. In the Inference di
 - **`sly_data`.** Private context is deny-by-default at the peer boundary. `web/src/lib/agent/slydata.ts` rejects undeclared fields and credential-shaped names or values.
 - **BYOK credentials.** A visitor key is held in tab memory, sent only to the visitor's endpoint, excluded from `sly_data`, telemetry, and storage, and cleared on unload. The default proxy route never receives it.
 - **Outcome reporting.** A peer call that was dispatched and then timed out is reported as `unknown_outcome` and is not retried automatically.
-- **Image boundary.** `deploy/Dockerfile.backend` and `deploy/Dockerfile.lambda` copy only `backend/cmd/server` and `backend/internal/proxy`. The Wasm engine is absent from the container: an import of `backend/internal/cost`, `backend/internal/catalog`, `backend/internal/rpc`, or `backend/internal/sqlparse` from `backend/cmd/server` fails the image build.
+- **Image boundary.** `deploy/Dockerfile.backend` copies `backend/cmd/server` plus `backend/internal/proxy`; `deploy/Dockerfile.lambda` copies `backend/cmd/lambda` plus the same proxy. The Wasm engine is absent from both images: an import of `backend/internal/cost`, `backend/internal/catalog`, `backend/internal/rpc`, or `backend/internal/sqlparse` from either entrypoint fails the image build.
 
 ## Development
 
@@ -103,7 +104,42 @@ sam build --template deploy/template.yaml && sam deploy --guided
 
 `deploy/Dockerfile.frontend` builds the static SvelteKit output in a `node:24-alpine` stage and serves it from nginx with `application/wasm` and a `200.html` fallback. `VITE_API_BASE` is a build argument that sets the proxy origin the browser calls.
 
-`deploy/template.yaml` deploys the Lambda image behind a Function URL. Function-level CORS is not configured; the Fiber origin guard is the only CORS authority.
+`deploy/template.yaml` deploys the Lambda image behind a Function URL in `InvokeMode: RESPONSE_STREAM`. Function-level CORS is not configured; the Fiber origin guard is the only CORS authority. `cmd/lambda` is the function itself (no adapter extension): it replays each Function URL event onto the Fiber app over a loopback socket, so `/api/chat` still streams SSE frames instead of buffering the completion. The Function URL source IP becomes the rate-limit key over that loopback hop.
+
+### Production pre-flight
+
+The frontend origin has one source of truth: `network.origin` in `web/static/agent-manifest.json`. `./scripts/verify.sh` fails when `deploy/template.yaml` allows a different origin, so a domain change is always two edits plus a green run.
+
+```bash
+# 1. Proxy: 256 MB, 3 reserved concurrency, no database, no session.
+sam build --template deploy/template.yaml
+sam deploy --guided      # AllowedOrigins=<frontend origin>, UpstreamKey=<server-side key or empty>
+
+# 2. Frontend: Vercel Root Directory = web/, build variable
+#    VITE_API_BASE=https://<function-url>
+#    (the same origin must be in AllowedOrigins)
+
+# 3. Static contracts are readable cross-origin: web/vercel.json sends
+#    Access-Control-Allow-Origin: * for /agent-manifest.json, /dalangs_network.json,
+#    /links.json, /telemetry.json, /presets/:file, /peers/:path* and /schemas/:file.
+#    go test ./internal/contracts fails when a published document has no such rule.
+
+# 4. Caps and statelessness: the function is MemorySize 256 with a read-only,
+#    no-database design; docker compose applies the same limits locally, so
+#    `docker stats` and scripts/container_smoke.sh are the local proof.
+```
+
+After deploying, prove the deployed pair rather than the local one:
+
+```bash
+curl -sI -H 'Origin: <frontend origin>' https://<function-url>/healthz
+curl -s -o /dev/null -w '%{http_code}\n' -X OPTIONS \
+  -H 'Origin: <frontend origin>' -H 'Access-Control-Request-Method: POST' \
+  https://<function-url>/api/chat                       # expect 204
+curl -s -o /dev/null -w '%{http_code}\n' -X OPTIONS \
+  -H 'Origin: https://example.invalid' https://<function-url>/api/chat   # expect 403
+curl -sI https://<frontend origin>/agent-manifest.json | grep -i access-control-allow-origin
+```
 
 ## Verification
 
@@ -122,7 +158,7 @@ Supporting scripts:
 | `scripts/test_wasm.cjs` | The shipped `.wasm` loads, answers, and fails closed on unknown methods and oversized payloads |
 | `scripts/check_image.sh` | The image contains `/server` and none of `.wasm`, `wasm_exec.js`, `go.mod`, `node_modules`, or `internal/` |
 | `scripts/container_smoke.sh` | Over TCP against the image: `/healthz` is 200, preflight returns the exact allowlisted origin, foreign origins get 403 without an allow-origin header, `/api/chat` streams to `data: [DONE]` under 256 MB and a read-only root |
-| `scripts/e2e.sh` | Eight browser scenarios against the built image: contract load, endpoint slots, plan projection, per-preset example queries, query replacement after parsing, DDL parsing, consent refusal, out-of-catalog error |
+| `scripts/e2e.sh` | Nine browser scenarios against the built image: contract load, endpoint slots, plan projection, per-preset example queries, query replacement after parsing, DDL parsing, consent refusal, out-of-catalog error |
 | `scripts/e2e-inference.sh` | A two-turn stub router: the model requests `run_cost_model`, the worker executes it, the returned JSON passes the orchestrator output schema |
 
 CI runs two jobs: `verify` (Go, contracts, web tests, type check, static build) and `containers` (both images, image boundary, container runtime contract, compose, browser end-to-end, inference end-to-end, SAM validation).

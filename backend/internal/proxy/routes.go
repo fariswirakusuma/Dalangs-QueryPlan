@@ -21,6 +21,12 @@ func New(cfg Config) *fiber.App {
 		BodyLimit:             cfg.MaxBodyBytes,
 		ReadTimeout:           10 * time.Second,
 		StreamRequestBody:     false,
+		// The Lambda entrypoint replays the Function URL source IP over
+		// loopback, so the rate limiter keys on the visitor instead of on
+		// 127.0.0.1. Only loopback is trusted, so a browser cannot spoof its key.
+		ProxyHeader:             fiber.HeaderXForwardedFor,
+		EnableTrustedProxyCheck: true,
+		TrustedProxies:          []string{"127.0.0.1", "::1"},
 	})
 
 	app.Use(originGuard(cfg.AllowedOrigins))
@@ -93,27 +99,35 @@ func healthz(key string) fiber.Handler {
 // request from scratch with Content-Type, Accept, and "Bearer <server key>".
 // Cookie, X-Forwarded-*, and every other unknown header are refused outright.
 var allowedRequestHeaders = map[string]bool{
-	"accept":             true,
-	"authorization":      true,
-	"accept-encoding":    true,
-	"accept-language":    true,
-	"content-length":     true,
-	"host":               true,
-	"content-type":       true,
-	"connection":         true,
-	"origin":             true,
-	"referer":            true,
-	"sec-ch-ua":          true,
-	"sec-ch-ua-mobile":   true,
-	"sec-ch-ua-platform": true,
-	"sec-fetch-dest":     true,
-	"sec-fetch-mode":     true,
-	"sec-fetch-site":     true,
-	"sec-gpc":            true,
-	"dnt":                true,
-	"priority":           true,
-	"user-agent":         true,
-	"x-dalangs-peer":     true,
+	"accept":        true,
+	"authorization": true,
+	// Preflight headers: a browser sends these on OPTIONS, and an HTTP shim
+	// (Lambda) must replay them or the CORS middleware cannot answer the
+	// preflight. The chat handler never sees them.
+	"access-control-request-method":  true,
+	"access-control-request-headers": true,
+	"accept-encoding":                true,
+	"accept-language":                true,
+	"content-length":                 true,
+	"host":                           true,
+	"content-type":                   true,
+	"connection":                     true,
+	"origin":                         true,
+	"referer":                        true,
+	"sec-ch-ua":                      true,
+	"sec-ch-ua-mobile":               true,
+	"sec-ch-ua-platform":             true,
+	"sec-fetch-dest":                 true,
+	"sec-fetch-mode":                 true,
+	"sec-fetch-site":                 true,
+	"sec-gpc":                        true,
+	"dnt":                            true,
+	"priority":                       true,
+	"user-agent":                     true,
+	"x-dalangs-peer":                 true,
+	// Set by the Lambda entrypoint from the Function URL source IP; only the
+	// loopback peer is trusted, so it cannot be spoofed from a browser.
+	"x-forwarded-for": true,
 }
 
 func checkRequestHeaders(c *fiber.Ctx) error {
@@ -130,6 +144,25 @@ func checkRequestHeaders(c *fiber.Ctx) error {
 		return fmt.Errorf("unexpected header %q", unexpected)
 	}
 	return nil
+}
+
+// InboundHeaders builds the header set an HTTP shim (the Lambda entrypoint)
+// replays onto the loopback request. It is allowedRequestHeaders minus the
+// headers the HTTP client owns, so the shim cannot trip the header guard with
+// platform headers such as x-amzn-trace-id or x-forwarded-for.
+func InboundHeaders(in map[string]string) http.Header {
+	out := make(http.Header, len(in))
+	for key, value := range in {
+		lower := strings.ToLower(key)
+		switch lower {
+		case "host", "content-length", "connection":
+			continue
+		}
+		if allowedRequestHeaders[lower] {
+			out.Set(lower, value)
+		}
+	}
+	return out
 }
 
 func chat(client *upstream) fiber.Handler {
