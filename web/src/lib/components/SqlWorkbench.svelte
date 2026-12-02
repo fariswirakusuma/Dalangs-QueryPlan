@@ -1,6 +1,6 @@
 <script lang="ts">
-	import type { PeerResult } from '#lib/agent/runtime';
-	import type { RunError } from '#lib/agent/errors';
+	import type { PeerResult } from '#lib/agents/orchestrator';
+	import type { RunError } from '#lib/agents/errors';
 
 	let {
 		value,

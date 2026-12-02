@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import type { InferenceSettings } from '#lib/agent/inference';
-	import { fetchFreeModels, FREE_FALLBACK, formatContext, type FreeModelOption } from '#lib/agent/freeModels';
+	import type { InferenceSettings } from '#lib/agents/inference';
+	import { fetchFreeModels, FREE_FALLBACK, formatContext, type FreeModelOption } from '#lib/agents/freeModels';
 
 	let {
 		initial,

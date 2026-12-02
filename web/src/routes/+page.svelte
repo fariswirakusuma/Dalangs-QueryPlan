@@ -9,7 +9,7 @@
 	import SettingsDialog from '#lib/components/SettingsDialog.svelte';
 	import SqlWorkbench from '#lib/components/SqlWorkbench.svelte';
 	import TelemetryPanel from '#lib/components/TelemetryPanel.svelte';
-	import { PlaygroundSession } from '#lib/agent/session.svelte';
+	import { PlaygroundSession } from '#lib/agents/session.svelte';
 
 	// The route owns markup and form state only. Every runtime decision lives in
 	// PlaygroundSession, which talks to the wasm bridge and the agent runtime.

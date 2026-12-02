@@ -1,5 +1,5 @@
 <script lang="ts">
-	import type { TraceStep } from '#lib/agent/runtime';
+	import type { TraceStep } from '#lib/agents/orchestrator';
 
 	let { trace }: { trace: TraceStep[] } = $props();
 

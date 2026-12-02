@@ -8,7 +8,7 @@ import {
 	validateNetwork,
 	validatePeerNetwork
 } from './validator';
-import type { NetworkDefinition } from '#lib/contracts/network';
+import type { NetworkDefinition } from '#lib/types/agent';
 import network from '../../../static/dalangs_network.json';
 import manifest from '../../../static/agent-manifest.json';
 

@@ -1,5 +1,5 @@
 <script lang="ts">
-	import type { MetricDefinition, MetricValue } from '#lib/contracts/telemetry';
+	import type { MetricDefinition, MetricValue } from '#lib/types/telemetry';
 
 	let {
 		rows,

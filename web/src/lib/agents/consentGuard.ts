@@ -3,7 +3,7 @@
 // There is no "remember my choice": every boundary asks again, and a write
 // dialog shows the target and the exact arguments before it can execute.
 
-import type { MetricsSink } from '#lib/contracts/telemetry';
+import type { MetricsSink } from '#lib/types/telemetry';
 
 export type ConsentKind = 'mcp_discovery' | 'peer_network_load' | 'write_local_site_action';
 export type ConsentDecision = 'granted' | 'denied';

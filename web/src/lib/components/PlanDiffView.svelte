@@ -1,6 +1,7 @@
 <script lang="ts">
-	import type { RunResult } from '#lib/agent/runtime';
-	import type { CatalogIndex, PlanNode } from '#lib/contracts/rpc';
+	import type { RunResult } from '#lib/agents/orchestrator';
+	import type { CatalogIndex } from '#lib/types/catalog';
+	import type { PlanNode } from '#lib/types/plan';
 
 	let {
 		result,

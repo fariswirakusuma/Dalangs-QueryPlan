@@ -5,7 +5,7 @@
 // the current catalog no longer had. Every example now belongs to its catalog,
 // and a parsed catalog gets a query that is valid by construction.
 
-import type { Catalog } from '#lib/contracts/rpc';
+import type { Catalog } from '#lib/types/catalog';
 
 /** Chosen to hit an unindexed, selective column so the projection is visible. */
 export const PRESET_QUERIES: Record<string, string> = {

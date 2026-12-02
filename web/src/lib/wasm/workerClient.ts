@@ -4,7 +4,7 @@
 // id, and a response older than the latest id is dropped. A new call supersedes
 // the previous one instead of leaving two answers racing into the UI.
 
-import type { WasmEnvelope, WasmMeta } from '#lib/contracts/rpc';
+import type { WasmEnvelope, WasmMeta } from '#lib/types/plan';
 
 export type { WasmMeta };
 

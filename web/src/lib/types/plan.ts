@@ -3,6 +3,8 @@
 // backend/internal/cost field for field — including rpc.Meta, which is checked
 // against telemetry.json on the Go side.
 
+import type { CatalogIndex } from './catalog';
+
 export type WasmMethod = 'parseCatalog' | 'compileSql' | 'computePlan';
 
 export interface WasmRequest {
@@ -31,40 +33,6 @@ export interface WasmEnvelope<T = unknown> {
 	result?: T;
 	error?: string;
 	meta?: WasmMeta;
-}
-
-// --- catalog (backend/internal/catalog) -----------------------------------
-
-export interface CatalogColumn {
-	name: string;
-	distinct?: number;
-	indexed?: boolean;
-}
-
-export interface CatalogIndex {
-	name: string;
-	table?: string;
-	columns: string[];
-	unique?: boolean;
-}
-
-export interface CatalogTable {
-	name: string;
-	rows: number;
-	pageSize?: number;
-	columns: CatalogColumn[];
-	indexes?: CatalogIndex[];
-}
-
-export interface Catalog {
-	tables: CatalogTable[];
-}
-
-/** web/static/presets/*.json: a named catalog. */
-export interface Preset {
-	name: string;
-	display_name?: string;
-	tables: CatalogTable[];
 }
 
 // --- plan (backend/internal/cost) ----------------------------------------

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { SlyData } from './slydata';
+import { SlyData } from './slydataGuard';
 
 const fields = [
 	{ name: 'catalog_stats', scope: 'local_only' as const },

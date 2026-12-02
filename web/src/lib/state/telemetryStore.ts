@@ -1,32 +1,8 @@
-// The telemetry contract: types mirroring web/static/telemetry.json, plus the
-// recorder that enforces it.
-//
-// Two rules the recorder exists to keep:
-//   - a metric name that telemetry.json does not declare is never reported;
-//   - a value is recorded exactly as emitted, never recomputed by the panel.
-//
-// LongTaskMeter lives here too: it is the emitter for the two `ui` metrics, and
-// it reports what the browser measured rather than an estimate.
+// Telemetry recorder: the in-memory store behind the panel. It refuses to
+// record a metric telemetry.json does not declare, so a typo shows up as an
+// unknown name instead of a phantom row.
 
-export interface MetricDefinition {
-	name: string;
-	unit: string;
-	emitted_by: 'wasm_worker' | 'runtime' | 'ui';
-	phase: string;
-}
-
-export type MetricValue = number | string;
-
-export interface MetricsSink {
-	record(name: string, value: MetricValue): void;
-}
-
-export interface TelemetryFile {
-	version: string;
-	sampling: string;
-	rules: Record<string, string>;
-	metrics: MetricDefinition[];
-}
+import type { MetricDefinition, MetricValue, MetricsSink, TelemetryFile } from '#lib/types/telemetry';
 
 export class Telemetry implements MetricsSink {
 	#definitions: MetricDefinition[] = [];

@@ -6,7 +6,7 @@
 // The key is only ever placed in an Authorization header for the byok mode; it
 // never enters a message, a log line, or telemetry.
 
-import type { JsonSchema } from '#lib/contracts/network';
+import type { JsonSchema } from '#lib/types/agent';
 
 export interface ToolCall {
 	id: string;

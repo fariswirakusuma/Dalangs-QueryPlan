@@ -1,5 +1,5 @@
-import type { AgentManifest } from '#lib/contracts/manifest';
-import type { AgentDefinition, NetworkDefinition } from '#lib/contracts/network';
+import type { AgentManifest } from '#lib/types/agent';
+import type { AgentDefinition, NetworkDefinition } from '#lib/types/agent';
 import { schemaProblems, validateSchema } from './json-schema';
 
 export { schemaProblems, validateSchema };

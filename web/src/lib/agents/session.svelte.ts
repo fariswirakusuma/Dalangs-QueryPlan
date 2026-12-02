@@ -7,19 +7,16 @@
 // `$state` works in `.svelte.ts`, which is why this file carries the runes while
 // no component does any orchestration.
 
-import type { AgentManifest } from '#lib/contracts/manifest';
-import type { NetworkDefinition } from '#lib/contracts/network';
-import type { Catalog, CatalogIndex, CatalogTable, Preset } from '#lib/contracts/rpc';
-import {
-	LongTaskMeter,
-	Telemetry,
-	type MetricDefinition,
-	type MetricValue
-} from '#lib/contracts/telemetry';
-import { WasmBridge } from '#lib/wasm/bridge';
-import { ConsentGate, type ConsentDecision, type ConsentRequest } from './consent';
+import type { AgentManifest } from '#lib/types/agent';
+import type { NetworkDefinition } from '#lib/types/agent';
+import type { Catalog, CatalogIndex, CatalogTable, Preset } from '#lib/types/catalog';
+import { LongTaskMeter, Telemetry } from '#lib/state/telemetryStore';
+import type { MetricDefinition, MetricValue } from '#lib/types/telemetry';
+import { WasmBridge } from '#lib/wasm/workerClient';
+import { ConsentGate, type ConsentDecision, type ConsentRequest } from './consentGuard';
 import type { InferenceConfig, InferenceMode, InferenceSettings } from './inference';
-import { AgentRuntime, composeSummary, detectBottleneck, projectIndexes, type ActionClient, type PeerResult, type RunResult } from './runtime';
+import { AgentRuntime, type ActionClient, type PeerResult, type RunResult } from './orchestrator';
+import { composeSummary, detectBottleneck, projectIndexes } from './wasmVerifierTool';
 import { toRunError, type RunError } from './errors';
 import { exampleQuery } from './examples';
 import { validateContractSet } from './validator';
