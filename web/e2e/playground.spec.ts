@@ -65,6 +65,8 @@ test('runs the agentic optimizer with 3 agents and shows rationale', async ({ pa
 	await expect(page.getByRole('button', { name: 'Run Agentic Optimizer' })).toBeEnabled();
 
 	await expect(panel(page, 'Agent loop')).toContainText('3 invocations');
+	// Each agent reports its ordered trail, not just a verdict.
+	await expect(panel(page, 'Agent loop')).toContainText('Step-by-step reasoning');
 	await expect(page.getByRole('heading', { name: 'Architectural Rationale & Trade-Offs', exact: true })).toBeVisible();
 });
 

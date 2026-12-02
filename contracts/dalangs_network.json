@@ -103,6 +103,12 @@
             "items": {
               "type": "object"
             }
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         }
       }
@@ -110,7 +116,7 @@
     {
       "name": "plan_detector",
       "role": "specialist",
-      "instructions": "Given a computed plan, identify dominant semantic bottlenecks using only tool-result cost numbers. Report root_cause, join_and_filter_analysis (join order/selectivity/filter behavior), and anti_patterns including concrete issues such as missing index, low-selectivity filter, non-sargable predicate, or full table scan risk. Never invent cost numbers.",
+      "instructions": "Given a computed plan, identify dominant semantic bottlenecks using only tool-result cost numbers. Report root_cause, join_and_filter_analysis (join order/selectivity/filter behavior), and anti_patterns including concrete issues such as missing index, low-selectivity filter, non-sargable predicate, or full table scan risk. Never invent cost numbers. Always include steps: the ordered checks you performed on the plan.",
       "tools": [
         "run_cost_model"
       ],
@@ -165,6 +171,12 @@
             "items": {
               "type": "string"
             }
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         }
       }
@@ -172,7 +184,7 @@
     {
       "name": "index_projector",
       "role": "specialist",
-      "instructions": "Project and verify index candidates with run_cost_model (closed-loop). Propose composite/covering indexes and optional SQL query rewrites, benchmark each candidate with run_cost_model, and explicitly mark each as Accepted or Rejected. Reject candidates with high write penalty or minimal read gain; include rationale. For every recommended index include column ordering rationale. Report write_overhead_tradeoff and optional query_rewrite_suggestion. All cost/delta numbers must come from run_cost_model; return CREATE INDEX statements from tool output.",
+      "instructions": "Project and verify index candidates with run_cost_model (closed-loop). Propose composite/covering indexes and optional SQL query rewrites, benchmark each candidate with run_cost_model, and explicitly mark each as Accepted or Rejected. Reject candidates with high write penalty or minimal read gain; include rationale. For every recommended index include column ordering rationale. Report write_overhead_tradeoff and optional query_rewrite_suggestion. All cost/delta numbers must come from run_cost_model; return CREATE INDEX statements from tool output. Always include steps: the ordered candidate-by-candidate verification trail.",
       "tools": [
         "run_cost_model"
       ],
@@ -277,6 +289,12 @@
                   "type": "number"
                 }
               }
+            }
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "type": "string"
             }
           }
         }

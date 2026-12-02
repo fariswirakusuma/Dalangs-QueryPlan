@@ -13,7 +13,8 @@
 	let group = $state<Group>('all');
 
 	function show(value: MetricValue | undefined): string {
-		if (value === undefined) return '—';
+		// 'n/a' rather than a dash: the row exists, this run just did not measure it.
+		if (value === undefined) return 'n/a';
 		if (typeof value === 'number') {
 			return Number.isInteger(value) ? value.toLocaleString('en-US') : value.toFixed(2);
 		}
@@ -149,6 +150,11 @@
 	</table>
 </div>
 
+<p class="note">
+	n/a = this run produced no such measurement: deterministic mode has no LLM call, and a run that opens no
+	proxy request or consent prompt has nothing to report for those rows.
+</p>
+
 {#if unknown.length > 0}
 	<p class="error" role="alert">Metrics emitted without a declaration in telemetry.json: {unknown.join(', ')}</p>
 {/if}
@@ -180,5 +186,6 @@
 	.metric { font-family: var(--mono); }
 	.dim { color: var(--text-muted); font-size: 12px; }
 	.empty { text-align: center; padding: 0.8rem; }
+	.note { margin: 0.5rem 0 0; color: var(--text-muted); font-size: 11.5px; line-height: 1.45; }
 	.error { color: var(--danger); font-family: var(--mono); font-size: 12px; white-space: pre-wrap; }
 </style>

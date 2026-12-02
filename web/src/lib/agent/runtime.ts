@@ -90,6 +90,7 @@ export interface BottleneckResult {
 	root_cause: string;
 	join_and_filter_analysis: string;
 	anti_patterns: string[];
+	steps?: string[];
 }
 
 export interface ProjectionResult {
@@ -99,6 +100,7 @@ export interface ProjectionResult {
 	write_overhead_tradeoff: string;
 	query_rewrite_suggestion?: string;
 	candidates_evaluated?: Array<Record<string, unknown>>;
+	steps?: string[];
 }
 
 export interface OrchestratorResult {
@@ -112,6 +114,7 @@ export interface OrchestratorResult {
 	dba_audit_reason?: string;
 	accepted_candidates?: Array<Record<string, unknown>>;
 	rejected_candidates?: Array<Record<string, unknown>>;
+	steps?: string[];
 }
 
 export interface RunResult {
@@ -295,6 +298,15 @@ export class AgentRuntime {
 		const controller = new AbortController();
 		this.#controller = controller;
 		this.#recordEnvironment();
+		// A deterministic run uses no proxy, no consent prompt and exports no
+		// sly_data, so those counts are genuinely zero. Recording them keeps the
+		// panel complete instead of showing a blank row that looks like a bug;
+		// the real emitters overwrite them later in the run when they do happen.
+		this.#metrics.record('proxy_sse_chunks', 0);
+		this.#metrics.record('proxy_bytes_transferred', 0);
+		this.#metrics.record('sly_data_filtered_fields_count', 0);
+		this.#metrics.record('user_consent_wait_ms', 0);
+		this.#metrics.record('consent_decision', 'not_required');
 		const started = performance.now();
 		const ctx: RunContext = {
 			input,
@@ -957,7 +969,8 @@ export class AgentRuntime {
 			verification_steps: steps.length > 0 ? steps : base.verification_steps,
 			...(dbaRequired ? { dba_audit_required: true, dba_audit_reason: dbaReason } : {}),
 			accepted_candidates: accepted.length > 0 ? accepted : base.accepted_candidates,
-			rejected_candidates: rejected.length > 0 ? rejected : base.rejected_candidates
+			rejected_candidates: rejected.length > 0 ? rejected : base.rejected_candidates,
+			steps: asStringArray(out.steps).length > 0 ? asStringArray(out.steps) : base.steps
 		};
 	}
 
@@ -1028,13 +1041,32 @@ export function detectBottleneck(plan: PlanResult): BottleneckResult {
 	if (joins > 0 && plan.before.root.op === 'NestedLoop') antiPatterns.push('nested loop join on multi-table query');
 	if ((plan.recommended?.length ?? 0) > 0) antiPatterns.push('missing index on filtered/joined columns');
 
+	const selectivity = plan.spec.selectivity ?? 1;
+	const share = plan.before.total > 0 ? (plan.before.root.cost / plan.before.total) * 100 : 0;
+	// The ordered trail behind the verdict: deterministic runs show their work,
+	// and an LLM run is asked for the same field by its output schema.
+	const steps = [
+		`Read the Wasm plan: ${plan.before.root.op} on ${plan.spec.table}, total cost ${plan.before.total.toFixed(0)} over ${plan.before.root.pages.toFixed(0)} pages.`,
+		`Ranked the nodes by cost: ${plan.before.root.op} holds ${share.toFixed(1)}% of the total (${plan.before.root.cost.toFixed(0)}).`,
+		plan.spec.filterColumn
+			? `Inspected the predicate: ${plan.spec.filterColumn} with selectivity ${fmtNum(selectivity)}, so ${selectivity < 0.01 ? 'an index probe should beat the scan' : 'a scan may still be the cheaper path'}.`
+			: 'Inspected the predicate: no equality filter, so no index can narrow the read set.',
+		joins > 0
+			? `Inspected the join path: ${joins} join(s) driven by ${plan.before.root.op}, which multiplies inner-loop work.`
+			: `Inspected the join path: single-table query on ${plan.spec.table}.`
+	];
+
 	if ((plan.recommended?.length ?? 0) > 0 && plan.deltaPercent > 0) {
 		return {
 			bottleneck: 'missing_index',
 			detail: `${plan.recommended!.length} index candidate(s) cut estimated cost by ${plan.deltaPercent.toFixed(1)}% (${plan.before.total.toFixed(0)} → ${plan.after.total.toFixed(0)}).`,
 			root_cause: `The planner selected ${plan.before.root.op} because no supporting index covers the filter/join predicate, forcing unnecessary page reads.`,
-			join_and_filter_analysis: `Query touches ${plan.spec.table}${joins ? ` with ${joins} join(s)` : ''}${plan.spec.filterColumn ? `, filtered by ${plan.spec.filterColumn}` : ''}; selectivity ${fmtNum(plan.spec.selectivity ?? 1)}.`,
-			anti_patterns: antiPatterns
+			join_and_filter_analysis: `Query touches ${plan.spec.table}${joins ? ` with ${joins} join(s)` : ''}${plan.spec.filterColumn ? `, filtered by ${plan.spec.filterColumn}` : ''}; selectivity ${fmtNum(selectivity)}.`,
+			anti_patterns: antiPatterns,
+			steps: [
+				...steps,
+				`Conclusion: missing_index — the solver scored ${plan.candidates?.length ?? plan.recommended!.length} candidate(s); the best reaches ${plan.after.total.toFixed(0)} cost, ${plan.deltaPercent.toFixed(1)}% below the baseline.`
+			]
 		};
 	}
 	if (joins > 0 && plan.before.root.op === 'NestedLoop') {
@@ -1043,7 +1075,8 @@ export function detectBottleneck(plan: PlanResult): BottleneckResult {
 			detail: `Nested loop over ${joins} join(s) costs ${plan.before.total.toFixed(0)}; no single-column index candidate beat it.`,
 			root_cause: 'Join cost dominates because the current access path evaluates joined rows with a nested-loop strategy.',
 			join_and_filter_analysis: `${joins} join(s) on ${plan.spec.table}; join/filter selectivity drives row amplification in the inner loop.`,
-			anti_patterns: antiPatterns
+			anti_patterns: antiPatterns,
+			steps: [...steps, 'Conclusion: join_strategy — no index candidate beat the nested loop, so the join order/path itself is the lever.']
 		};
 	}
 	if (plan.before.root.op === 'SeqScan') {
@@ -1052,7 +1085,8 @@ export function detectBottleneck(plan: PlanResult): BottleneckResult {
 			detail: `Sequential scan over ${plan.before.root.pages.toFixed(0)} pages costs ${plan.before.total.toFixed(0)}; no candidate index improved it.`,
 			root_cause: 'The query reads pages sequentially because no selective index path was cheaper for the current predicate.',
 			join_and_filter_analysis: `Single-table scan on ${plan.spec.table}${plan.spec.filterColumn ? ` with filter ${plan.spec.filterColumn}` : ''}.`,
-			anti_patterns: antiPatterns
+			anti_patterns: antiPatterns,
+			steps: [...steps, 'Conclusion: seq_scan — the predicate is not selective enough for any candidate index to pay for itself.']
 		};
 	}
 	return {
@@ -1060,7 +1094,8 @@ export function detectBottleneck(plan: PlanResult): BottleneckResult {
 		detail: `The best access path is already ${plan.before.root.op}${plan.before.root.index ? ` on ${plan.before.root.index}` : ''}.`,
 		root_cause: 'Current access path is already the cheapest path evaluated by the deterministic cost model.',
 		join_and_filter_analysis: `No dominant join/filter bottleneck detected for ${plan.spec.table}.`,
-		anti_patterns: antiPatterns
+		anti_patterns: antiPatterns,
+		steps: [...steps, 'Conclusion: none — the cheapest path already wins, so the recommendation is to leave the plan alone.']
 	};
 }
 
@@ -1099,6 +1134,18 @@ export function projectIndexes(plan: PlanResult): ProjectionResult {
 			`Columns ordered for the observed filter/join predicate on ${idx.table} (${idx.columns.join(', ')}).`
 	}));
 	const finalRecs = recs.length > 0 ? recs : legacy;
+	const fmtKb = (kb: number) => (kb >= 1024 ? `${(kb / 1024).toFixed(1)} MB` : `${kb.toFixed(1)} KB`);
+	const steps =
+		candidates.length === 0
+			? ['The solver produced no index candidate, so the current plan is kept as-is.']
+			: [
+					`Enumerated ${candidates.length} candidate(s) from the Wasm solver: ${candidates.map((c) => c.index.name).join(', ')}.`,
+					...evaluated.map(
+						(c) =>
+							`${String((c.index as { name?: string }).name ?? 'candidate')}: ${Number(c.costReductionPct).toFixed(1)}% cheaper, ${fmtKb(Number(c.estimatedSizeKb))} of index, +${Number(c.writeOverheadPct).toFixed(1)}% write → ${String(c.status)}.`
+					),
+					`Applied the acceptance policy (read gain ≥ 5%, write penalty ≤ 15%): accepted ${accepted.length}, rejected ${evaluated.length - accepted.length}.`
+				];
 	const projection: ProjectionResult = {
 		recommended_indexes: finalRecs,
 		delta_percent: Number(plan.deltaPercent.toFixed(2)),
@@ -1107,7 +1154,8 @@ export function projectIndexes(plan: PlanResult): ProjectionResult {
 			finalRecs.length > 0
 				? `Each added index increases INSERT/UPDATE/DELETE maintenance on ${plan.spec.table}; keep only indexes justified by read-cost reduction.`
 				: 'No index change recommended; write overhead unchanged.',
-		candidates_evaluated: evaluated
+		candidates_evaluated: evaluated,
+		steps
 	};
 	return projection;
 }
@@ -1147,6 +1195,17 @@ export function composeSummary(
 		? `Accepted candidate exceeds DBA threshold: ${dbaHits.map((c) => `${String((c.index as any)?.name ?? 'index')} (${(Number(c.estimatedSizeKb ?? 0) / 1024).toFixed(1)} MB, +${Number(c.writeOverheadPct ?? 0).toFixed(1)}% write)`).join('; ')}.`
 		: undefined;
 
+	const maxWrite = evaluated.reduce((max, c) => Math.max(max, Number(c.writeOverheadPct ?? 0)), 0);
+	const steps = [
+		`Started from the plan_detector verdict: ${detected.bottleneck ?? 'unknown'} — ${detected.detail ?? 'no detail recorded'}.`,
+		`Checked the index_projector result: ${evaluated.length} candidate(s) scored by Wasm, ${accepted.length} accepted and ${rejected.length} rejected.`,
+		`Compared trade-offs: cost ${plan.before.total.toFixed(0)} → ${plan.after.total.toFixed(0)} (${plan.deltaPercent.toFixed(1)}% cheaper) against a worst-case write penalty of +${maxWrite.toFixed(1)}%.`,
+		dba_audit_required
+			? `Escalation required: ${dba_audit_reason}`
+			: 'No escalation: every accepted candidate stays under 200 MB and a 15% write penalty.',
+		'Emitted EXPLAIN (ANALYZE, BUFFERS) steps so the estimate is confirmed against real statistics.'
+	];
+
 	return {
 		plan_summary: `${plan.before.root.op} on ${plan.spec.table} (${plan.before.total.toFixed(0)}) → ${plan.after.root.op} (${plan.after.total.toFixed(0)}).`,
 		recommendations,
@@ -1162,7 +1221,8 @@ export function composeSummary(
 		],
 		...(dba_audit_required ? { dba_audit_required, dba_audit_reason } : {}),
 		accepted_candidates: accepted,
-		rejected_candidates: rejected
+		rejected_candidates: rejected,
+		steps
 	};
 }
 

@@ -19,7 +19,6 @@
 	// Bars are relative to the more expensive plan so the shrink is the message.
 	const width = (value: number, max: number) => (max <= 0 ? 0 : Math.max(2, (value / max) * 100));
 
-	const trunc = (s: string, max = 20) => (s.length > max ? s.slice(0, max - 1) + '…' : s);
 	const nodeLabel = (n: PlanNode) => n.op;
 	const nodeMeta = (n: PlanNode) => {
 		const target = n.table ?? n.relation;
@@ -27,12 +26,24 @@
 		return idx ? `${target} · ${idx}` : target;
 	};
 	const nodeMetaFull = (n: PlanNode) => nodeMeta(n);
-	const nodeMetaShort = (n: PlanNode) => {
-		const target = n.table ?? n.relation;
-		const idx = n.indexName ?? n.index;
-		if (!idx) return trunc(target, 24);
-		return `${trunc(target, 12)} · ${trunc(idx, 20)}`;
+	// Tree nodes need a shorter number than the tables: a tiny row estimate such as
+	// 0.000014 becomes 1.4e-5 so the whole line fits the box.
+	const compact = (v: number) => {
+		if (v >= 1000) return v.toLocaleString('en-US', { maximumFractionDigits: 0 });
+		if (v >= 1) return v.toFixed(2);
+		if (v === 0) return '0';
+		return v < 0.001 ? v.toExponential(1) : v.toPrecision(2);
 	};
+	const nodeStats = (n: PlanNode) => `rows ${compact(n.estimatedRows ?? n.rows)} · cost ${compact(n.cost)}`;
+
+	// SVG <text> never wraps, so each label is cut to the node's inner width.
+	// 11px monospace is ~6.8 user units per glyph; the full text stays in <title>.
+	const CHAR_W = 6.8;
+	const fit = (s: string, w: number) => {
+		const max = Math.max(4, Math.floor((w - 20) / CHAR_W));
+		return s.length > max ? `${s.slice(0, max - 1)}…` : s;
+	};
+
 	const fmtSize = (kb: number) => (kb >= 1024 ? `${(kb / 1024).toFixed(1)} MB` : `${kb.toFixed(1)} KB`);
 
 	function flatNodes(n: PlanNode | undefined, depth = 0): Array<{ node: PlanNode; depth: number }> {
@@ -43,7 +54,7 @@
 	}
 
 	type LayoutNode = { node: PlanNode; x: number; y: number; w: number; h: number; children: LayoutNode[] };
-	const NW = 170, NH = 62, GX = 24, GY = 36;
+	const NW = 200, NH = 62, GX = 24, GY = 36;
 	function layoutTree(node: PlanNode, depth = 0, offset = 0): { root: LayoutNode; width: number } {
 		const children = (node.children ?? []).map((c) => layoutTree(c, depth + 1));
 		let width = NW;
@@ -146,11 +157,11 @@
 						{/each}
 						{#each base.nodes as n}
 							<g transform={`translate(${n.x},${n.y})`}>
-								<title>{nodeMetaFull(n.node)}</title>
+								<title>{nodeMetaFull(n.node)} — {nodeStats(n.node)}</title>
 								<rect width={n.w} height={n.h} rx="6" class="node-box" class:bottleneck={n.node.isBottleneck} />
 								<text x="10" y="20" class="node-op">{n.node.op}</text>
-								<text x="10" y="35" class="node-meta">{nodeMetaShort(n.node)}</text>
-								<text x="10" y="50" class="node-stats">rows {rows(n.node.estimatedRows ?? n.node.rows)} · cost {rows(n.node.cost)}</text>
+								<text x="10" y="35" class="node-meta">{fit(nodeMeta(n.node), n.w)}</text>
+								<text x="10" y="50" class="node-stats">{fit(nodeStats(n.node), n.w)}</text>
 							</g>
 						{/each}
 					</svg>
@@ -165,11 +176,11 @@
 						{/each}
 						{#each proj.nodes as n}
 							<g transform={`translate(${n.x},${n.y})`}>
-								<title>{nodeMetaFull(n.node)}</title>
+								<title>{nodeMetaFull(n.node)} — {nodeStats(n.node)}</title>
 								<rect width={n.w} height={n.h} rx="6" class="node-box projected" class:optimized={n.node.op === 'IndexScan' || n.node.op === 'IndexOnlyScan'} />
 								<text x="10" y="20" class="node-op">{n.node.op}</text>
-								<text x="10" y="35" class="node-meta">{nodeMetaShort(n.node)}</text>
-								<text x="10" y="50" class="node-stats">rows {rows(n.node.estimatedRows ?? n.node.rows)} · cost {rows(n.node.cost)}</text>
+								<text x="10" y="35" class="node-meta">{fit(nodeMeta(n.node), n.w)}</text>
+								<text x="10" y="50" class="node-stats">{fit(nodeStats(n.node), n.w)}</text>
 							</g>
 						{/each}
 					</svg>

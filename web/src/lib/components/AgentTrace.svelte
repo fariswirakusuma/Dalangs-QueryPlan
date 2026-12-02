@@ -7,6 +7,13 @@
 		return mode === 'inference' ? 'LLM Reasoned' : 'Deterministic Fallback';
 	}
 
+	/** The agent's own ordered trail, when it reported one (LLM or deterministic). */
+	function reasoning(step: TraceStep): string[] {
+		const o = step.output as Record<string, unknown> | null;
+		const raw = o && typeof o === 'object' ? (o as Record<string, unknown>).steps : undefined;
+		return Array.isArray(raw) ? raw.filter((x): x is string => typeof x === 'string' && x.trim() !== '') : [];
+	}
+
 	function bullets(step: TraceStep): string[] {
 		const o = step.output as Record<string, unknown> | null;
 		if (!o || typeof o !== 'object') return [step.summary];
@@ -53,6 +60,7 @@
 	<ol class="trace">
 		{#each trace as step, i (step.agent + ':' + step.depth + ':' + i)}
 			{@const items = bullets(step)}
+			{@const trail = reasoning(step)}
 			<li class="step-card">
 				<div class="top-row">
 					<span class="agent">{step.agent}</span>
@@ -64,6 +72,17 @@
 						<span class="tag num">{step.ms.toFixed(1)} ms</span>
 					</span>
 				</div>
+
+				{#if trail.length > 0}
+					<div class="reasoning">
+						<span class="subhead">Step-by-step reasoning</span>
+						<ol class="steps">
+							{#each trail as item}
+								<li>{item}</li>
+							{/each}
+						</ol>
+					</div>
+				{/if}
 
 				<ul class="bullets">
 					{#each items as item}
@@ -146,6 +165,28 @@
 	.tag.mode.llm { color: #0F766E; background: #F0FDFA; border-color: #99F6E4; font-weight: 600; }
 	.tag.mode.det { color: #475569; background: #F8FAFC; border-color: #CBD5E1; font-weight: 600; }
 	.num { font-variant-numeric: tabular-nums; }
+
+	.subhead {
+		display: block;
+		margin-bottom: 0.3rem;
+		color: var(--text-muted);
+		font-size: 10.5px;
+		font-weight: 700;
+		letter-spacing: 0.07em;
+		text-transform: uppercase;
+	}
+	.steps {
+		margin: 0;
+		padding-left: 1.35rem;
+		display: grid;
+		gap: 0.25rem;
+		font-size: 12px;
+		line-height: 1.5;
+		overflow-wrap: anywhere;
+		min-width: 0;
+	}
+	.steps li { min-width: 0; overflow-wrap: anywhere; }
+	.steps li::marker { color: #0f766e; font-weight: 700; }
 
 	.bullets {
 		margin: 0;
