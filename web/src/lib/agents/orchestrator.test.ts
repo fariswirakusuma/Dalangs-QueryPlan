@@ -165,11 +165,12 @@ describe('per-agent endpoint slots', () => {
 			agentInference: { query_orchestrator: { mode: 'router', endpoint: '/slot-orchestrator' } }
 		});
 
-		// The stub never returns JSON, so the loop runs out of turns — every call
-		// it made must have gone to the orchestrator's own slot.
-		await expect(runtime.run(input)).rejects.toThrow(/max_turns/);
+		// The stub never returns JSON, so the loop runs out of turns and the step
+		// degrades to the local path — every call it made used its own slot.
+		const result = await runtime.run(input);
 		expect(urls.length).toBeGreaterThan(0);
-		expect(urls.every((url) => url === '/slot-orchestrator')).toBe(true);
+		expect(urls[0]).toBe('/slot-orchestrator');
+		expect(result.fallbackReason).toContain('max_turns');
 	});
 
 	it('falls back to the default slot for an agent without one', async () => {
@@ -190,8 +191,9 @@ describe('per-agent endpoint slots', () => {
 			agentInference: { plan_detector: { mode: 'router', endpoint: '/slot-detector' } }
 		});
 
-		await expect(runtime.run(input)).rejects.toThrow(/max_turns/);
-		expect(urls.every((url) => url === '/default')).toBe(true);
+		const result = await runtime.run(input);
+		expect(urls[0]).toBe('/default');
+		expect(result.fallbackReason).toContain('max_turns');
 	});
 });
 
@@ -392,6 +394,134 @@ describe('peer boundary', () => {
 		expect(result.source).toBe('peer_validation');
 		expect(result.detail).toContain('delegation cycle');
 		expect(metrics.values.get('operation_outcome_status')).toBe('failed');
+	});
+});
+
+describe('catalog authority and inference fallback', () => {
+	const hostCatalog = {
+		tables: [
+			{
+				name: 'orders',
+				rows: 5_000_000,
+				pageSize: 8192,
+				columns: [{ name: 'customer_id', distinct: 400_000 }],
+				indexes: []
+			}
+		]
+	};
+	const hostInput = { query: 'SELECT * FROM orders WHERE customer_id = 42', catalog: hostCatalog, preset: 'ecommerce' };
+
+	function toolCallTurn(params: Record<string, unknown>) {
+		const frame = {
+			choices: [
+				{
+					delta: {
+						tool_calls: [
+							{
+								index: 0,
+								id: 'call_1',
+								function: {
+									name: 'run_cost_model',
+									arguments: JSON.stringify({ id: 'stub', method: 'computePlan', params })
+								}
+							}
+						]
+					}
+				}
+			]
+		};
+		return `data: ${JSON.stringify(frame)}\n\n`;
+	}
+
+	const finalTurn = `data: ${JSON.stringify({
+		choices: [
+			{
+				delta: {
+					content: JSON.stringify({
+						plan_summary: 'index scan projected',
+						recommendations: [],
+						export_sql: '',
+						executive_diagnosis: 'missing index',
+						tradeoffs: [],
+						verification_steps: []
+					})
+				}
+			}
+		]
+	})}\n\n`;
+
+	function stubFetch(turns: string[]) {
+		let turn = 0;
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async () => {
+				const body = turns[Math.min(turn++, turns.length - 1)] + 'data: [DONE]\n\n';
+				return new Response(body, { status: 200, headers: { 'Content-Type': 'text/event-stream' } });
+			})
+		);
+	}
+
+	it('computes from the host catalog when the model omits it from the tool call', async () => {
+		const seen: { method: string; params: unknown }[] = [];
+		const actions: ActionClient = {
+			call: (async (method: string, params: unknown) => {
+				seen.push({ method, params });
+				return {
+					result: method === 'compileSql' ? { table: 'orders' } : plan,
+					meta: { wasm_exec_duration_ms: 1, wasm_linear_memory_pages: 35, wasm_heap_alloc_bytes: 0, wasm_gc_pause_ms: 0 },
+					roundTripMs: 1,
+					bridgeOverheadMs: 0
+				};
+			}) as unknown as ActionClient['call']
+		};
+		// The model supplies only the SQL: no catalog, like a real provider.
+		stubFetch([toolCallTurn({ sql: hostInput.query }), finalTurn]);
+
+		const { runtime } = harness({ actions, inference: { mode: 'router', endpoint: '/api/chat' } });
+		await runtime.run(hostInput);
+
+		const compile = seen.find((call) => call.method === 'compileSql');
+		expect(compile?.params).toMatchObject({ sql: hostInput.query, catalog: hostCatalog });
+		const compute = seen.find((call) => call.method === 'computePlan');
+		expect(compute?.params).toMatchObject({ catalog: hostCatalog });
+	});
+
+	it('reports the provider status and falls back instead of pretending the model answered', async () => {
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async () => new Response('{"error":"invalid_api_key"}', { status: 401 }))
+		);
+
+		const { runtime, metrics } = harness({ inference: { mode: 'router', endpoint: '/api/chat' } });
+		const result = await runtime.run(hostInput);
+
+		expect(result.fallbackReason).toContain('HTTP 401');
+		expect(result.fallbackReason).toContain('invalid_api_key');
+		expect(result.trace.every((step) => step.mode === 'deterministic')).toBe(true);
+		expect(metrics.values.get('operation_outcome_status')).toBe('success');
+	});
+
+	it('treats a 200 with zero SSE chunks as an inference failure', async () => {
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async () => new Response('', { status: 200, headers: { 'Content-Type': 'text/event-stream' } }))
+		);
+
+		const { runtime } = harness({ inference: { mode: 'router', endpoint: '/api/chat' } });
+		const result = await runtime.run(hostInput);
+
+		expect(result.fallbackReason).toContain('streamed no SSE chunks');
+	});
+
+	it('records the streaming metrics of real SSE chunks', async () => {
+		stubFetch([toolCallTurn({ sql: hostInput.query }), finalTurn]);
+
+		const { runtime, metrics } = harness({ inference: { mode: 'router', endpoint: '/api/chat' } });
+		await runtime.run(hostInput);
+
+		expect(metrics.values.get('proxy_sse_chunks')).toBeGreaterThan(0);
+		expect(typeof metrics.values.get('llm_ttft_ms')).toBe('number');
+		expect(typeof metrics.values.get('llm_stream_duration_ms')).toBe('number');
 	});
 });
 

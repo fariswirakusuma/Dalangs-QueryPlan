@@ -17,11 +17,13 @@ import type { PlanResult } from '#lib/types/plan';
 import type { MetricsSink } from '#lib/types/telemetry';
 import type { WasmCall } from '../wasm/workerClient';
 import {
+	InferenceError,
 	parseJsonAnswer,
 	streamChat,
 	type ChatMessage,
 	type ChatTool,
 	type InferenceConfig,
+	type StreamResult,
 	type ToolCall
 } from './inference';
 import type { ConsentGate } from './consentGuard';
@@ -132,6 +134,11 @@ export interface RunResult {
 	summary: OrchestratorResult;
 	trace: TraceStep[];
 	metrics: { invocations: number; toolCalls: number; depth: number; ms: number };
+	/**
+	 * Set when a model call failed and the run continued on the local path.
+	 * The UI must show this instead of presenting the result as LLM output.
+	 */
+	fallbackReason?: string;
 }
 
 
@@ -166,6 +173,10 @@ interface RunContext {
 	maxDepth: number;
 	plan?: PlanResult;
 	agentOutputs: Map<string, unknown>;
+	/** First model failure, kept verbatim so the UI can report it. */
+	inferenceError?: string;
+	/** Summed streaming metrics across every model turn. */
+	llm?: { ttftMs: number; streamMs: number; chunks: number; bytes: number };
 }
 
 
@@ -290,7 +301,8 @@ export class AgentRuntime {
 				projection,
 				summary,
 				trace: ctx.trace,
-				metrics: { invocations: ctx.invocations, toolCalls: ctx.toolCalls, depth: ctx.maxDepth, ms }
+				metrics: { invocations: ctx.invocations, toolCalls: ctx.toolCalls, depth: ctx.maxDepth, ms },
+				...(ctx.inferenceError ? { fallbackReason: ctx.inferenceError } : {})
 			};
 		} catch (error) {
 			const cancelled = controller.signal.aborted || isAbort(error);
@@ -335,12 +347,24 @@ export class AgentRuntime {
 		ctx.maxDepth = Math.max(ctx.maxDepth, ctx.depth);
 
 		const slot = this.#inferenceFor(agent.name);
-		const mode: StepMode = slot ? 'inference' : 'deterministic';
+		let mode: StepMode = slot ? 'inference' : 'deterministic';
 		const started = performance.now();
 		this.#onProgress?.({ agent: agent.name, status: 'active' });
-		const output = slot
-			? await this.#inferenceAgent(ctx, agent, content, slot)
-			: await this.#deterministicAgent(ctx, agent);
+		let output: unknown;
+		if (!slot) {
+			output = await this.#deterministicAgent(ctx, agent);
+		} else {
+			try {
+				output = await this.#inferenceAgent(ctx, agent, content, slot);
+			} catch (error) {
+				if (ctx.signal.aborted || isAbort(error)) throw error;
+				// A provider failure must never pass as a model answer: the step runs
+				// locally instead, and the reason is reported verbatim.
+				ctx.inferenceError ??= describeInferenceFailure(error);
+				mode = 'deterministic';
+				output = await this.#deterministicAgent(ctx, agent);
+			}
+		}
 		this.#onProgress?.({ agent: agent.name, status: 'done' });
 
 		const problems = validateAgainst(agent.output_schema, output);
@@ -365,8 +389,6 @@ export class AgentRuntime {
 		switch (agent.name) {
 			case 'query_orchestrator': {
 				const plan = await this.#costModel(ctx, {
-					catalog: ctx.input.catalog,
-					sql: ctx.input.query,
 					...(ctx.input.candidates ? { candidates: ctx.input.candidates } : {})
 				});
 				const detector = this.#agent('plan_detector');
@@ -410,10 +432,12 @@ export class AgentRuntime {
 
 		for (let turn = 0; turn < limits.max_turns; turn++) {
 			const result = await streamChat(slot, messages, tools, { signal: ctx.signal });
-			this.#metrics.record('llm_ttft_ms', result.ttftMs);
-			this.#metrics.record('llm_stream_duration_ms', result.streamMs);
-			this.#metrics.record('proxy_sse_chunks', result.chunkCount);
-			this.#metrics.record('proxy_bytes_transferred', result.bytesTransferred);
+			this.#recordLlm(ctx, result);
+			// A 200 with no SSE frames is a broken stream, not an empty answer:
+			// without this the loop retries until max_turns and hides the cause.
+			if (result.chunkCount === 0) {
+				throw new InferenceError(`${slot.endpoint} answered ${result.status} but streamed no SSE chunks`, result.status);
+			}
 
 			if (result.toolCalls.length === 0) {
 				const output = parseJsonAnswer(result.text);
@@ -435,6 +459,24 @@ export class AgentRuntime {
 			}
 		}
 		throw new Error(`${agent.name} exceeded max_turns (${limits.max_turns})`);
+	}
+
+	/**
+	 * One model turn's streaming numbers, summed across turns so a multi-turn
+	 * agent reports the whole call rather than only its last round trip.
+	 */
+	#recordLlm(ctx: RunContext, result: StreamResult): void {
+		const first = ctx.llm === undefined;
+		const llm = ctx.llm ?? { ttftMs: result.ttftMs, streamMs: 0, chunks: 0, bytes: 0 };
+		llm.streamMs += result.streamMs;
+		llm.chunks += result.chunkCount;
+		llm.bytes += result.bytesTransferred;
+		ctx.llm = llm;
+		// Time to first token is the first turn's: later turns are continuations.
+		if (first) this.#metrics.record('llm_ttft_ms', llm.ttftMs);
+		this.#metrics.record('llm_stream_duration_ms', llm.streamMs);
+		this.#metrics.record('proxy_sse_chunks', llm.chunks);
+		this.#metrics.record('proxy_bytes_transferred', llm.bytes);
 	}
 
 	async #executeTool(
@@ -482,21 +524,18 @@ export class AgentRuntime {
 		const tool = this.#network.tools.find((candidate) => candidate.name === 'run_cost_model');
 		if (!tool) throw new Error('network declares no run_cost_model tool');
 
-		// Compile the SQL to a PlanSpec first, so the estimator never sees raw
-		// text and a syntax error is reported before any cost is computed.
-		const catalog = (params as { catalog?: unknown })?.catalog;
-		const sql = (params as { sql?: unknown })?.sql;
-		let query: unknown;
-		if (typeof sql === 'string' && sql.trim() !== '') {
-			const compiled = await this.#actions.call<unknown>('compileSql', { sql, catalog }, ctx.signal);
-			query = compiled.result;
-		} else if ((params as { query?: unknown })?.query !== undefined) {
-			query = (params as { query?: unknown }).query;
-		}
+		// The catalog and the query are host state: a model may propose index
+		// candidates, but never the statistics or the text a plan is computed
+		// from. Trusting params.catalog is how a run analyzed a catalog the
+		// visitor never had and answered "table is not in the catalog".
+		const raw = (params ?? {}) as Record<string, unknown>;
+		const catalog = ctx.input.catalog;
+		const query = (
+			await this.#actions.call<unknown>('compileSql', { sql: ctx.input.query, catalog }, ctx.signal)
+		).result;
 
-		const envelopeParams = { ...(params as Record<string, unknown>), query };
-		// Drop the raw sql so the estimator receives the lowered spec only.
-		delete (envelopeParams as Record<string, unknown>).sql;
+		const envelopeParams: Record<string, unknown> = { catalog, query };
+		if (Array.isArray(raw.candidates)) envelopeParams.candidates = raw.candidates;
 
 		const envelope = { id: `call_${ctx.toolCalls + 1}`, method: 'computePlan', params: envelopeParams };
 		const validationStarted = performance.now();
@@ -551,11 +590,7 @@ export class AgentRuntime {
 			return { plan: ctx.plan as PlanResult, projection: { ...projection, recommended_indexes: [], delta_percent: 0, export_sql: '' } };
 		}
 
-		const scored = await this.#costModel(ctx, {
-			catalog: ctx.input.catalog,
-			query: ctx.plan?.spec,
-			candidates
-		});
+		const scored = await this.#costModel(ctx, { candidates });
 		const rationaleByKey = new Map<string, string>();
 		for (const idx of projection.recommended_indexes ?? []) {
 			const rec = idx as Record<string, unknown>;
@@ -669,6 +704,16 @@ function parseArguments(raw: string): Record<string, unknown> {
 	} catch {
 		throw new Error('tool arguments were not valid JSON');
 	}
+}
+
+/** The exact provider failure, as the AGENT LOOP panel must show it. */
+function describeInferenceFailure(error: unknown): string {
+	if (error instanceof InferenceError) {
+		const detail = error.message.trim();
+		if (error.status <= 0) return detail || 'inference endpoint rejected the request';
+		return `HTTP ${error.status}${detail ? ` — ${detail}` : ''}`;
+	}
+	return error instanceof Error ? error.message : String(error);
 }
 
 function runMode(trace: TraceStep[]): RuntimeMode {

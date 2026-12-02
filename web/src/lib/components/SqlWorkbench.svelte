@@ -14,6 +14,7 @@
 		mcpNote,
 		scenarios,
 		agenticFallback = false,
+		fallbackReason = '',
 		onCompute,
 		onRun,
 		onCancel,
@@ -34,6 +35,7 @@
 		mcpNote: string;
 		scenarios: { label: string; sql: string }[];
 		agenticFallback?: boolean;
+		fallbackReason?: string;
 		onCompute: () => void;
 		onRun: () => void;
 		onCancel: () => void;
@@ -110,9 +112,15 @@
 </div>
 
 {#if agenticFallback}
-	<div class="fallback-banner" role="status">
-		<p class="fallback-title">Deterministic fallback active</p>
-		<p class="fallback-detail">Run Agentic Optimizer ran without an active inference key/endpoint, so results came from local deterministic heuristics. Configure an inference provider for LLM reasoning.</p>
+	<div class="fallback-banner" role="status" class:llm-error={fallbackReason}>
+		<p class="fallback-title">
+			{fallbackReason ? `Deterministic Fallback (LLM error: ${fallbackReason})` : 'Deterministic fallback active'}
+		</p>
+		<p class="fallback-detail">
+			{fallbackReason
+				? 'The configured endpoint failed, so this run came from the local Wasm plan and heuristics. The provider message above is shown verbatim.'
+				: 'Run Agentic Optimizer ran without an active inference key/endpoint, so results came from local deterministic heuristics. Configure an inference provider for LLM reasoning.'}
+		</p>
 		<div class="fallback-actions">
 			<button class="secondary" onclick={onOpenSettings}>Configure OpenRouter (:free models) in Inference</button>
 		</div>
@@ -346,6 +354,9 @@
 		padding: 0.7rem 0.8rem;
 	}
 	.fallback-title { margin: 0; color: #334155; font-size: 13px; font-weight: 650; }
+	.llm-error { border-color: #F59E0B; border-left-color: #B45309; background: #FFFBEB; }
+	.llm-error .fallback-title { color: #92400E; }
+	.llm-error .fallback-detail { color: #78350F; }
 	.fallback-detail { margin: 0.25rem 0 0; color: #475569; font-size: 12px; line-height: 1.45; }
 	.fallback-actions { display: flex; gap: 0.5rem; flex-wrap: wrap; margin-top: 0.6rem; }
 

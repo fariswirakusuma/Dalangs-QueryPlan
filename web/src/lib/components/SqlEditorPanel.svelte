@@ -17,6 +17,7 @@
 		mcpNote,
 		scenarios,
 		agenticFallback,
+		fallbackReason,
 		onCompute,
 		onRun,
 		onCancel,
@@ -37,6 +38,7 @@
 		mcpNote: string;
 		scenarios: { label: string; sql: string }[];
 		agenticFallback: boolean;
+		fallbackReason: string;
 		onCompute: () => void;
 		onRun: () => void;
 		onCancel: () => void;
@@ -61,6 +63,7 @@
 		{mcpNote}
 		{scenarios}
 		{agenticFallback}
+		{fallbackReason}
 		{onCompute}
 		{onRun}
 		{onCancel}

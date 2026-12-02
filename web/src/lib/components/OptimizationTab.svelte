@@ -41,6 +41,7 @@
 			mcpNote={session.mcpNote}
 			scenarios={session.scenarios}
 			agenticFallback={session.agenticFallback}
+			fallbackReason={session.fallbackReason}
 			onCompute={() => session.computePlan()}
 			onRun={() => session.runAgentic()}
 			onCancel={() => session.cancel()}
@@ -68,6 +69,7 @@
 			trace={session.result?.trace ?? []}
 			invocations={session.result?.metrics.invocations ?? 0}
 			toolCalls={session.result?.metrics.toolCalls ?? 0}
+			fallbackReason={session.fallbackReason}
 		/>
 	</div>
 </main>

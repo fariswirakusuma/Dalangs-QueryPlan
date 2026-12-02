@@ -39,6 +39,10 @@ export class PlaygroundSession {
 	error = $state<RunError | null>(null);
 	/** True when the last agentic run had no inference credential and used deterministic fallback. */
 	agenticFallback = $state(false);
+	/** Exact provider failure when a model call failed and the run degraded. */
+	get fallbackReason(): string {
+		return this.result?.fallbackReason ?? '';
+	}
 	/** Cross-checks between the published manifest and network; empty means pass. */
 	contractChecks = $state<string[]>([]);
 	contractOk = $derived(this.contractChecks.length === 0);
@@ -353,11 +357,15 @@ export class PlaygroundSession {
 		const meter = new LongTaskMeter();
 		meter.start();
 		try {
-			this.result = await this.#runtime.run({
+			const result = await this.#runtime.run({
 				query: this.sql,
 				catalog: $state.snapshot(this.catalog),
 				preset: this.presetName
 			});
+			this.result = result;
+			// A provider that answered with an error is a fallback too, and the
+			// banner must say why instead of implying the model reasoned.
+			this.agenticFallback = !this.hasInference || Boolean(result.fallbackReason);
 		} catch (error) {
 			this.result = null;
 			this.error = toRunError(error);
