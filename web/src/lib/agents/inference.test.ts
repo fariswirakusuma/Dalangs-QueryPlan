@@ -173,4 +173,26 @@ describe('streamChat', () => {
 		).rejects.toThrow(/timed out after 10 ms/);
 		expect(aborted).toBe(true);
 	});
+
+	it('lets a slow turn finish while it keeps streaming data', async () => {
+		const encoder = new TextEncoder();
+		const stream = new ReadableStream<Uint8Array>({
+			async start(controller) {
+				// Five 20 ms gaps: 100 ms total, longer than the 40 ms deadline,
+				// but no single silence lasts that long.
+				for (let i = 0; i < 5; i++) {
+					await new Promise((resolve) => setTimeout(resolve, 20));
+					controller.enqueue(encoder.encode('data: {"choices":[{"delta":{"content":"x"}}]}\n\n'));
+				}
+				controller.enqueue(encoder.encode('data: [DONE]\n\n'));
+				controller.close();
+			}
+		});
+		vi.stubGlobal('fetch', vi.fn(async () => new Response(stream, { status: 200 })));
+
+		const result = await streamChat({ mode: 'router', endpoint: '/api/chat', model: 'm' }, messages, [], {
+			timeoutMs: 40
+		});
+		expect(result.text).toBe('xxxxx');
+	});
 });

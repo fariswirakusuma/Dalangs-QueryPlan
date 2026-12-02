@@ -37,10 +37,9 @@ import { validateAgainst, validateNetwork } from './validator';
 export type { PeerOutcome, PeerResult } from './peerUrl';
 
 /** A model turn that never finishes must degrade, not hang the loop. */
-// Fail-fast bound for one streamed model turn. The router's free tier can
-// stream reasoning for longer than this; waiting more only delays the
-// deterministic fallback, so a fixed slow model is fixed in the Inference
-// dialog or UPSTREAM_MODEL, not by raising this.
+// Idle bound for one streamed model turn, not a total duration: a free
+// reasoning model may legitimately stream for 30s, but 12s of silence means
+// the provider is gone and the deterministic path should take over.
 const INFERENCE_TIMEOUT_MS = 12_000;
 
 /** Every metric name this module emits. A test asserts each one is declared. */

@@ -142,44 +142,74 @@ interface StreamDelta {
 	}[];
 }
 
+/**
+ * Hard ceiling for one model turn even when the provider keeps sending
+ * keep-alive bytes: bounds a stream that never terminates.
+ */
+const MAX_TURN_MS = 120_000;
+
 export async function streamChat(
 	config: InferenceConfig,
 	messages: ChatMessage[],
 	tools: ChatTool[],
-	options: { signal?: AbortSignal; onDelta?: (text: string) => void; timeoutMs?: number } = {}
+	options: {
+		signal?: AbortSignal;
+		onDelta?: (text: string) => void;
+		timeoutMs?: number;
+	} = {}
 ): Promise<StreamResult> {
-	const timeoutMs = options.timeoutMs ?? 0;
-	if (timeoutMs <= 0) return streamChatOnce(config, messages, tools, options);
+	const idleMs = options.timeoutMs ?? 0;
+	if (idleMs <= 0) return streamChatOnce(config, messages, tools, options);
 
-	// A provider that accepts the request and then stops sending must not hang
-	// the agent loop: abort the fetch and reject with the reason the UI shows.
 	const controller = new AbortController();
 	const relay = () => controller.abort(options.signal?.reason);
 	if (options.signal?.aborted) relay();
 	else options.signal?.addEventListener('abort', relay, { once: true });
 
-	let timer: ReturnType<typeof setTimeout> | undefined;
-	const deadline = new Promise<never>((_, reject) => {
-		timer = setTimeout(() => {
+	// Idle, not total: a reasoning model may stream for 30s and still be making
+	// progress, while a provider that accepted the request and went silent is
+	// dead. Abort only after `idleMs` without a byte.
+	let failure = '';
+	let idleTimer: ReturnType<typeof setTimeout> | undefined;
+	const armIdle = () => {
+		clearTimeout(idleTimer);
+		idleTimer = setTimeout(() => {
+			failure = `${config.endpoint} timed out after ${idleMs} ms without receiving data`;
 			controller.abort();
-			reject(new InferenceError(`${config.endpoint} timed out after ${timeoutMs} ms`, 0));
-		}, timeoutMs);
-	});
+		}, idleMs);
+	};
+	const hardTimer = setTimeout(() => {
+		failure = `${config.endpoint} exceeded the ${MAX_TURN_MS} ms turn limit`;
+		controller.abort();
+	}, MAX_TURN_MS);
+	armIdle();
 
-	return Promise.race([
-		streamChatOnce(config, messages, tools, { ...options, signal: controller.signal }),
-		deadline
-	]).finally(() => {
-		clearTimeout(timer);
+	try {
+		return await streamChatOnce(config, messages, tools, {
+			...options,
+			signal: controller.signal,
+			onActivity: armIdle
+		});
+	} catch (error) {
+		// A caller abort is a cancellation, not a provider failure.
+		if (failure !== '' && !options.signal?.aborted) throw new InferenceError(failure, 0);
+		throw error;
+	} finally {
+		clearTimeout(idleTimer);
+		clearTimeout(hardTimer);
 		options.signal?.removeEventListener('abort', relay);
-	});
+	}
 }
 
 async function streamChatOnce(
 	config: InferenceConfig,
 	messages: ChatMessage[],
 	tools: ChatTool[],
-	options: { signal?: AbortSignal; onDelta?: (text: string) => void } = {}
+	options: {
+		signal?: AbortSignal;
+		onDelta?: (text: string) => void;
+		onActivity?: () => void;
+	} = {}
 ): Promise<StreamResult> {
 	validateInferenceEndpoint(config.endpoint);
 	const headers: Record<string, string> = { 'Content-Type': 'application/json' };
@@ -220,6 +250,7 @@ async function streamChatOnce(
 	}
 	if (!response.body) throw new InferenceError('inference returned no body', response.status);
 
+	options.onActivity?.();
 	const reader = response.body.getReader();
 	const decoder = new TextDecoder();
 	let buffer = '';
@@ -259,6 +290,7 @@ async function streamChatOnce(
 	for (;;) {
 		const { value, done } = await reader.read();
 		if (done) break;
+		options.onActivity?.();
 		bytesTransferred += value.byteLength;
 		buffer += decoder.decode(value, { stream: true });
 		const { frames, rest } = splitSSE(buffer);
