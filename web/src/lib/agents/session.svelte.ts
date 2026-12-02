@@ -1,20 +1,22 @@
-// Playground session: the single place that owns the browser runtime.
+// Playground session: the composition root for the browser runtime.
 //
 // Route components stay presentational. Everything that touches the Wasm bridge,
-// the agent runtime, consent, or persistence lives here, behind a small surface
-// the page binds to.
+// the agent runtime, consent, or persistence is wired here, while the state it
+// reads lives in lib/state/{catalog,queryTabs,inference}Store.
 //
 // `$state` works in `.svelte.ts`, which is why this file carries the runes while
 // no component does any orchestration.
 
-import type { AgentManifest } from '#lib/types/agent';
-import type { NetworkDefinition } from '#lib/types/agent';
+import type { AgentManifest, NetworkDefinition } from '#lib/types/agent';
 import type { Catalog, CatalogIndex, CatalogTable, Preset } from '#lib/types/catalog';
 import { LongTaskMeter, Telemetry } from '#lib/state/telemetryStore';
 import type { MetricDefinition, MetricValue } from '#lib/types/telemetry';
+import { CatalogStore } from '#lib/state/catalogStore.svelte';
+import { QueryTabsStore } from '#lib/state/queryTabsStore.svelte';
+import { InferenceStore, type InferenceTarget } from '#lib/state/inferenceStore.svelte';
 import { WasmBridge } from '#lib/wasm/workerClient';
 import { ConsentGate, type ConsentDecision, type ConsentRequest } from './consentGuard';
-import type { InferenceConfig, InferenceMode, InferenceSettings } from './inference';
+import type { InferenceSettings } from './inference';
 import { AgentRuntime, type ActionClient, type PeerResult, type RunResult } from './orchestrator';
 import { composeSummary, detectBottleneck, projectIndexes } from './wasmVerifierTool';
 import { toRunError, type RunError } from './errors';
@@ -22,34 +24,15 @@ import { exampleQuery } from './examples';
 import { validateContractSet } from './validator';
 
 export type SessionStatus = 'loading' | 'ready' | 'error';
-export type InferenceTarget = InferenceMode | 'none';
-
-// Where the inference router lives. Empty means same-origin (the Vite dev proxy),
-// which is the default. A static deployment or a containerised dev server sets
-// VITE_API_BASE to the proxy origin; the proxy allowlists that origin.
-const apiBase = (import.meta.env.VITE_API_BASE ?? '').replace(/\/$/, '');
-
-const DEFAULT_SETTINGS: InferenceSettings = {
-	mode: 'router',
-	routerEndpoint: `${apiBase}/api/chat`,
-	routerModel: 'openrouter/free',
-	byokEndpoint: 'https://api.openai.com/v1/chat/completions',
-	byokModel: 'gpt-4o-mini',
-	byokKey: '',
-	agents: {}
-};
 
 export class PlaygroundSession {
+	catalogStore = new CatalogStore();
+	queries = new QueryTabsStore();
+	inference = new InferenceStore();
+
 	status = $state<SessionStatus>('loading');
 	problem = $state('');
 	network = $state<NetworkDefinition | null>(null);
-	catalog = $state<Catalog>({ tables: [] });
-	presets = $state<Preset[]>([]);
-	presetName = $state('');
-	/** The query is part of the catalog context: it changes with the preset. */
-	sql = $state('');
-	/** Saved query scenarios the visitor adds and deletes before computing. */
-	scenarios = $state<{ label: string; sql: string }[]>([]);
 	result = $state<RunResult | null>(null);
 	running = $state(false);
 	/** Structured failure from the last run, with guidance for the visitor. */
@@ -68,9 +51,6 @@ export class PlaygroundSession {
 	peerUrl = $state('');
 	peerResult = $state<PeerResult | null>(null);
 	mcpNote = $state('');
-	settings = $state<InferenceSettings>({ ...DEFAULT_SETTINGS });
-	inferenceTarget = $state<InferenceTarget>('none');
-	agentSlotCount = $state(0);
 
 	/** Per-agent pipeline state for the progress indicator. */
 	agentStatus = $state<Record<string, 'active' | 'done' | 'failed'>>({});
@@ -82,6 +62,38 @@ export class PlaygroundSession {
 	#consent?: ConsentGate;
 	#runtime?: AgentRuntime;
 	#computeController: AbortController | null = null;
+
+	// --- state owned by the stores, re-exposed for the page -------------------
+	get catalog(): Catalog {
+		return this.catalogStore.catalog;
+	}
+	get presets() {
+		return this.catalogStore.presets;
+	}
+	get presetName(): string {
+		return this.catalogStore.presetName;
+	}
+	get sql(): string {
+		return this.queries.sql;
+	}
+	set sql(value: string) {
+		this.queries.sql = value;
+	}
+	get scenarios() {
+		return this.queries.scenarios;
+	}
+	get settings(): InferenceSettings {
+		return this.inference.settings;
+	}
+	get inferenceTarget(): InferenceTarget {
+		return this.inference.target;
+	}
+	get agentSlotCount(): number {
+		return this.inference.agentSlotCount;
+	}
+	get hasInference(): boolean {
+		return this.inference.hasInference;
+	}
 
 	/**
 	 * Boots the worker on first use. The module is ~4 MB raw, so letting it race
@@ -152,15 +164,13 @@ export class PlaygroundSession {
 
 			this.network = definition;
 			const presetUrls = manifest.cors.documents.filter((path) => path.startsWith('/presets/'));
-			this.presets = await Promise.all(presetUrls.map((path) => getJson<Preset>(path)));
-			if (this.presets.length > 0) {
-				this.presetName = this.presets[0].name;
-				this.catalog = { tables: this.presets[0].tables };
-				this.sql = exampleQuery(this.presetName, this.catalog);
+			this.catalogStore.presets = await Promise.all(presetUrls.map((path) => getJson<Preset>(path)));
+			if (this.catalogStore.presets.length > 0) {
+				this.catalogStore.selectPreset(this.catalogStore.presets[0].name);
+				this.queries.reset(exampleQuery(this.presetName, this.catalog));
 			} else {
-				this.sql = 'SELECT 1';
+				this.queries.reset('SELECT 1');
 			}
-			this.scenarios = [{ label: 'Example', sql: this.sql }];
 
 			await this.#rebuildRuntime();
 			this.status = 'ready';
@@ -181,78 +191,47 @@ export class PlaygroundSession {
 
 	/** Switching the catalog also switches the example query, never a stale one. */
 	selectPreset(name: string): void {
-		if (name === 'empty') {
-			this.presetName = 'empty';
-			this.catalog = { tables: [] };
-			this.sql = 'SELECT 1';
-			this.scenarios = [{ label: 'Example', sql: this.sql }];
-			return;
-		}
-		this.presetName = name;
-		const preset = this.presets.find((candidate) => candidate.name === name);
-		if (preset) this.catalog = { tables: preset.tables };
-		this.sql = exampleQuery(this.presetName, this.catalog);
-		this.scenarios = [{ label: 'Example', sql: this.sql }];
+		this.catalogStore.selectPreset(name);
+		this.queries.reset(exampleQuery(this.presetName, this.catalog));
 	}
 
 	/** Adds a table to the active catalog; the preset becomes a custom draft. */
 	addTable(table: CatalogTable): void {
-		if (this.catalog.tables.some((candidate) => candidate.name === table.name)) return;
-		this.catalog = { tables: [...this.catalog.tables, table] };
-		this.presetName = 'custom';
+		this.catalogStore.addTable(table);
 	}
 
 	deleteTable(name: string): void {
-		this.catalog = { tables: this.catalog.tables.filter((table) => table.name !== name) };
-		this.presetName = 'custom';
+		this.catalogStore.deleteTable(name);
 	}
 
 	addIndex(table: string, index: CatalogIndex): void {
-		this.catalog = {
-			tables: this.catalog.tables.map((candidate) =>
-				candidate.name === table
-					? { ...candidate, indexes: [...(candidate.indexes ?? []), index] }
-					: candidate
-			)
-		};
-		this.presetName = 'custom';
+		this.catalogStore.addIndex(table, index);
 	}
 
 	deleteIndex(table: string, name: string): void {
-		this.catalog = {
-			tables: this.catalog.tables.map((candidate) =>
-				candidate.name === table
-					? { ...candidate, indexes: (candidate.indexes ?? []).filter((idx) => idx.name !== name) }
-					: candidate
-			)
-		};
-		this.presetName = 'custom';
+		this.catalogStore.deleteIndex(table, name);
 	}
 
 	/** Applies a recommended index to the catalog and recomputes the Wasm plan. */
 	async applyRecommendedIndex(index: CatalogIndex): Promise<void> {
-		const table = index.table ?? this.result?.plan.spec.table ?? this.catalog.tables[0]?.name;
+		const table = index.table ?? this.result?.plan.spec.table ?? this.catalogStore.firstTableName();
 		if (!table) return;
-		const exists = this.catalog.tables.some((t) => t.name === table && (t.indexes ?? []).some((i) => i.name === index.name));
-		if (!exists) this.addIndex(table, { name: index.name, table, columns: index.columns, unique: index.unique });
+		if (!this.catalogStore.hasIndex(table, index.name)) {
+			this.catalogStore.addIndex(table, { name: index.name, table, columns: index.columns, unique: index.unique });
+		}
 		await this.computePlan();
 	}
 
-	/** Saves the current editor contents as a named scenario. */
 	saveQuery(label?: string): void {
-		const sql = this.sql.trim();
-		if (!sql) return;
-		const next = (label ?? `Query ${this.scenarios.length + 1}`).trim() || `Query ${this.scenarios.length + 1}`;
-		this.scenarios = [...this.scenarios, { label: next, sql: this.sql }];
+		this.queries.save(label);
 	}
 
 	deleteQuery(index: number): void {
-		this.scenarios = this.scenarios.filter((_, position) => position !== index);
+		this.queries.delete(index);
 	}
 
 	loadQuery(index: number): void {
-		const scenario = this.scenarios[index];
-		if (scenario) this.sql = scenario.sql;
+		this.queries.load(index);
 	}
 
 	/** Parses DDL/CSV inside the worker and adopts the result as the catalog. */
@@ -261,11 +240,9 @@ export class PlaygroundSession {
 			const bridge = this.#getBridge();
 			const call = await bridge.call<Catalog>('parseCatalog', { format, content, table: 'imported' });
 			if (!call.result?.tables?.length) return 'no tables were parsed from that input';
-			this.catalog = call.result;
-			this.presetName = 'custom';
+			this.catalogStore.adopt(call.result);
 			// A parsed catalog has no curated example: scan its first table.
-			this.sql = exampleQuery('custom', this.catalog);
-			this.scenarios = [{ label: 'Example', sql: this.sql }];
+			this.queries.reset(exampleQuery('custom', this.catalog));
 			this.#refreshMetrics();
 			return null;
 		} catch (error) {
@@ -352,11 +329,6 @@ export class PlaygroundSession {
 			this.#refreshMetrics();
 			this.running = false;
 		}
-	}
-
-	/** True when at least one slot can reach a model. */
-	get hasInference(): boolean {
-		return this.#inferenceConfig() !== null || Object.keys(this.#agentInference()).length > 0;
 	}
 
 	/**
@@ -452,92 +424,31 @@ export class PlaygroundSession {
 	}
 
 	async saveSettings(next: InferenceSettings): Promise<void> {
-		this.settings = next;
+		this.inference.settings = next;
 		await this.#rebuildRuntime();
 	}
 
 	#wipeKey = (): void => {
-		const clearedAgents: InferenceSettings['agents'] = {};
-		for (const [name, slot] of Object.entries(this.settings.agents ?? {})) {
-			clearedAgents[name] = { ...slot, key: '' };
-		}
-		this.settings = { ...this.settings, byokKey: '', agents: clearedAgents };
+		this.inference.wipeKeys();
 	};
 
 	async #rebuildRuntime(): Promise<void> {
 		if (!this.network || !this.#telemetry || !this.#consent) return;
 
-		if (this.settings.mode === 'router') {
-			this.inferenceTarget = (await this.#routerConfigured(this.settings.routerEndpoint)) ? 'router' : 'none';
-		} else {
-			this.inferenceTarget = 'byok';
-		}
-
-		const inference = this.#inferenceConfig();
-		const agentInference = this.#agentInference();
-		this.agentSlotCount = Object.keys(agentInference).length;
+		await this.inference.refresh();
 		const peer = this.network.peers[0];
 		this.#runtime = new AgentRuntime({
 			network: this.network,
 			actions: this.#actions,
 			metrics: this.#telemetry,
 			consent: this.#consent,
-			inference,
-			agentInference,
+			inference: this.inference.config(),
+			agentInference: this.inference.agentConfig(),
 			peerFallback: peer ? `/peers/${peer.id}/agent-manifest.json` : undefined,
 			onProgress: ({ agent, status }) => {
 				this.agentStatus = { ...this.agentStatus, [agent]: status };
 			}
 		});
-	}
-
-	#inferenceConfig(): InferenceConfig | null {
-		if (this.settings.mode === 'byok') {
-			if (this.settings.byokKey.trim() === '') return null;
-			return {
-				mode: 'byok',
-				endpoint: this.settings.byokEndpoint,
-				model: this.settings.byokModel,
-				key: this.settings.byokKey
-			};
-		}
-		if (this.inferenceTarget === 'none') return null;
-		return {
-			mode: 'router',
-			endpoint: this.settings.routerEndpoint,
-			model: this.settings.routerModel || undefined
-		};
-	}
-
-	/**
-	 * One endpoint per AI task, when the visitor configured a slot. An empty or
-	 * keyless slot inherits the default so a half-filled dialog never breaks a run.
-	 */
-	#agentInference(): Record<string, InferenceConfig> {
-		const out: Record<string, InferenceConfig> = {};
-		for (const [agent, slot] of Object.entries(this.settings.agents ?? {})) {
-			if (slot.mode === 'inherit') continue;
-			if (slot.mode === 'byok') {
-				if (slot.key.trim() === '') continue;
-				out[agent] = { mode: 'byok', endpoint: slot.endpoint, model: slot.model, key: slot.key };
-			} else {
-				out[agent] = { mode: 'router', endpoint: slot.endpoint || this.settings.routerEndpoint };
-			}
-		}
-		return out;
-	}
-
-	/** The router answers /healthz with upstream=configured when it holds a key. */
-	async #routerConfigured(endpoint: string): Promise<boolean> {
-		try {
-			const url = new URL(endpoint, window.location.href);
-			const health = await fetch(new URL('/healthz', url), { cache: 'no-store' });
-			if (!health.ok) return false;
-			const body = (await health.json()) as { upstream?: string };
-			return body.upstream === 'configured';
-		} catch {
-			return false;
-		}
 	}
 
 	/** The panel mirrors the telemetry contract, so it is re-read after every emit. */

@@ -1,0 +1,105 @@
+// Inference state: the default router, the visitor's BYOK slot, and the
+// per-agent overrides.
+//
+// A key lives in this tab's memory only. It is never persisted, never put in
+// sly_data, and wiped on unload. Nothing here builds an AgentRuntime; the
+// session does that from the config these methods return.
+
+import type { InferenceConfig, InferenceMode, InferenceSettings } from '#lib/agents/inference';
+
+export type InferenceTarget = InferenceMode | 'none';
+
+// Where the inference router lives. Empty means same-origin (the Vite dev proxy),
+// which is the default. A static deployment or a containerised dev server sets
+// VITE_API_BASE to the proxy origin; the proxy allowlists that origin.
+const apiBase = (import.meta.env.VITE_API_BASE ?? '').replace(/\/$/, '');
+
+const DEFAULT_SETTINGS: InferenceSettings = {
+	mode: 'router',
+	routerEndpoint: `${apiBase}/api/chat`,
+	routerModel: 'openrouter/free',
+	byokEndpoint: 'https://api.openai.com/v1/chat/completions',
+	byokModel: 'gpt-4o-mini',
+	byokKey: '',
+	agents: {}
+};
+
+export class InferenceStore {
+	settings = $state<InferenceSettings>({ ...DEFAULT_SETTINGS });
+	target = $state<InferenceTarget>('none');
+	agentSlotCount = $state(0);
+
+	/** Re-reads whether the router holds a key, and how many slots are set. */
+	async refresh(): Promise<void> {
+		this.target =
+			this.settings.mode === 'router'
+				? (await this.#routerConfigured(this.settings.routerEndpoint))
+					? 'router'
+					: 'none'
+				: 'byok';
+		this.agentSlotCount = Object.keys(this.agentConfig()).length;
+	}
+
+	/** True when at least one slot can reach a model. */
+	get hasInference(): boolean {
+		return this.config() !== null || Object.keys(this.agentConfig()).length > 0;
+	}
+
+	config(): InferenceConfig | null {
+		if (this.settings.mode === 'byok') {
+			if (this.settings.byokKey.trim() === '') return null;
+			return {
+				mode: 'byok',
+				endpoint: this.settings.byokEndpoint,
+				model: this.settings.byokModel,
+				key: this.settings.byokKey
+			};
+		}
+		if (this.target === 'none') return null;
+		return {
+			mode: 'router',
+			endpoint: this.settings.routerEndpoint,
+			model: this.settings.routerModel || undefined
+		};
+	}
+
+	/**
+	 * One endpoint per AI task, when the visitor configured a slot. An empty or
+	 * keyless slot inherits the default so a half-filled dialog never breaks a run.
+	 */
+	agentConfig(): Record<string, InferenceConfig> {
+		const out: Record<string, InferenceConfig> = {};
+		for (const [agent, slot] of Object.entries(this.settings.agents ?? {})) {
+			if (slot.mode === 'inherit') continue;
+			if (slot.mode === 'byok') {
+				if (slot.key.trim() === '') continue;
+				out[agent] = { mode: 'byok', endpoint: slot.endpoint, model: slot.model, key: slot.key };
+			} else {
+				out[agent] = { mode: 'router', endpoint: slot.endpoint || this.settings.routerEndpoint };
+			}
+		}
+		return out;
+	}
+
+	/** Drops every key from memory. Called on unload. */
+	wipeKeys(): void {
+		const clearedAgents: InferenceSettings['agents'] = {};
+		for (const [name, slot] of Object.entries(this.settings.agents ?? {})) {
+			clearedAgents[name] = { ...slot, key: '' };
+		}
+		this.settings = { ...this.settings, byokKey: '', agents: clearedAgents };
+	}
+
+	/** The router answers /healthz with upstream=configured when it holds a key. */
+	async #routerConfigured(endpoint: string): Promise<boolean> {
+		try {
+			const url = new URL(endpoint, window.location.href);
+			const health = await fetch(new URL('/healthz', url), { cache: 'no-store' });
+			if (!health.ok) return false;
+			const body = (await health.json()) as { upstream?: string };
+			return body.upstream === 'configured';
+		} catch {
+			return false;
+		}
+	}
+}
