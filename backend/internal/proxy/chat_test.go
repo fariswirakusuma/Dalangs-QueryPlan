@@ -146,4 +146,26 @@ func TestInvalidBodiesAreRejected(t *testing.T) {
 	}
 }
 
+// A 400 must tell the client what to fix: the browser shows this string on the
+// step card, so a generic "bad request" would hide the real cause.
+func TestInvalidBodyReportsTheExactReason(t *testing.T) {
+	app := New(testConfig())
+	resp, payload := call(t, app, http.MethodPost, "/api/chat",
+		`{"messages":[{"role":"user","content":"hi"},{"role":"assistant","content":""}]}`,
+		map[string]string{"Origin": testOrigin})
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("want 400, got %d (%s)", resp.StatusCode, payload)
+	}
+	var body struct {
+		Error string `json:"error"`
+		Hint  string `json:"hint"`
+	}
+	if err := json.Unmarshal([]byte(payload), &body); err != nil {
+		t.Fatalf("400 body is not JSON: %v (%s)", err, payload)
+	}
+	if body.Error != "invalid_body" || !strings.Contains(body.Hint, "messages[1].content is empty") {
+		t.Fatalf("400 must name the reason, got %+v", body)
+	}
+}
+
 // --- free tier ------------------------------------------------------------

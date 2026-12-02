@@ -180,6 +180,12 @@ interface RunContext {
 	agentOutputs: Map<string, unknown>;
 	/** First model failure, kept verbatim so the UI can report it. */
 	inferenceError?: string;
+	/**
+	 * Set on a transport failure (HTTP status, timeout, unreachable endpoint).
+	 * Further model calls would fail the same way, so the rest of the run uses
+	 * the local path instead of spending another deadline per agent.
+	 */
+	modelUnavailable?: string;
 	/** Summed streaming metrics across every model turn. */
 	llm?: { ttftMs: number; streamMs: number; chunks: number; bytes: number };
 }
@@ -360,7 +366,7 @@ export class AgentRuntime {
 		ctx.invocations++;
 		ctx.maxDepth = Math.max(ctx.maxDepth, ctx.depth);
 
-		const slot = this.#inferenceFor(agent.name);
+		const slot = ctx.modelUnavailable ? null : this.#inferenceFor(agent.name);
 		let mode: StepMode = slot ? 'inference' : 'deterministic';
 		const started = performance.now();
 		this.#onProgress?.({ agent: agent.name, status: 'active' });
@@ -381,6 +387,9 @@ export class AgentRuntime {
 				// locally instead, and the reason is reported verbatim.
 				stepError = describeInferenceFailure(error);
 				ctx.inferenceError ??= stepError;
+				// One transport failure is enough: every later agent would hit
+				// the same wall, so they run locally immediately instead.
+				if (error instanceof InferenceError) ctx.modelUnavailable ??= stepError;
 				mode = 'deterministic';
 				output = await this.#deterministicAgent(ctx, agent);
 			}
@@ -429,16 +438,15 @@ export class AgentRuntime {
 				const plan = await this.#costModel(ctx, {
 					...(ctx.input.candidates ? { candidates: ctx.input.candidates } : {})
 				});
-				const detector = this.#agent('plan_detector');
-				const projector = this.#agent('index_projector');
 
-				ctx.depth++;
-				const bottleneck = await this.#runAgent(ctx, detector, '');
-				ctx.depth--;
-
-				ctx.depth++;
-				const projection = await this.#runAgent(ctx, projector, '');
-				ctx.depth--;
+				// Reuse a specialist that already ran (a model may have delegated
+				// before it failed), so a degraded run never invokes it twice.
+				const bottleneck = (await this.#ensureAgent(ctx, 'plan_detector', {
+					plan
+				})) as RunResult['bottleneck'];
+				const projection = (await this.#ensureAgent(ctx, 'index_projector', {
+					query: ctx.input.query
+				})) as RunResult['projection'];
 
 				return composeSummary(plan, bottleneck, projection);
 			}
@@ -469,6 +477,9 @@ export class AgentRuntime {
 		];
 
 		for (let turn = 0; turn < limits.max_turns; turn++) {
+			// A previous agent already proved the provider is down: do not spend
+			// another deadline on this turn.
+			if (ctx.modelUnavailable) throw new InferenceError(ctx.modelUnavailable, 0);
 			const result = await streamChat(slot, messages, tools, {
 				signal: ctx.signal,
 				timeoutMs: INFERENCE_TIMEOUT_MS
@@ -483,13 +494,14 @@ export class AgentRuntime {
 			if (result.toolCalls.length === 0) {
 				const output = parseJsonAnswer(result.text);
 				if (output !== null) return output;
-				messages.push(
-					{ role: 'assistant', content: result.text },
-					{
-						role: 'user',
-						content: 'Reply with only the JSON object that matches your output schema. No prose.'
-					}
-				);
+				// An empty assistant turn is rejected by the proxy schema
+				// ("content is empty"), so it is never forwarded: only a real
+				// answer is, followed by the corrective prompt.
+				if (result.text.trim() !== '') messages.push({ role: 'assistant', content: result.text });
+				messages.push({
+					role: 'user',
+					content: 'Reply with only the JSON object that matches your output schema. No prose.'
+				});
 				continue;
 			}
 
@@ -750,11 +762,24 @@ function parseArguments(raw: string): Record<string, unknown> {
 /** The exact provider failure, as the AGENT LOOP panel must show it. */
 function describeInferenceFailure(error: unknown): string {
 	if (error instanceof InferenceError) {
-		const detail = error.message.trim();
+		const detail = providerDetail(error.message.trim());
 		if (error.status <= 0) return detail || 'inference endpoint rejected the request';
 		return `HTTP ${error.status}${detail ? ` — ${detail}` : ''}`;
 	}
 	return error instanceof Error ? error.message : String(error);
+}
+
+/** The proxy answers `{error, hint}`; the card shows the reason, not the wrapper. */
+function providerDetail(detail: string): string {
+	try {
+		const parsed = JSON.parse(detail) as { error?: unknown; hint?: unknown };
+		const code = typeof parsed.error === 'string' ? parsed.error : '';
+		const hint = typeof parsed.hint === 'string' ? parsed.hint : '';
+		if (code || hint) return [code, hint].filter(Boolean).join(': ');
+	} catch {
+		// plain-text provider body
+	}
+	return detail;
 }
 
 function runMode(trace: TraceStep[]): RuntimeMode {

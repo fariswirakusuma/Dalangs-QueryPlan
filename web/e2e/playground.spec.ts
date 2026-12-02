@@ -59,9 +59,12 @@ test('computes the plan in the worker and projects a missing index', async ({ pa
 });
 
 test('runs the agentic optimizer with 3 agents and shows rationale', async ({ page }) => {
+	// A real provider is slower than the deterministic path; the default 15s
+	// expect timeout is for local Wasm, not for three model turns.
+	test.setTimeout(120_000);
 	await ready(page);
 	await page.getByRole('button', { name: 'Run Agentic Optimizer' }).click();
-	await expect(page.getByRole('button', { name: 'Stop' })).toHaveCount(0);
+	await expect(page.getByRole('button', { name: 'Stop' })).toHaveCount(0, { timeout: 90_000 });
 	await expect(page.getByRole('button', { name: 'Run Agentic Optimizer' })).toBeEnabled();
 
 	await expect(panel(page, 'Agent loop')).toContainText('3 invocations');

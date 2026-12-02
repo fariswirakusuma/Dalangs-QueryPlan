@@ -576,7 +576,8 @@ describe('catalog authority and inference fallback', () => {
 		]);
 		expect(metrics.values.get('total_agent_invocations')).toBe(3);
 		expect(result.trace[1].error).toContain('HTTP 502');
-		expect(result.trace[2].error).toContain('HTTP 502');
+		// The breaker stops the next agent from spending another deadline.
+		expect(result.trace[2].error).toBeUndefined();
 		expect(result.plan.before.total).toBeGreaterThan(0);
 	});
 
@@ -594,6 +595,50 @@ describe('catalog authority and inference fallback', () => {
 		]);
 		expect(result.fallbackReason).toContain('without calling run_cost_model');
 		expect(result.plan.before.total).toBeGreaterThan(0);
+	});
+
+	it('stops calling the model after the first transport failure', async () => {
+		const fetchSpy = vi.fn(
+			async () =>
+				new Response('{"error":"invalid_body","hint":"messages[1].content is empty"}', { status: 400 })
+		);
+		vi.stubGlobal('fetch', fetchSpy);
+
+		const { runtime } = harness({ inference: { mode: 'router', endpoint: '/api/chat' } });
+		const result = await runtime.run(hostInput);
+
+		// One 400 is enough: the other agents must not spend another deadline.
+		expect(fetchSpy).toHaveBeenCalledTimes(1);
+		expect(result.trace.map((step) => step.agent).sort()).toEqual([
+			'index_projector',
+			'plan_detector',
+			'query_orchestrator'
+		]);
+		expect(result.trace.every((step) => step.mode === 'deterministic')).toBe(true);
+		expect(result.fallbackReason).toContain('HTTP 400 — invalid_body: messages[1].content is empty');
+	});
+
+	it('never forwards an empty assistant turn to the proxy', async () => {
+		const bodies: { messages: { role: string; content: string }[] }[] = [];
+		const emptyTurn = `data: ${JSON.stringify({ choices: [{ delta: {} }] })}\n\n`;
+		let turn = 0;
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+				bodies.push(JSON.parse(String(init?.body)));
+				const body = (turn++ === 0 ? emptyTurn : finalTurn) + 'data: [DONE]\n\n';
+				return new Response(body, { status: 200, headers: { 'Content-Type': 'text/event-stream' } });
+			})
+		);
+
+		const { runtime } = harness({ inference: { mode: 'router', endpoint: '/api/chat' } });
+		await runtime.run(hostInput);
+
+		expect(bodies.length).toBeGreaterThan(1);
+		const emptyAssistant = bodies.some((body) =>
+			body.messages.some((message) => message.role === 'assistant' && message.content === '')
+		);
+		expect(emptyAssistant).toBe(false);
 	});
 });
 
