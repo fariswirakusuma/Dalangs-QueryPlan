@@ -192,8 +192,13 @@ export async function streamChat(
 		});
 	} catch (error) {
 		// A caller abort is a cancellation, not a provider failure.
-		if (failure !== '' && !options.signal?.aborted) throw new InferenceError(failure, 0);
-		throw error;
+		if (options.signal?.aborted) throw error;
+		if (failure !== '') throw new InferenceError(failure, 0);
+		if (error instanceof InferenceError) throw error;
+		// A cut stream (Lambda timeout, provider reset, DNS failure) is a
+		// transport failure too: classify it so the agent loop opens the
+		// breaker instead of spending another deadline per agent.
+		throw new InferenceError(error instanceof Error ? error.message : String(error), 0);
 	} finally {
 		clearTimeout(idleTimer);
 		clearTimeout(hardTimer);

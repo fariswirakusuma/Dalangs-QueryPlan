@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { frameData, parseJsonAnswer, splitSSE, streamChat, validateInferenceEndpoint, type ChatMessage } from './inference';
+import { frameData, InferenceError, parseJsonAnswer, splitSSE, streamChat, validateInferenceEndpoint, type ChatMessage } from './inference';
 
 afterEach(() => {
 	vi.unstubAllGlobals();
@@ -172,6 +172,19 @@ describe('streamChat', () => {
 			streamChat({ mode: 'router', endpoint: '/api/chat', model: 'm' }, messages, [], { timeoutMs: 10 })
 		).rejects.toThrow(/timed out after 10 ms/);
 		expect(aborted).toBe(true);
+	});
+
+	it('classifies a transport failure so the agent loop can open its breaker', async () => {
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async () => {
+				throw new TypeError('Failed to fetch');
+			})
+		);
+
+		await expect(
+			streamChat({ mode: 'router', endpoint: '/api/chat', model: 'm' }, messages, [], { timeoutMs: 1_000 })
+		).rejects.toBeInstanceOf(InferenceError);
 	});
 
 	it('lets a slow turn finish while it keeps streaming data', async () => {
