@@ -1,0 +1,110 @@
+<script lang="ts">
+	// Telemetry & audit: the contract-declared Wasm metrics, the sly_data field
+	// policy, and every consent decision this tab has taken.
+	import type { PlaygroundSession } from '#lib/agents/session.svelte';
+	import Panel from './Panel.svelte';
+	import TelemetryPanel from './TelemetryPanel.svelte';
+
+	let { session }: { session: PlaygroundSession } = $props();
+</script>
+
+<Panel title="Wasm telemetry" tag="declared by telemetry.json · values as emitted">
+	<TelemetryPanel rows={session.rows} unknown={session.unknownMetrics} />
+</Panel>
+
+<div class="audit">
+	<Panel as="article" title="sly_data">
+		<p class="facts-line">policy <code>{session.network?.sly_data.policy}</code></p>
+		<table>
+			<thead>
+				<tr><th>field</th><th>scope</th></tr>
+			</thead>
+			<tbody>
+				{#each session.network?.sly_data.fields ?? [] as field (field.name)}
+					<tr><td class="mono">{field.name}</td><td>{field.scope}</td></tr>
+				{/each}
+			</tbody>
+		</table>
+		<p class="facts-line">
+			filtered fields this run
+			<code>{session.metric('sly_data_filtered_fields_count') ?? '—'}</code>
+		</p>
+	</Panel>
+
+	<Panel as="article" title="Consent audit" tag={`${session.consentLog.length} decision(s)`}>
+		{#if session.consentLog.length === 0}
+			<p class="muted small">No consent decision has been taken in this tab.</p>
+		{:else}
+			<table>
+				<thead>
+					<tr><th>kind</th><th>target</th><th>decision</th></tr>
+				</thead>
+				<tbody>
+					{#each session.consentLog as entry, index (index)}
+						<tr>
+							<td class="mono">{entry.kind}</td>
+							<td class="target">{entry.target}</td>
+							<td class:denied={entry.decision === 'denied'}>{entry.decision}</td>
+						</tr>
+					{/each}
+				</tbody>
+			</table>
+		{/if}
+		<p class="facts-line">
+			last outcome <code>{session.metric('operation_outcome_status') ?? '—'}</code>
+		</p>
+	</Panel>
+</div>
+
+<style>
+	.audit {
+		display: grid;
+		grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+		gap: 1rem;
+		margin-top: 1rem;
+		align-items: start;
+	}
+	table {
+		width: 100%;
+		border-collapse: collapse;
+		font-size: 12px;
+	}
+	th,
+	td {
+		border-bottom: 1px solid var(--border-crisp);
+		padding: 0.3rem 0.4rem;
+		text-align: left;
+	}
+	th {
+		color: var(--text-muted);
+		font-size: 10.5px;
+		font-weight: 700;
+		letter-spacing: 0.07em;
+		text-transform: uppercase;
+	}
+	.mono {
+		font-family: var(--mono);
+	}
+	.target {
+		font-family: var(--mono);
+		font-size: 11px;
+		overflow-wrap: anywhere;
+	}
+	td.denied {
+		color: var(--danger);
+	}
+	.facts-line {
+		margin: 0.6rem 0 0;
+		color: var(--text-muted);
+		font-size: 12px;
+	}
+	.facts-line code {
+		color: var(--text-primary);
+	}
+	.muted {
+		color: var(--text-muted);
+	}
+	.small {
+		font-size: 12px;
+	}
+</style>

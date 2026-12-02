@@ -1,0 +1,92 @@
+<script lang="ts">
+	// The optimization workspace: catalog and query on the left, the plan,
+	// rationale and agent loop on the right. All state lives in the session.
+	import type { PlaygroundSession } from '#lib/agents/session.svelte';
+	import AgentLoopTimeline from './AgentLoopTimeline.svelte';
+	import CatalogPanel from './CatalogPanel.svelte';
+	import Panel from './Panel.svelte';
+	import PlanDiffView from './PlanDiffView.svelte';
+	import RationalePanel from './RationalePanel.svelte';
+	import SqlEditorPanel from './SqlEditorPanel.svelte';
+
+	let { session, onOpenSettings }: { session: PlaygroundSession; onOpenSettings: () => void } = $props();
+</script>
+
+<main>
+	<div class="column">
+		<CatalogPanel
+			catalog={session.catalog}
+			presets={session.presets}
+			presetName={session.presetName}
+			busy={session.running}
+			onSelectPreset={(name) => session.selectPreset(name)}
+			onParse={(format, content) => session.parseCatalog(format, content)}
+			onAddTable={(table) => session.addTable(table)}
+			onDeleteTable={(name) => session.deleteTable(name)}
+			onAddIndex={(table, index) => session.addIndex(table, index)}
+			onDeleteIndex={(table, name) => session.deleteIndex(table, name)}
+		/>
+	</div>
+
+	<div class="column">
+		<SqlEditorPanel
+			value={session.sql}
+			oninput={(value) => (session.sql = value)}
+			peerUrl={session.peerUrl}
+			onPeerUrlInput={(value) => (session.peerUrl = value)}
+			running={session.running}
+			canAsk={Boolean(session.result)}
+			error={session.error}
+			peer={session.peerResult}
+			mcpNote={session.mcpNote}
+			scenarios={session.scenarios}
+			agenticFallback={session.agenticFallback}
+			onCompute={() => session.computePlan()}
+			onRun={() => session.runAgentic()}
+			onCancel={() => session.cancel()}
+			onAsk={() => session.askPeer()}
+			{onOpenSettings}
+			onSaveQuery={() => session.saveQuery()}
+			onDeleteQuery={(index) => session.deleteQuery(index)}
+			onLoadQuery={(index) => session.loadQuery(index)}
+		/>
+
+		<Panel title="Plan cost" tag={session.result ? `${session.result.metrics.ms.toFixed(0)} ms` : undefined}>
+			<PlanDiffView
+				result={session.result}
+				onApplyIndex={(index) => void session.applyRecommendedIndex(index)}
+			/>
+		</Panel>
+
+		{#if session.result && session.result.trace.length > 0}
+			<RationalePanel result={session.result} onAskPeer={() => void session.askPeer()} />
+		{/if}
+
+		<AgentLoopTimeline
+			agents={session.agentNames}
+			status={session.agentStatus}
+			trace={session.result?.trace ?? []}
+			invocations={session.result?.metrics.invocations ?? 0}
+			toolCalls={session.result?.metrics.toolCalls ?? 0}
+		/>
+	</div>
+</main>
+
+<style>
+	main {
+		display: grid;
+		grid-template-columns: minmax(320px, 380px) minmax(0, 1fr);
+		gap: 1rem;
+		align-items: start;
+	}
+	.column {
+		display: grid;
+		gap: 1rem;
+		min-width: 0;
+	}
+	@media (max-width: 900px) {
+		main {
+			grid-template-columns: 1fr;
+		}
+	}
+</style>
