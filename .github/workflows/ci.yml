@@ -79,21 +79,25 @@ jobs:
           curl -fsS http://127.0.0.1:3030/agent-manifest.json > /dev/null
           docker compose -f deploy/docker-compose.yml --profile full down
 
-      - name: Install frontend deps and Chromium
+      - name: Install frontend deps and Playwright browsers
         run: |
           npm ci --prefix web
-          (cd web && npx playwright install --with-deps chromium)
+          (cd web && npx playwright install --with-deps chromium firefox)
 
       # Browser-level guard against the built image: contracts load, the wasm
       # worker answers, a plan is projected, DDL is parsed, and the consent gate
       # blocks a cross-site call. Unit tests cannot observe any of that.
       - name: Browser end-to-end
+        env:
+          E2E_BROWSERS: chromium,firefox
         run: ./scripts/e2e.sh
 
       # Inference mode is a separate stack: the proxy is pointed at a two-turn
       # stub so the model path (tool call -> worker -> JSON answer) is proven
       # without a provider key.
       - name: Inference path against a stub router
+        env:
+          E2E_BROWSERS: chromium,firefox
         run: ./scripts/e2e-inference.sh
 
       - uses: actions/upload-artifact@v4
