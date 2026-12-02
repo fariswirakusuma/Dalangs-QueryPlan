@@ -149,4 +149,25 @@ describe('streamChat', () => {
 			streamChat({ mode: 'router', endpoint: '/api/chat', model: 'm' }, messages, [])
 		).rejects.toThrow(/no_inference_credential/);
 	});
+
+	it('gives up on a provider that accepts the request and then stalls', async () => {
+		let aborted = false;
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(
+				(_input: RequestInfo | URL, init?: RequestInit) =>
+					new Promise<Response>((_resolve, reject) => {
+						init?.signal?.addEventListener('abort', () => {
+							aborted = true;
+							reject(new DOMException('aborted', 'AbortError'));
+						});
+					})
+			)
+		);
+
+		await expect(
+			streamChat({ mode: 'router', endpoint: '/api/chat', model: 'm' }, messages, [], { timeoutMs: 10 })
+		).rejects.toThrow(/timed out after 10 ms/);
+		expect(aborted).toBe(true);
+	});
 });

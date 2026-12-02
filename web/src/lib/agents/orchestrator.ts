@@ -36,6 +36,9 @@ import { validateAgainst, validateNetwork } from './validator';
 
 export type { PeerOutcome, PeerResult } from './peerUrl';
 
+/** A model turn that never finishes must degrade, not hang the loop. */
+const INFERENCE_TIMEOUT_MS = 12_000;
+
 /** Every metric name this module emits. A test asserts each one is declared. */
 export const RUNTIME_METRICS = [
 	'agent_loop_total_ms',
@@ -274,7 +277,13 @@ export class AgentRuntime {
 
 		try {
 			await this.#runAgent(ctx, front, JSON.stringify({ query: input.query }));
-			if (!ctx.plan) throw new Error('the front agent returned without a plan');
+			if (!ctx.plan) {
+				// A model that answered without asking for the tool still gets a
+				// plan: the host computes it, so the specialists can run and the
+				// run completes. The missing tool call is reported, not hidden.
+				ctx.inferenceError ??= `${front.name} answered without calling run_cost_model; the Wasm baseline was used`;
+				ctx.plan = await this.#costModel(ctx, {});
+			}
 			let plan = ctx.plan;
 
 			// Every run reaches all three agents. A front agent that answered
@@ -460,7 +469,10 @@ export class AgentRuntime {
 		];
 
 		for (let turn = 0; turn < limits.max_turns; turn++) {
-			const result = await streamChat(slot, messages, tools, { signal: ctx.signal });
+			const result = await streamChat(slot, messages, tools, {
+				signal: ctx.signal,
+				timeoutMs: INFERENCE_TIMEOUT_MS
+			});
 			this.#recordLlm(ctx, result);
 			// A 200 with no SSE frames is a broken stream, not an empty answer:
 			// without this the loop retries until max_turns and hides the cause.

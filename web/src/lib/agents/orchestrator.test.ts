@@ -545,6 +545,56 @@ describe('catalog authority and inference fallback', () => {
 		expect(projector?.error).toContain('output rejected by its schema');
 		expect(result.fallbackReason).toContain('output rejected by its schema');
 	});
+
+	it('still finishes all three agents when a specialist endpoint fails', async () => {
+		const responses = [
+			toolCallTurn({ sql: hostInput.query }),
+			finalTurn,
+			'HTTP/1.1 502 Bad Gateway',
+			'HTTP/1.1 502 Bad Gateway'
+		];
+		let turn = 0;
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async () =>
+				turn < 2
+					? new Response(responses[turn++] + 'data: [DONE]\n\n', {
+							status: 200,
+							headers: { 'Content-Type': 'text/event-stream' }
+						})
+					: new Response(responses[turn++], { status: 502 })
+			)
+		);
+
+		const { runtime, metrics } = harness({ inference: { mode: 'router', endpoint: '/api/chat' } });
+		const result = await runtime.run(hostInput);
+
+		expect(result.trace.map((step) => step.agent)).toEqual([
+			'query_orchestrator',
+			'plan_detector',
+			'index_projector'
+		]);
+		expect(metrics.values.get('total_agent_invocations')).toBe(3);
+		expect(result.trace[1].error).toContain('HTTP 502');
+		expect(result.trace[2].error).toContain('HTTP 502');
+		expect(result.plan.before.total).toBeGreaterThan(0);
+	});
+
+	it('computes the plan locally when the model never calls the tool', async () => {
+		// A valid orchestrator answer on the first turn, with no tool call.
+		stubFetch([finalTurn]);
+
+		const { runtime } = harness({ inference: { mode: 'router', endpoint: '/api/chat' } });
+		const result = await runtime.run(hostInput);
+
+		expect(result.trace.map((step) => step.agent)).toEqual([
+			'query_orchestrator',
+			'plan_detector',
+			'index_projector'
+		]);
+		expect(result.fallbackReason).toContain('without calling run_cost_model');
+		expect(result.plan.before.total).toBeGreaterThan(0);
+	});
 });
 
 describe('metric names', () => {

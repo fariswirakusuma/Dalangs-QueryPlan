@@ -146,6 +146,39 @@ export async function streamChat(
 	config: InferenceConfig,
 	messages: ChatMessage[],
 	tools: ChatTool[],
+	options: { signal?: AbortSignal; onDelta?: (text: string) => void; timeoutMs?: number } = {}
+): Promise<StreamResult> {
+	const timeoutMs = options.timeoutMs ?? 0;
+	if (timeoutMs <= 0) return streamChatOnce(config, messages, tools, options);
+
+	// A provider that accepts the request and then stops sending must not hang
+	// the agent loop: abort the fetch and reject with the reason the UI shows.
+	const controller = new AbortController();
+	const relay = () => controller.abort(options.signal?.reason);
+	if (options.signal?.aborted) relay();
+	else options.signal?.addEventListener('abort', relay, { once: true });
+
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const deadline = new Promise<never>((_, reject) => {
+		timer = setTimeout(() => {
+			controller.abort();
+			reject(new InferenceError(`${config.endpoint} timed out after ${timeoutMs} ms`, 0));
+		}, timeoutMs);
+	});
+
+	return Promise.race([
+		streamChatOnce(config, messages, tools, { ...options, signal: controller.signal }),
+		deadline
+	]).finally(() => {
+		clearTimeout(timer);
+		options.signal?.removeEventListener('abort', relay);
+	});
+}
+
+async function streamChatOnce(
+	config: InferenceConfig,
+	messages: ChatMessage[],
+	tools: ChatTool[],
 	options: { signal?: AbortSignal; onDelta?: (text: string) => void } = {}
 ): Promise<StreamResult> {
 	validateInferenceEndpoint(config.endpoint);

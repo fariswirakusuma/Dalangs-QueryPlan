@@ -274,55 +274,10 @@ export class PlaygroundSession {
 
 		const meter = new LongTaskMeter();
 		meter.start();
-		const started = performance.now();
 		const controller = new AbortController();
 		this.#computeController = controller;
 		try {
-			// $state.snapshot unwraps Svelte's reactive proxies: a proxy cannot be
-			// structured-cloned into the Web Worker.
-			const bridge = this.#getBridge();
-			const spec = await bridge.call<unknown>(
-				'compileSql',
-				{ sql: this.sql, catalog: $state.snapshot(this.catalog) },
-				controller.signal
-			);
-			const call = await bridge.call<RunResult['plan']>(
-				'computePlan',
-				{
-					catalog: $state.snapshot(this.catalog),
-					query: spec.result
-				},
-				controller.signal
-			);
-
-			this.#telemetry.record('wasm_exec_duration_ms', call.meta.wasm_exec_duration_ms);
-			this.#telemetry.record('wasm_linear_memory_pages', call.meta.wasm_linear_memory_pages);
-			this.#telemetry.record('wasm_heap_alloc_bytes', call.meta.wasm_heap_alloc_bytes);
-			this.#telemetry.record('wasm_gc_pause_ms', call.meta.wasm_gc_pause_ms);
-			this.#telemetry.record('wasm_cold_boot_ms', call.meta.wasm_cold_boot_ms || spec.meta.wasm_cold_boot_ms);
-			this.#telemetry.record('wasm_parse_lower_ms', spec.meta.wasm_parse_lower_ms || call.meta.wasm_parse_lower_ms);
-			this.#telemetry.record('wasm_cost_solve_ms', call.meta.wasm_cost_solve_ms);
-			this.#telemetry.record('go_heap_inuse_bytes', call.meta.go_heap_inuse_bytes);
-			this.#telemetry.record('go_gc_cycles', call.meta.go_gc_cycles);
-			this.#telemetry.record('go_goroutines', call.meta.go_goroutines);
-			this.#telemetry.record('js_wasm_bridge_overhead_ms', call.bridgeOverheadMs + spec.bridgeOverheadMs);
-			this.#telemetry.record('worker_ipc_bytes_in', call.ipcBytesIn + spec.ipcBytesIn);
-			this.#telemetry.record('worker_ipc_bytes_out', call.ipcBytesOut + spec.ipcBytesOut);
-			this.#telemetry.record('tool_call_count', 1);
-			this.#telemetry.record('operation_outcome_status', 'success');
-
-			const plan = call.result;
-			const bottleneck = detectBottleneck(plan);
-			const projection = projectIndexes(plan);
-			this.result = {
-				mode: 'deterministic',
-				plan,
-				bottleneck,
-				projection,
-				summary: composeSummary(plan, bottleneck, projection),
-				trace: [],
-				metrics: { invocations: 0, toolCalls: 1, depth: 0, ms: performance.now() - started }
-			};
+			this.result = await this.#computeBaseline(controller.signal);
 		} catch (err) {
 			this.result = null;
 			this.error = toRunError(err);
@@ -333,6 +288,59 @@ export class PlaygroundSession {
 			this.#refreshMetrics();
 			this.running = false;
 		}
+	}
+
+	/**
+	 * The deterministic baseline: one compile and one cost call, no network.
+	 * Both paths start here so PLAN COST is filled even if a model hangs.
+	 */
+	async #computeBaseline(signal: AbortSignal): Promise<RunResult> {
+		const started = performance.now();
+		const bridge = this.#getBridge();
+		// $state.snapshot unwraps Svelte's reactive proxies: a proxy cannot be
+		// structured-cloned into the Web Worker.
+		const spec = await bridge.call<unknown>(
+			'compileSql',
+			{ sql: this.sql, catalog: $state.snapshot(this.catalog) },
+			signal
+		);
+		const call = await bridge.call<RunResult['plan']>(
+			'computePlan',
+			{
+				catalog: $state.snapshot(this.catalog),
+				query: spec.result
+			},
+			signal
+		);
+
+		this.#telemetry!.record('wasm_exec_duration_ms', call.meta.wasm_exec_duration_ms);
+		this.#telemetry!.record('wasm_linear_memory_pages', call.meta.wasm_linear_memory_pages);
+		this.#telemetry!.record('wasm_heap_alloc_bytes', call.meta.wasm_heap_alloc_bytes);
+		this.#telemetry!.record('wasm_gc_pause_ms', call.meta.wasm_gc_pause_ms);
+		this.#telemetry!.record('wasm_cold_boot_ms', call.meta.wasm_cold_boot_ms || spec.meta.wasm_cold_boot_ms);
+		this.#telemetry!.record('wasm_parse_lower_ms', spec.meta.wasm_parse_lower_ms || call.meta.wasm_parse_lower_ms);
+		this.#telemetry!.record('wasm_cost_solve_ms', call.meta.wasm_cost_solve_ms);
+		this.#telemetry!.record('go_heap_inuse_bytes', call.meta.go_heap_inuse_bytes);
+		this.#telemetry!.record('go_gc_cycles', call.meta.go_gc_cycles);
+		this.#telemetry!.record('go_goroutines', call.meta.go_goroutines);
+		this.#telemetry!.record('js_wasm_bridge_overhead_ms', call.bridgeOverheadMs + spec.bridgeOverheadMs);
+		this.#telemetry!.record('worker_ipc_bytes_in', call.ipcBytesIn + spec.ipcBytesIn);
+		this.#telemetry!.record('worker_ipc_bytes_out', call.ipcBytesOut + spec.ipcBytesOut);
+		this.#telemetry!.record('tool_call_count', 1);
+		this.#telemetry!.record('operation_outcome_status', 'success');
+
+		const plan = call.result;
+		const bottleneck = detectBottleneck(plan);
+		const projection = projectIndexes(plan);
+		return {
+			mode: 'deterministic',
+			plan,
+			bottleneck,
+			projection,
+			summary: composeSummary(plan, bottleneck, projection),
+			trace: [],
+			metrics: { invocations: 0, toolCalls: 1, depth: 0, ms: performance.now() - started }
+		};
 	}
 
 	/**
@@ -352,11 +360,23 @@ export class PlaygroundSession {
 		this.agenticFallback = !this.hasInference;
 		this.peerResult = null;
 		this.agentStatus = {};
+		this.result = null;
 		this.#telemetry.reset();
 
 		const meter = new LongTaskMeter();
 		meter.start();
+		const controller = new AbortController();
+		this.#computeController = controller;
 		try {
+			// The Wasm baseline is local and takes milliseconds: publishing it
+			// first means PLAN COST is filled even if a model call then hangs.
+			try {
+				this.result = await this.#computeBaseline(controller.signal);
+			} catch (error) {
+				if (controller.signal.aborted) throw error;
+				// A bad query fails here too; the agentic run reports the reason.
+			}
+
 			const result = await this.#runtime.run({
 				query: this.sql,
 				catalog: $state.snapshot(this.catalog),
@@ -367,13 +387,13 @@ export class PlaygroundSession {
 			// banner must say why instead of implying the model reasoned.
 			this.agenticFallback = !this.hasInference || Boolean(result.fallbackReason);
 		} catch (error) {
-			this.result = null;
 			this.error = toRunError(error);
 			// Whatever was mid-flight is the one that failed.
 			for (const [name, status] of Object.entries(this.agentStatus)) {
 				if (status === 'active') this.agentStatus = { ...this.agentStatus, [name]: 'failed' };
 			}
 		} finally {
+			if (this.#computeController === controller) this.#computeController = null;
 			meter.stop(this.#telemetry);
 			this.#refreshMetrics();
 			this.running = false;
