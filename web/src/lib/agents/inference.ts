@@ -205,6 +205,10 @@ async function streamChatOnce(
 	const response = await fetch(config.endpoint, {
 		method: 'POST',
 		headers,
+		// The proxy is stateless and needs no cookie, but a cookie left on
+		// localhost by another dev app is sent on every same-origin request and
+		// the proxy's strict header guard rejects it. Omit ambient credentials.
+		credentials: 'omit',
 		signal: options.signal,
 		body: JSON.stringify(payload)
 	});

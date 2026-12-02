@@ -34,6 +34,7 @@ func TestPrivacyHeadersAreAcceptedAndNotForwarded(t *testing.T) {
 		`{"messages":[{"role":"user","content":"hi"}]}`,
 		map[string]string{
 			"Origin":    testOrigin,
+			"Cookie":    "session=leftover-localhost-cookie",
 			"Sec-Gpc":   "1",
 			"Dnt":       "1",
 			"Priority":  "u=1, i",
@@ -47,7 +48,7 @@ func TestPrivacyHeadersAreAcceptedAndNotForwarded(t *testing.T) {
 	}
 
 	upstreamHeaders := <-seen
-	for _, leaked := range []string{"sec-gpc", "dnt", "priority", "sec-ch-ua"} {
+	for _, leaked := range []string{"cookie", "sec-gpc", "dnt", "priority", "sec-ch-ua"} {
 		if _, ok := upstreamHeaders[leaked]; ok {
 			t.Fatalf("browser header %q leaked upstream: %v", leaked, upstreamHeaders)
 		}

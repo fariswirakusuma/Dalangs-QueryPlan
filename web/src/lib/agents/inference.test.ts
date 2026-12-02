@@ -109,6 +109,9 @@ describe('streamChat', () => {
 		await streamChat({ mode: 'router', endpoint: '/api/chat', model: 'm' }, messages, []);
 		const init = spy.mock.calls[0][1];
 		expect((init?.headers as Record<string, string>).Authorization).toBeUndefined();
+		// A leftover localhost cookie must not ride along: the proxy's strict
+		// header guard would reject it before the model is called.
+		expect(init?.credentials).toBe('omit');
 	});
 
 	it('sends the router only the fields its contract accepts', async () => {

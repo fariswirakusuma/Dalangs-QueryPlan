@@ -43,11 +43,14 @@ type message struct {
 // as input (so a visitor's BYOK key can be sent, e.g. for the proxy contract
 // test) but it is never copied to the upstream request: upstream.go builds that
 // request from scratch with Content-Type, Accept, and "Bearer <server key>".
-// Cookie and every other unknown header are refused outright; the only
-// X-Forwarded-* entry is the loopback-trusted source IP set by cmd/lambda.
+// Cookie is accepted because browsers send an ambient one for localhost, but it
+// is never forwarded and grants nothing: the proxy keeps no session. Every
+// other unknown header is refused outright; the only X-Forwarded-* entry is the
+// loopback-trusted source IP set by cmd/lambda.
 var allowedRequestHeaders = map[string]bool{
 	"accept":        true,
 	"authorization": true,
+	"cookie":        true,
 	// Preflight headers: a browser sends these on OPTIONS, and an HTTP shim
 	// (Lambda) must replay them or the CORS middleware cannot answer the
 	// preflight. The chat handler never sees them.
