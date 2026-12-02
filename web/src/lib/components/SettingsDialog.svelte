@@ -72,6 +72,18 @@
 			: [{ id: current, name: current, contextLength: 0 }, ...options];
 	}
 
+	/** Which model an "inherit" row will actually use, in one line. */
+	function inheritedModel(agent: string): string {
+		if (form.agents[agent].mode !== 'inherit') return '';
+		if (form.mode === 'byok') return form.byokModel.trim() || 'BYOK default';
+		return modelLabel(form.routerModel);
+	}
+
+	function modelLabel(id: string): string {
+		if (id.trim() === '') return 'proxy default';
+		return options.find((model) => model.id === id)?.name ?? id;
+	}
+
 	// Every agent gets a slot row; "inherit" keeps the default endpoint.
 	// svelte-ignore state_referenced_locally
 	for (const agent of agents) {
@@ -185,14 +197,17 @@
 			<section class="slots">
 				<h3>Per-agent endpoints</h3>
 				<p class="hint">
-					Three AI tasks, three slots: each agent can use a different free model through the router, or its own
-					BYOK provider and key. Anything left on “inherit” follows the default slot above.
+					Each row inherits the default until you switch it to <b>router</b> (pick any free model) or
+					<b>BYOK</b> (any provider; your key never leaves this tab). Mix them freely.
 				</p>
 
 				{#each agents as agent (agent)}
 					<div class="slot">
 						<div class="slot-head">
 							<span class="slot-name">{agent}</span>
+							{#if inheritedModel(agent)}
+								<span class="slot-effective">inherits · {inheritedModel(agent)}</span>
+							{/if}
 							<select aria-label={`mode for ${agent}`} bind:value={form.agents[agent].mode}>
 								<option value="inherit">inherit</option>
 								<option value="router">router</option>
@@ -453,6 +468,15 @@
 		font-family: var(--mono);
 		font-size: 12px;
 		font-weight: 600;
+	}
+	.slot-effective {
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		color: var(--text-muted);
+		font-family: var(--mono);
+		font-size: 11px;
 	}
 
 	.slot-head select {
