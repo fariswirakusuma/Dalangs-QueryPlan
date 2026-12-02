@@ -12,7 +12,7 @@ import type { ConsentGate } from './consentGuard';
 import { SlyData } from './slydataGuard';
 import { executePeerFrontAgent } from './peerExecutor';
 import type { InferenceConfig } from './inference';
-import { resolvePeerDefinitionUrl, validatePeerUrl, type PeerResult } from './peerUrl';
+import { resolvePeerDefinitionUrl, validateMcpUrl, validatePeerUrl, type PeerResult } from './peerUrl';
 import { PeerTransport } from './peerTransport';
 import { validatePeerNetwork } from './validator';
 
@@ -116,6 +116,51 @@ export class PeerClient {
 		if (decision === 'denied') return { servers: [] };
 		const declared = (this.#network as unknown as { mcp?: { servers?: string[] } }).mcp?.servers ?? [];
 		return { servers: declared };
+	}
+
+	/**
+	 * Probes a user-supplied MCP endpoint after explicit consent. Validation is
+	 * fail-closed and the probe never sends credentials.
+	 */
+	async probeMcpEndpoint(rawUrl: string): Promise<{ ok: boolean; detail: string }> {
+		let target: string;
+		try {
+			target = validateMcpUrl(rawUrl);
+		} catch (error) {
+			const detail = error instanceof Error ? error.message : String(error);
+			this.#metrics.record('operation_outcome_status', 'failed');
+			return { ok: false, detail: `Fail-closed: ${detail}` };
+		}
+
+		const controller = new AbortController();
+		const timer = setTimeout(() => controller.abort(), this.#transport.timeoutMs);
+		try {
+			const response = await fetch(target, {
+				method: 'GET',
+				headers: { Accept: 'application/json, text/event-stream, */*' },
+				credentials: 'omit',
+				signal: controller.signal
+			});
+			if (!response.ok) {
+				this.#metrics.record('operation_outcome_status', 'failed');
+				return { ok: false, detail: `Fail-closed: MCP endpoint ${target} replied HTTP ${response.status}.` };
+			}
+			this.#metrics.record('operation_outcome_status', 'success');
+			return { ok: true, detail: `MCP endpoint reachable with consent: ${target} (HTTP ${response.status}).` };
+		} catch (error) {
+			if (controller.signal.aborted) {
+				this.#metrics.record('operation_outcome_status', 'unknown_outcome');
+				return {
+					ok: false,
+					detail: `Fail-closed: MCP endpoint ${target} did not answer before timeout; no retry was attempted.`
+				};
+			}
+			this.#metrics.record('operation_outcome_status', 'failed');
+			const detail = error instanceof Error ? error.message : String(error);
+			return { ok: false, detail: `Fail-closed: MCP endpoint unreachable (${detail}).` };
+		} finally {
+			clearTimeout(timer);
+		}
 	}
 
 	#preparePeerSlyData(input: { query: string; planSummary: string; catalogStats?: unknown }): Record<string, unknown> {

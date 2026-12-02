@@ -59,6 +59,12 @@ export class ConsentGate {
 		resolve?.(decision);
 	}
 
+	/** Records a consent decision taken outside the standard request modal. */
+	record(decision: ConsentDecision, waitMs = 0): void {
+		this.metrics.record('user_consent_wait_ms', waitMs);
+		this.metrics.record('consent_decision', decision);
+	}
+
 	#notify(): void {
 		for (const listener of this.#listeners) listener(this.#current);
 	}

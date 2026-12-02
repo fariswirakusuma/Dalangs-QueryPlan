@@ -16,6 +16,30 @@ export interface PeerResult {
 const LOCAL_DEV_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', '::1']);
 
 /**
+ * Validates an MCP endpoint URL before any consent or network contact.
+ * Fail-closed: invalid, credentialed, or non-HTTPS remote URLs are rejected.
+ */
+export function validateMcpUrl(rawUrl: string): string {
+	const trimmed = rawUrl.trim();
+	if (!trimmed) throw new Error('MCP endpoint URL cannot be empty');
+	if (trimmed.startsWith('//')) throw new Error('protocol-relative MCP URLs are not allowed');
+	let url: URL;
+	try {
+		url = new URL(trimmed);
+	} catch {
+		throw new Error(`invalid MCP endpoint URL: ${rawUrl}`);
+	}
+	if (url.username !== '' || url.password !== '') {
+		throw new Error('MCP endpoint URL must not contain embedded credentials');
+	}
+	const allowedHttp = url.protocol === 'http:' && LOCAL_DEV_HOSTS.has(url.hostname);
+	if (url.protocol !== 'https:' && !allowedHttp) {
+		throw new Error('MCP endpoint URL must use HTTPS (only localhost may use HTTP)');
+	}
+	return url.toString();
+}
+
+/**
  * Validates and normalizes a peer URL before any consent dialog or fetch.
  * Enforces HTTPS for remote origins, blocks embedded URL credentials and
  * protocol-relative URLs, and maps a base network URL to agent-manifest.json.

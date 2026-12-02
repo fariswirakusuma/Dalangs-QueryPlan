@@ -349,6 +349,11 @@ export class AgentRuntime {
 		return this.#peers.discoverMcp();
 	}
 
+	/** Probes a user-supplied MCP endpoint. Validation and fetch are fail-closed. */
+	probeMcpEndpoint(target: string): Promise<{ ok: boolean; detail: string }> {
+		return this.#peers.probeMcpEndpoint(target);
+	}
+
 	/** OS/browser facts recorded once per run. */
 	#recordEnvironment(): void {
 		const cores = (navigator as Navigator & { hardwareConcurrency?: number }).hardwareConcurrency;

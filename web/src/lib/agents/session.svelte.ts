@@ -21,6 +21,7 @@ import { AgentRuntime, type ActionClient, type PeerResult, type RunResult } from
 import { composeSummary, detectBottleneck, projectIndexes } from './wasmVerifierTool';
 import { toRunError, type RunError } from './errors';
 import { exampleQuery } from './examples';
+import { validateMcpUrl } from './peerUrl';
 import { validateContractSet } from './validator';
 
 export type SessionStatus = 'loading' | 'ready' | 'error';
@@ -425,15 +426,55 @@ export class PlaygroundSession {
 		}
 	}
 
-	async discoverMcp(): Promise<void> {
+	get declaredMcpServers(): string[] {
+		const mcp = (this.network as unknown as { mcp?: { servers?: string[] } } | null)?.mcp;
+		return Array.isArray(mcp?.servers) ? mcp.servers.filter((s): s is string => typeof s === 'string') : [];
+	}
+
+	async approveMcpDiscovery(rawUrl: string): Promise<void> {
 		if (!this.#runtime) return;
 		this.mcpNote = '';
-		const discovered = await this.#runtime.discoverMcp();
-		this.mcpNote =
-			discovered.servers.length === 0
-				? 'No MCP servers are declared by this network, so nothing was contacted.'
-				: `Declared MCP servers: ${discovered.servers.join(', ')}`;
+		let target: string;
+		try {
+			target = validateMcpUrl(rawUrl);
+		} catch (error) {
+			const detail = error instanceof Error ? error.message : String(error);
+			this.#recordConsent('mcp_discovery', rawUrl.trim() || '(empty)', 'denied');
+			this.mcpNote = `Fail-closed: ${detail}`;
+			this.#refreshMetrics();
+			return;
+		}
+
+		this.#recordConsent('mcp_discovery', target, 'granted');
+		try {
+			const result = await this.#runtime.probeMcpEndpoint(target);
+			this.mcpNote = result.detail;
+		} catch (error) {
+			this.mcpNote = `Fail-closed: ${error instanceof Error ? error.message : String(error)}`;
+		} finally {
+			this.#refreshMetrics();
+		}
+	}
+
+	denyMcpDiscovery(rawUrl: string): void {
+		const target = rawUrl.trim() || '(empty)';
+		let normalized = target;
+		try {
+			normalized = validateMcpUrl(rawUrl);
+		} catch {
+			// Invalid URL is still denied fail-closed; keep the raw target for audit.
+		}
+		this.#recordConsent('mcp_discovery', normalized, 'denied');
+		this.mcpNote = `Fail-closed: MCP discovery denied for ${normalized}.`;
 		this.#refreshMetrics();
+	}
+
+	#recordConsent(kind: string, target: string, decision: ConsentDecision): void {
+		this.#consent?.record(decision);
+		this.consentLog = [
+			{ at: new Date().toISOString(), kind, target, decision },
+			...this.consentLog
+		].slice(0, 20);
 	}
 
 	decideConsent(decision: ConsentDecision): void {

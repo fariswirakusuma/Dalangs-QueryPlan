@@ -2,6 +2,7 @@
 	import { onMount } from 'svelte';
 	import AppHeader from '#lib/components/AppHeader.svelte';
 	import ConsentModal from '#lib/components/ConsentModal.svelte';
+	import McpDialog from '#lib/components/McpDialog.svelte';
 	import OptimizationTab from '#lib/components/OptimizationTab.svelte';
 	import OverviewTab from '#lib/components/OverviewTab.svelte';
 	import SettingsDialog from '#lib/components/SettingsDialog.svelte';
@@ -16,6 +17,8 @@
 	type Tab = 'overview' | 'optimization' | 'telemetry';
 	let tab = $state<Tab>('optimization');
 	let settingsOpen = $state(false);
+	let mcpOpen = $state(false);
+	let mcpBusy = $state(false);
 
 	onMount(() => {
 		void session.boot();
@@ -58,7 +61,10 @@
 	status={session.status}
 	{runtimeLabel}
 	onOpenSettings={() => (settingsOpen = true)}
-	onDiscoverMcp={() => session.discoverMcp()}
+	onDiscoverMcp={() => {
+		session.mcpNote = '';
+		mcpOpen = true;
+	}}
 />
 
 <div class="page">
@@ -100,6 +106,26 @@
 </div>
 
 <ConsentModal request={session.consentRequest} onDecide={(decision) => session.decideConsent(decision)} />
+
+{#if mcpOpen}
+	<McpDialog
+		declaredServers={session.declaredMcpServers}
+		note={session.mcpNote}
+		busy={mcpBusy}
+		onAllow={async (url) => {
+			mcpBusy = true;
+			try {
+				await session.approveMcpDiscovery(url);
+			} finally {
+				mcpBusy = false;
+			}
+		}}
+		onDeny={(url) => {
+			session.denyMcpDiscovery(url);
+		}}
+		onClose={() => (mcpOpen = false)}
+	/>
+{/if}
 
 {#if settingsOpen}
 	<SettingsDialog
