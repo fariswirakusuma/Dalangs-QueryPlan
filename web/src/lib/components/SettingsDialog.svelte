@@ -65,6 +65,13 @@
 			: [{ id: form.routerModel, name: form.routerModel, contextLength: 0 }, ...models]
 	);
 
+	/** A slot's saved model stays selectable even when the catalog lacks it. */
+	function slotOptions(current: string): FreeModelOption[] {
+		return current === '' || options.some((model) => model.id === current)
+			? options
+			: [{ id: current, name: current, contextLength: 0 }, ...options];
+	}
+
 	// Every agent gets a slot row; "inherit" keeps the default endpoint.
 	// svelte-ignore state_referenced_locally
 	for (const agent of agents) {
@@ -178,15 +185,15 @@
 			<section class="slots">
 				<h3>Per-agent endpoints</h3>
 				<p class="hint">
-					Three AI tasks, three slots: the orchestrator, the bottleneck detector, and the index projector can each
-					use a different model or provider. Anything left on “inherit” follows the default slot above.
+					Three AI tasks, three slots: each agent can use a different free model through the router, or its own
+					BYOK provider and key. Anything left on “inherit” follows the default slot above.
 				</p>
 
 				{#each agents as agent (agent)}
 					<div class="slot">
 						<div class="slot-head">
 							<span class="slot-name">{agent}</span>
-							<select aria-label={`endpoint for ${agent}`} bind:value={form.agents[agent].mode}>
+							<select aria-label={`mode for ${agent}`} bind:value={form.agents[agent].mode}>
 								<option value="inherit">inherit</option>
 								<option value="router">router</option>
 								<option value="byok">BYOK</option>
@@ -199,15 +206,26 @@
 									<label for={`slot-endpoint-${agent}`}>Endpoint</label>
 									<input
 										id={`slot-endpoint-${agent}`}
-										placeholder={form.routerEndpoint}
+										placeholder={form.agents[agent].mode === 'byok' ? form.byokEndpoint : form.routerEndpoint}
 										bind:value={form.agents[agent].endpoint}
 									/>
 								</div>
 								<div class="field">
 									<label for={`slot-model-${agent}`}>Model</label>
-									<input id={`slot-model-${agent}`} bind:value={form.agents[agent].model} />
 									{#if form.agents[agent].mode === 'router'}
-										<p class="hint">Free id only; empty uses the default model above.</p>
+										<select id={`slot-model-${agent}`} bind:value={form.agents[agent].model}>
+											<option value="">default model</option>
+											{#each slotOptions(form.agents[agent].model) as model (model.id)}
+												<option value={model.id} disabled={Boolean(unavailable[model.id])}>
+													{model.name} — {formatContext(model.contextLength)}{unavailable[model.id]
+														? ' · unavailable'
+														: ''}
+												</option>
+											{/each}
+										</select>
+										<p class="hint">Free id only; empty inherits the default model above.</p>
+									{:else}
+										<input id={`slot-model-${agent}`} bind:value={form.agents[agent].model} />
 									{/if}
 								</div>
 								{#if form.agents[agent].mode === 'byok'}

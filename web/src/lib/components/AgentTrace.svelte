@@ -65,6 +65,14 @@
 				<div class="top-row">
 					<span class="agent">{step.agent}</span>
 					<span class="badges">
+						{#if step.provider}
+							<span
+								class="tag model"
+								title={`${step.provider === 'byok' ? 'BYOK' : 'router'} · ${step.model || 'proxy default'}${step.endpoint ? ` · ${step.endpoint}` : ''}`}
+							>
+								{step.provider === 'byok' ? 'BYOK' : 'router'} · {step.model || 'proxy default'}
+							</span>
+						{/if}
 						<span class="tag mode" class:llm={step.mode === 'inference'} class:det={step.mode !== 'inference'}>
 							{label(step.mode)}
 						</span>
@@ -168,6 +176,12 @@
 	}
 	.tag.mode.llm { color: #0F766E; background: #F0FDFA; border-color: #99F6E4; font-weight: 600; }
 	.tag.mode.det { color: #475569; background: #F8FAFC; border-color: #CBD5E1; font-weight: 600; }
+	.tag.model {
+		max-width: min(100%, 320px);
+		overflow: hidden;
+		text-overflow: ellipsis;
+		color: var(--text);
+	}
 	.num { font-variant-numeric: tabular-nums; }
 
 	.step-error {

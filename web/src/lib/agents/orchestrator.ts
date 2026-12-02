@@ -97,6 +97,10 @@ export interface TraceStep {
 	ms: number;
 	summary: string;
 	output: unknown;
+	/** The slot this step attempted, so the card can show which model ran it. */
+	model?: string;
+	endpoint?: string;
+	provider?: 'router' | 'byok';
 	/** Set when the model step failed and the local path produced the output. */
 	error?: string;
 }
@@ -415,6 +419,7 @@ export class AgentRuntime {
 			ms: performance.now() - started,
 			summary: summarise(output),
 			output,
+			...(slot ? { model: slot.model, endpoint: slot.endpoint, provider: slot.mode } : {}),
 			...(stepError ? { error: stepError } : {})
 		});
 		ctx.agentOutputs.set(agent.name, output);

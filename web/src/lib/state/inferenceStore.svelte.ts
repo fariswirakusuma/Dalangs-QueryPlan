@@ -89,7 +89,14 @@ export class InferenceStore {
 			if (slot.mode === 'inherit') continue;
 			if (slot.mode === 'byok') {
 				if (slot.key.trim() === '') continue;
-				out[agent] = { mode: 'byok', endpoint: slot.endpoint, model: slot.model, key: slot.key };
+				// A half-filled BYOK slot inherits the default provider/model, so
+				// picking BYOK and pasting only a key still runs.
+				out[agent] = {
+					mode: 'byok',
+					endpoint: slot.endpoint || this.settings.byokEndpoint,
+					model: slot.model || this.settings.byokModel,
+					key: slot.key
+				};
 			} else {
 				// An explicit router slot inherits the default model unless it
 				// names one; otherwise switching a slot to "router" would

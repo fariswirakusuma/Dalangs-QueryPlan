@@ -22,6 +22,41 @@ describe('agentConfig', () => {
 			model: 'default:free'
 		});
 	});
+
+	it('passes a per-agent BYOK slot through unchanged', () => {
+		const store = new InferenceStore();
+		store.settings.agents = {
+			index_projector: {
+				mode: 'byok',
+				endpoint: 'https://api.example/v1/chat/completions',
+				model: 'google/gemini',
+				key: 'sk-test'
+			}
+		};
+
+		expect(store.agentConfig().index_projector).toEqual({
+			mode: 'byok',
+			endpoint: 'https://api.example/v1/chat/completions',
+			model: 'google/gemini',
+			key: 'sk-test'
+		});
+	});
+
+	it('lets a BYOK slot inherit the default provider and model', () => {
+		const store = new InferenceStore();
+		store.settings.byokEndpoint = 'https://default.example/v1/chat/completions';
+		store.settings.byokModel = 'default-model';
+		store.settings.agents = {
+			plan_detector: { mode: 'byok', endpoint: '', model: '', key: 'sk-test' }
+		};
+
+		expect(store.agentConfig().plan_detector).toEqual({
+			mode: 'byok',
+			endpoint: 'https://default.example/v1/chat/completions',
+			model: 'default-model',
+			key: 'sk-test'
+		});
+	});
 });
 
 describe('failedModels', () => {
