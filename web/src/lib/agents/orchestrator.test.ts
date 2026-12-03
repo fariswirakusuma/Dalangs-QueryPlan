@@ -1,5 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { AgentRuntime, parseToolArguments, RUNTIME_METRICS, type ActionClient } from './orchestrator';
+import {
+	AgentRuntime,
+	parseToolArguments,
+	RUNTIME_METRICS,
+	type ActionClient,
+	type McpAgentTool
+} from './orchestrator';
+import type { McpCallResult } from './mcpClient';
 import { validatePeerUrl } from './peerUrl';
 import { ConsentGate } from './consentGuard';
 import type { MetricValue, MetricsSink } from '#lib/types/telemetry';
@@ -59,6 +66,8 @@ function harness(
 		maxRunMs?: number;
 		inference?: InferenceConfig | null;
 		agentInference?: Record<string, InferenceConfig>;
+		mcpTools?: McpAgentTool[];
+		callMcp?: (server: string, tool: string, args: unknown) => Promise<McpCallResult>;
 	} = {}
 ) {
 	const metrics = new RecordingSink();
@@ -85,7 +94,9 @@ function harness(
 		maxRunMs: overrides.maxRunMs,
 		peerFallback: '/peers/dba-policy/agent-manifest.json',
 		inference: overrides.inference ?? null,
-		agentInference: overrides.agentInference
+		agentInference: overrides.agentInference,
+		mcpTools: overrides.mcpTools,
+		callMcp: overrides.callMcp
 	});
 	return { runtime, metrics, consent, actions, call };
 }
@@ -225,6 +236,73 @@ describe('per-agent endpoint slots', () => {
 		const result = await runtime.run(input);
 		expect(urls[0]).toBe('/default');
 		expect(result.fallbackReason).toContain('max_turns');
+	});
+});
+
+describe('MCP tool loop', () => {
+	it('returns a discovered MCP result through the model tool-result path', async () => {
+		const toolCall = {
+			choices: [
+				{
+					delta: {
+						tool_calls: [
+							{
+								index: 0,
+								id: 'mcp_1',
+								function: { name: 'mcp_demo_echo', arguments: '{}' }
+							}
+						]
+					}
+				}
+			]
+		};
+		const final = {
+			choices: [
+				{
+					delta: {
+						content: JSON.stringify({
+							plan_summary: 'MCP-assisted plan',
+							recommendations: [],
+							executive_diagnosis: 'grounded',
+							tradeoffs: [],
+							verification_steps: []
+						})
+					}
+				}
+			]
+		};
+		let calls = 0;
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async () => {
+				calls++;
+				const frame = calls === 1 ? toolCall : final;
+				return new Response(`data: ${JSON.stringify(frame)}\n\ndata: [DONE]\n\n`, {
+					status: 200,
+					headers: { 'Content-Type': 'text/event-stream' }
+				});
+			})
+		);
+		const callMcp = vi.fn(async () => ({ outcome: 'answered' as const, text: 'mcp ok' }));
+		const { runtime, metrics } = harness({
+			inference: null,
+			agentInference: { query_orchestrator: { mode: 'router', endpoint: '/api/chat' } },
+			mcpTools: [
+				{
+					functionName: 'mcp_demo_echo',
+					server: 'https://mcp.test/mcp',
+					tool: 'echo',
+					description: 'Echo',
+					inputSchema: { type: 'object' }
+				}
+			],
+			callMcp
+		});
+
+		const result = await runtime.run(input);
+		expect(callMcp).toHaveBeenCalledWith('https://mcp.test/mcp', 'echo', {});
+		expect(result.metrics.toolCalls).toBeGreaterThanOrEqual(2);
+		expect(metrics.values.get('operation_outcome_status')).toBe('success');
 	});
 });
 

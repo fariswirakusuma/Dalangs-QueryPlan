@@ -125,6 +125,7 @@ scripts/                 build, verification, smoke and end-to-end scripts
 | --- | --- | --- |
 | `web/static/agent-manifest.json` | Public identity, read by browsers and external agents | Network id, front agent, declared limits, local site action, BYOK storage policy, published documents |
 | `web/static/dalangs_network.json` | Agent topology and orchestration rules | Agent list, tool schemas, limits, peers, `sly_data` policy |
+| `web/static/dalangs_network.neuro.json` | Neuro SAN `tools`-shaped compatibility artifact | `tool.function.description`, instructions, sub-tools, input/output schemas; published as the manifest's `hocon` |
 | `contracts/openapi.yaml` | HTTP surface between the browser and the proxy | `/healthz`, `/api/chat`, SSE framing, status codes |
 | `web/static/telemetry.json` | Metric vocabulary for the worker and the runtime | Metric names, units, emitter |
 
@@ -208,6 +209,7 @@ sam deploy --guided --region ap-southeast-3   # AllowedOrigins=..., UpstreamKey=
 
 # 3. Static contracts are readable cross-origin: web/vercel.json sends
 #    Access-Control-Allow-Origin: * for /agent-manifest.json, /dalangs_network.json,
+#    /dalangs_network.neuro.json,
 #    /links.json, /telemetry.json, /presets/:file, /peers/:path* and /schemas/:file.
 #    go test ./internal/contracts fails when a published document has no such rule.
 

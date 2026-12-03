@@ -10,7 +10,7 @@
     "manifest_url": "/agent-manifest.json",
     "network_definition": "/dalangs_network.json",
     "name": "dalangs_queryplan",
-    "hocon": "/dalangs_network.json"
+    "hocon": "/dalangs_network.neuro.json"
   },
   "execution": {
     "surface": "browser",
@@ -80,7 +80,8 @@
       "/presets/airlines_scale.json",
       "/presets/campus_scale.json",
       "/presets/warehouse_mesh.json",
-      "/schemas/local-site-action.schema.json"
+      "/schemas/local-site-action.schema.json",
+      "/dalangs_network.neuro.json"
     ]
   }
 }
