@@ -55,9 +55,8 @@ export function selectPeerNetwork(manifest: unknown, requestedName?: string): Se
 		const found = entries.find((entry) => entry.name === requestedName);
 		if (found) return build(found.entry, found.name);
 		if (single) {
-			const id =
-				typeof single.id === 'string' ? single.id : typeof single.name === 'string' ? single.name : undefined;
-			if (id === requestedName) return build(single, requestedName);
+			const names = [single.name, single.id].filter((value): value is string => typeof value === 'string');
+			if (names.includes(requestedName)) return build(single, requestedName);
 		}
 		return { error: `peer manifest has no network named ${requestedName}` };
 	}

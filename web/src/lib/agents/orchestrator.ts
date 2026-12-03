@@ -17,6 +17,7 @@ import type { PlanResult } from '#lib/types/plan';
 import type { MetricsSink } from '#lib/types/telemetry';
 import type { WasmCall } from '../wasm/workerClient';
 import {
+	endpointLabel,
 	InferenceError,
 	parseJsonAnswer,
 	streamChat,
@@ -427,7 +428,9 @@ export class AgentRuntime {
 				? {
 						model: ctx.resolvedModels.get(agent.name) ?? slot.model,
 						requestedModel: slot.model,
-						endpoint: slot.endpoint,
+						// Abstract label: an exported trace must never carry the
+						// deployment URL.
+						endpoint: endpointLabel(slot.mode),
 						provider: slot.mode
 					}
 				: {}),
@@ -519,7 +522,10 @@ export class AgentRuntime {
 			// A 200 with no SSE frames is a broken stream, not an empty answer:
 			// without this the loop retries until max_turns and hides the cause.
 			if (result.chunkCount === 0) {
-				throw new InferenceError(`${slot.endpoint} answered ${result.status} but streamed no SSE chunks`, result.status);
+				throw new InferenceError(
+					`${endpointLabel(slot.mode)} answered ${result.status} but streamed no SSE chunks`,
+					result.status
+				);
 			}
 
 			if (result.toolCalls.length === 0) {

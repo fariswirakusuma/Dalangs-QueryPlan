@@ -1,10 +1,12 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import type { InferenceSettings } from '#lib/agents/inference';
+	import { ROUTER_LABEL, type InferenceSettings } from '#lib/agents/inference';
 	import { fetchFreeModels, FREE_FALLBACK, formatContext, type FreeModelOption } from '#lib/agents/freeModels';
 
 	let {
 		initial,
+		routerDefault,
+		defaultRouterEndpoint,
 		agents,
 		unavailable = {},
 		onClearUnavailable,
@@ -12,6 +14,10 @@
 		onClose
 	}: {
 		initial: InferenceSettings;
+		/** True while the saved router endpoint is the site default. */
+		routerDefault: boolean;
+		/** Kept in memory so "Use default" can restore it; never rendered. */
+		defaultRouterEndpoint: string;
 		agents: string[];
 		unavailable?: Record<string, string>;
 		onClearUnavailable?: () => void;
@@ -33,6 +39,11 @@
 	let models = $state<FreeModelOption[]>([]);
 	let catalogNote = $state('loading the free catalog…');
 	let loading = $state(false);
+	// The router host is deployment detail, not visitor input: reveal it only
+	// when the visitor chooses to override the default.
+	let revealEndpoint = $state(false);
+	let customEndpoint = $state('');
+	const routerDisplay = $derived(routerDefault ? ROUTER_LABEL : 'Custom router endpoint');
 
 	async function loadModels() {
 		loading = true;
@@ -112,8 +123,25 @@
 		});
 	}
 
+	function changeEndpoint() {
+		// Never prefills the default URL: the visitor types a replacement.
+		customEndpoint = routerDefault ? '' : form.routerEndpoint;
+		revealEndpoint = true;
+	}
+
+	function useDefaultEndpoint() {
+		customEndpoint = '';
+		form.routerEndpoint = defaultRouterEndpoint;
+		revealEndpoint = false;
+	}
+
 	function save(event: SubmitEvent) {
 		event.preventDefault();
+		// The default router URL is never rendered or edited in place. A typed
+		// custom endpoint replaces it; an empty field keeps the site default.
+		if (form.mode === 'router' && customEndpoint.trim() !== '') {
+			form.routerEndpoint = customEndpoint.trim();
+		}
 		onSave(form);
 	}
 </script>
@@ -139,8 +167,23 @@
 
 			{#if form.mode === 'router'}
 				<div class="field">
-					<label for="router-endpoint">Router endpoint</label>
-					<input id="router-endpoint" bind:value={form.routerEndpoint} />
+					<label for={revealEndpoint ? 'router-endpoint' : undefined}>Router endpoint</label>
+					{#if revealEndpoint}
+						<div class="model-row">
+							<input
+								id="router-endpoint"
+								bind:value={customEndpoint}
+								placeholder="https://router.test/v1/chat/completions"
+							/>
+							<button type="button" class="refresh" onclick={useDefaultEndpoint}>Use default</button>
+						</div>
+						<p class="hint">Leave blank to keep the site default. A custom endpoint must be HTTPS.</p>
+					{:else}
+						<div class="model-row">
+							<code class="endpoint-mask" title="Managed by this site">{routerDisplay}</code>
+							<button type="button" class="refresh" onclick={changeEndpoint}>Change</button>
+						</div>
+					{/if}
 				</div>
 
 				<div class="field">
@@ -186,7 +229,10 @@
 				</div>
 				<p class="hint">
 					BYOK spends your own key over HTTPS directly from this tab, so any model id your provider accepts
-					is allowed here — the proxy's free-tier gate does not apply.
+					is allowed here — the proxy's free-tier gate does not apply. The key must belong to the endpoint
+					above (an OpenRouter key will be rejected by <code>api.openai.com</code>, and the other way
+					around). A blank key makes no model call: the header shows
+					<code>deterministic · no credential</code> and the run stays local.
 				</p>
 				<div class="field">
 					<label for="byok-key">API key (memory only)</label>
@@ -221,7 +267,7 @@
 									<label for={`slot-endpoint-${agent}`}>Endpoint</label>
 									<input
 										id={`slot-endpoint-${agent}`}
-										placeholder={form.agents[agent].mode === 'byok' ? form.byokEndpoint : form.routerEndpoint}
+										placeholder={form.agents[agent].mode === 'byok' ? form.byokEndpoint : 'inherits the default router'}
 										bind:value={form.agents[agent].endpoint}
 									/>
 								</div>
@@ -297,7 +343,9 @@
 
 	.modal {
 		width: min(620px, 100%);
+		min-width: 0;
 		max-height: 90dvh;
+		overflow-x: hidden;
 		overflow-y: auto;
 		border: 1px solid var(--border-strong);
 		border-radius: 8px;
@@ -305,6 +353,22 @@
 		padding: 1.25rem;
 		box-shadow: 0 18px 48px rgba(17, 24, 39, 0.18);
 		animation: enter 140ms ease-out;
+	}
+
+	/* Grid/flex children default to min-content; on a narrow phone that is
+	   wider than the viewport, so the dialog used to clip its right edge. */
+	.field,
+	.slots,
+	.slot,
+	.slot-fields,
+	.model-row {
+		min-width: 0;
+	}
+
+	.modal :global(input),
+	.modal :global(select) {
+		min-width: 0;
+		max-width: 100%;
 	}
 
 	@keyframes enter {
@@ -413,6 +477,20 @@
 		display: flex;
 		gap: 0.4rem;
 		min-width: 0;
+	}
+
+	.endpoint-mask {
+		flex: 1 1 auto;
+		min-width: 0;
+		overflow: hidden;
+		border: 1px solid #94a3b8;
+		border-radius: 6px;
+		background: #f8fafc;
+		padding: 0.45rem 0.6rem;
+		color: #0f172a;
+		font-size: 12.5px;
+		text-overflow: ellipsis;
+		white-space: nowrap;
 	}
 
 	.model-row select {
@@ -535,6 +613,33 @@
 	.primary:active:not(:disabled) {
 		border-bottom-width: 1px;
 		transform: translateY(1px);
+	}
+
+	@media (max-width: 560px) {
+		.backdrop {
+			align-items: start;
+			padding: 0.5rem;
+		}
+
+		.modal {
+			max-height: calc(100dvh - 1rem);
+			padding: 1rem 0.85rem;
+		}
+
+		.slot-head select {
+			flex: 1 1 100%;
+			width: 100%;
+			min-width: 0;
+		}
+
+		.actions {
+			align-items: stretch;
+		}
+
+		.left,
+		.right {
+			justify-content: space-between;
+		}
 	}
 
 	@media (prefers-reduced-motion: reduce) {

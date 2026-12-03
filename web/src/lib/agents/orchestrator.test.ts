@@ -35,6 +35,22 @@ function publishedNetwork(): NetworkDefinition {
 	return structuredClone(networkJson) as unknown as NetworkDefinition;
 }
 
+/** The published manifest advertises no peer; these tests need one. */
+function networkWithPeer(): NetworkDefinition {
+	const network = publishedNetwork();
+	network.peers = [
+		{
+			id: 'dba-policy',
+			agent: 'dba_policy_peer',
+			manifest: 'https://peer.example/dba_policy',
+			consent_required: true,
+			sly_data_in: ['query_text', 'plan_summary'],
+			sly_data_out: []
+		}
+	];
+	return network;
+}
+
 function harness(
 	overrides: {
 		actions?: ActionClient;
@@ -60,7 +76,7 @@ function harness(
 	// The real client is generic over the result type; the fake returns one plan.
 	const actions: ActionClient = overrides.actions ?? { call: call as unknown as ActionClient['call'] };
 	const runtime = new AgentRuntime({
-		network: overrides.network ?? publishedNetwork(),
+		network: overrides.network ?? networkWithPeer(),
 		actions,
 		metrics,
 		consent,
@@ -230,7 +246,8 @@ describe('peer boundary', () => {
 		expect(result.outcome).toBe('answered');
 		expect(result.source).toBe('demo_fallback');
 		expect(metrics.values.get('sly_data_filtered_fields_count')).toBe(0);
-		expect(fetchSpy).toHaveBeenCalledTimes(2);
+		// Spec-form URL: parent manifest, base fallback, then the demo document.
+		expect(fetchSpy).toHaveBeenCalledTimes(3);
 	});
 
 	it('reports unknown_outcome and never retries a dispatched call that times out', async () => {

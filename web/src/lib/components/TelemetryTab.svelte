@@ -1,11 +1,22 @@
 <script lang="ts">
 	// Telemetry & audit: the contract-declared Wasm metrics, the sly_data field
 	// policy, and every consent decision this tab has taken.
+	import { BYOK_LABEL, ROUTER_LABEL } from '#lib/agents/inference';
 	import type { PlaygroundSession } from '#lib/agents/session.svelte';
 	import Panel from './Panel.svelte';
 	import TelemetryPanel from './TelemetryPanel.svelte';
 
 	let { session }: { session: PlaygroundSession } = $props();
+
+	const routerLabel = $derived(
+		session.inferenceTarget === 'byok'
+			? BYOK_LABEL
+			: session.inferenceTarget === 'router'
+				? session.inference.routerIsDefault
+					? ROUTER_LABEL
+					: 'Custom router endpoint'
+				: 'No credential · deterministic'
+	);
 </script>
 
 <Panel
@@ -14,7 +25,7 @@
 	info="The router the browser called, the concrete model the proxy resolved, and the model each agent actually used."
 >
 	<dl class="inference">
-		<div><dt>Router endpoint</dt><dd><code>{session.settings.routerEndpoint}</code></dd></div>
+		<div><dt>Router endpoint</dt><dd><code>{routerLabel}</code></dd></div>
 		<div><dt>Mode</dt><dd>{session.inferenceTarget}</dd></div>
 		<div><dt>Resolved model</dt><dd><code>{session.resolvedModel || '—'}</code></dd></div>
 	</dl>

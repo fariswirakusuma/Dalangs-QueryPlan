@@ -130,6 +130,8 @@
 {#if settingsOpen}
 	<SettingsDialog
 		initial={session.settings}
+		routerDefault={session.inference.routerIsDefault}
+		defaultRouterEndpoint={session.inference.defaultRouterEndpoint}
 		agents={session.agentNames}
 		unavailable={session.failedModels}
 		onClearUnavailable={() => session.clearFailedModels()}

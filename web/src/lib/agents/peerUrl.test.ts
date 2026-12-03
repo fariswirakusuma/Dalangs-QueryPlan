@@ -15,6 +15,11 @@ describe('validateMcpUrl', () => {
 		expect(() => validateMcpUrl('http://tools.example/mcp')).toThrow(/HTTPS/);
 		expect(() => validateMcpUrl('not a url')).toThrow(/invalid/);
 	});
+
+	it('rejects template placeholders before any fetch', () => {
+		expect(() => validateMcpUrl('https://tools.test/a b/mcp')).toThrow(/angle brackets|placeholders/);
+		expect(() => parsePeerReference('https://peer.test/<')).toThrow(/angle brackets|placeholders/);
+	});
 });
 
 describe('parsePeerReference', () => {

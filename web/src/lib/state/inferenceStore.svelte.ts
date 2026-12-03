@@ -5,18 +5,18 @@
 // sly_data, and wiped on unload. Nothing here builds an AgentRuntime; the
 // session does that from the config these methods return.
 
-import type { InferenceConfig, InferenceMode, InferenceSettings } from '#lib/agents/inference';
+import { buildApiUrl, type InferenceConfig, type InferenceMode, type InferenceSettings } from '#lib/agents/inference';
 
 export type InferenceTarget = InferenceMode | 'none';
 
 // Where the inference router lives. Empty means same-origin (the Vite dev proxy),
-// which is the default. A static deployment or a containerised dev server sets
-// VITE_API_BASE to the proxy origin; the proxy allowlists that origin.
-const apiBase = (import.meta.env.VITE_API_BASE ?? '').replace(/\/$/, '');
+// which is the default. A static deployment sets VITE_API_BASE to the proxy
+// origin. VITE_* is public by design: it is a Config value, never a secret.
+const apiBase = import.meta.env.VITE_API_BASE ?? '';
 
 const DEFAULT_SETTINGS: InferenceSettings = {
 	mode: 'router',
-	routerEndpoint: `${apiBase}/api/chat`,
+	routerEndpoint: buildApiUrl(apiBase, '/api/chat'),
 	// Empty means "whatever UPSTREAM_MODEL the proxy holds": the site owns its
 	// default model, and a pinned client id would silently override it.
 	routerModel: '',
@@ -32,6 +32,16 @@ export class InferenceStore {
 	agentSlotCount = $state(0);
 	/** Model ids that failed this session, with the reason the picker shows. */
 	failedModels = $state<Record<string, string>>({});
+
+	/** The site default, for the dialog's "Use default" action. */
+	get defaultRouterEndpoint(): string {
+		return DEFAULT_SETTINGS.routerEndpoint;
+	}
+
+	/** Whether the visitor still uses the published router rather than an override. */
+	get routerIsDefault(): boolean {
+		return this.settings.routerEndpoint === DEFAULT_SETTINGS.routerEndpoint;
+	}
 
 	/** A 429/404 from one model must not be offered again in this tab. */
 	markModelFailed(model: string, reason: string): void {

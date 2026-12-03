@@ -1,8 +1,36 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { frameData, InferenceError, parseJsonAnswer, splitSSE, streamChat, validateInferenceEndpoint, type ChatMessage } from './inference';
+import {
+	buildApiUrl,
+	endpointLabel,
+	frameData,
+	InferenceError,
+	parseJsonAnswer,
+	splitSSE,
+	streamChat,
+	validateInferenceEndpoint,
+	type ChatMessage
+} from './inference';
 
 afterEach(() => {
 	vi.unstubAllGlobals();
+});
+
+describe('buildApiUrl', () => {
+	it('normalises trailing slashes and markdown link artifacts', () => {
+		expect(buildApiUrl('https://router.test/', '/api/chat')).toBe('https://router.test/api/chat');
+		expect(buildApiUrl('https://router.test//', 'api/chat')).toBe('https://router.test/api/chat');
+		expect(buildApiUrl('[https://router.test/](https://router.test/)', '/api/chat')).toBe(
+			'https://router.test/api/chat'
+		);
+		expect(buildApiUrl('', '/api/chat')).toBe('/api/chat');
+	});
+});
+
+describe('endpointLabel', () => {
+	it('never returns the deployment URL', () => {
+		expect(endpointLabel('router')).toBe('Default Proxy (/api/chat · Origin-Locked)');
+		expect(endpointLabel('byok')).toBe('Custom BYOK Endpoint');
+	});
 });
 
 describe('SSE decoding', () => {
@@ -60,6 +88,7 @@ describe('validateInferenceEndpoint', () => {
 		expect(() => validateInferenceEndpoint('//evil.example/v1/chat')).toThrow(/protocol-relative/);
 		expect(() => validateInferenceEndpoint('https://user:pass@api.openai.com/v1')).toThrow(/credentials/);
 		expect(() => validateInferenceEndpoint('not a url')).toThrow(/invalid/);
+		expect(() => validateInferenceEndpoint('https://router.test/a b')).toThrow(/angle brackets|placeholders/);
 	});
 });
 

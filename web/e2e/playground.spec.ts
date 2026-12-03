@@ -117,12 +117,15 @@ test('parses DDL into the catalog inside the worker', async ({ page }) => {
 test('refuses the cross-site peer call when consent is denied', async ({ page }) => {
 	await ready(page);
 	await runPlan(page);
+	// The published manifest advertises no default peer, so the visitor names
+	// the second origin explicitly. The local peer server runs on 3031.
+	await page.locator('#peer-url').fill('http://localhost:3031/dba_policy');
 	await page.getByRole('button', { name: 'Ask peer' }).click();
 
 	// The dialog must name the exact target and the fields that would travel.
 	const dialog = page.getByRole('alertdialog');
 	await expect(dialog).toBeVisible();
-	await expect(dialog).toContainText('dalangs-dba-policy.vercel.app/agent-manifest.json');
+	await expect(dialog).toContainText('localhost:3031/agent-manifest.json');
 	await expect(dialog).toContainText('sly_data_in');
 
 	await dialog.getByRole('button', { name: 'Deny' }).click();

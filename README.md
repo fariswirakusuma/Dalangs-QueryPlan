@@ -63,10 +63,12 @@ Three zones:
 `web/static/peers/dba-policy/` is a complete peer bundle: `agent-manifest.json` plus `network.json` with two agents (`dba_policy_peer` → `index_auditor`). Serve it on a second origin locally:
 
 ```bash
-node scripts/peer_site.cjs   # http://localhost:3031/agent-manifest.json
+node scripts/peer_site.cjs   # http://localhost:3031/dba_policy
 ```
 
-Paste that URL into **Peer network URL** and approve the consent dialog. The `peer-second-origin.spec.ts` E2E proves the manifest/definition fetch, the local graph trace, and that the BYOK key is never sent. For production, deploy that directory as a second Vercel project; its `vercel.json` enables CORS.
+Paste `http://localhost:3031/dba_policy` into **Peer network URL** and approve the consent dialog. Profile 0.3 reads the final path component as the network name (`dba_policy`) and derives `http://localhost:3031/agent-manifest.json`; a direct manifest URL also works. The `peer-second-origin.spec.ts` E2E proves the manifest/definition fetch, the local graph trace, and that the BYOK key is never sent.
+
+The published manifest intentionally advertises **no default cross-origin peer**: `peers` is empty and `links.json` has no bindings, so a dead host is never presented to a visitor. Deploy the bundle to a real second origin (Vercel project with `outputDirectory: "."`, static hosting, etc.), verify the manifest returns `200` with `Access-Control-Allow-Origin: *`, then add it to `peers` and `links.json` and push.
 
 ### MCP scope
 
@@ -156,7 +158,7 @@ sam build --template deploy/template.yaml && sam deploy --guided --region ap-sou
 
 `deploy/Dockerfile.backend` runs the proxy under the Lambda-equivalent caps: 256 MB, 0.25 vCPU, read-only root filesystem. Its healthcheck invokes the binary (`/server -healthcheck`) because the distroless image has no shell or curl.
 
-`deploy/Dockerfile.frontend` builds the static SvelteKit output in a `node:24-alpine` stage and serves it from nginx with `application/wasm` and a `200.html` fallback. In the full compose profile the browser calls same-origin `/api/chat` and nginx forwards it to the proxy container; elsewhere `VITE_API_BASE` is a build argument that sets the proxy origin the browser calls.
+`deploy/Dockerfile.frontend` builds the static SvelteKit output in a `node:24-alpine` stage and serves it from nginx with `application/wasm` and a `200.html` fallback. In the full compose profile the browser calls same-origin `/api/chat` and nginx forwards it to the proxy container; elsewhere `VITE_API_BASE` is a build argument that sets the proxy origin the browser calls. `VITE_*` values are **public client-side config** (they ship in the bundle) and must be stored as Vercel **Config**, never as a Secret; `UPSTREAM_KEY` never goes in a `VITE_*` variable.
 
 `deploy/template.yaml` deploys the Lambda image behind a Function URL in `InvokeMode: RESPONSE_STREAM`. Function-level CORS is not configured; the Fiber origin guard is the only CORS authority. `cmd/lambda` is the function itself (no adapter extension): it replays each Function URL event onto the Fiber app over a loopback socket, so `/api/chat` still streams SSE frames instead of buffering the completion. The Function URL source IP becomes the rate-limit key over that loopback hop.
 
@@ -170,7 +172,7 @@ sam build --template deploy/template.yaml
 sam deploy --guided --region ap-southeast-3   # AllowedOrigins=..., UpstreamKey=...
 
 # 2. Frontend: Vercel Root Directory = web/, build variable
-#    VITE_API_BASE=https://<function-url>
+#    VITE_API_BASE=https://<function-url>   (public Config, never a Secret)
 #    (the same origin must be in AllowedOrigins)
 
 # 3. Static contracts are readable cross-origin: web/vercel.json sends
@@ -221,7 +223,7 @@ CI runs two jobs: `verify` (Go, contracts, web tests, type check, static build) 
 
 - Index recommendations cover single-column indexes. Composite indexes are not modelled.
 - `LEFT JOIN` and `RIGHT JOIN` parse, but are costed as inner joins.
-- The cross-origin peer host referenced by the manifest is not deployed. When the connection cannot be opened, the runtime reads a same-origin demo manifest and labels the answer `demo_fallback`.
+- The manifest advertises no default cross-origin peer. The same-origin `/peers/dba-policy/` bundle is a demo fallback; enter a real second-origin URL (or the local `peer_site.cjs`) in **Peer network URL** and approve consent.
 - MCP has a consent gate and a declared-server list. There is no MCP client implementation.
 - The inference path is verified against a stub router and against a provider error response. No successful call to a commercial provider is part of the test suite.
 - Catalog state is not persisted across reloads.

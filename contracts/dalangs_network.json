@@ -404,17 +404,5 @@
       }
     ]
   },
-  "peers": [
-    {
-      "id": "dba-policy",
-      "agent": "dba_policy_peer",
-      "manifest": "https://dalangs-dba-policy.vercel.app/agent-manifest.json",
-      "consent_required": true,
-      "sly_data_in": [
-        "query_text",
-        "plan_summary"
-      ],
-      "sly_data_out": []
-    }
-  ]
+  "peers": []
 }

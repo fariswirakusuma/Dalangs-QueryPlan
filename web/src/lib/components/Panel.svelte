@@ -27,7 +27,7 @@
 		<div class="panel-title">
 			<h2>{title}</h2>
 			{#if info}
-				<button type="button" class="info" aria-label={`About ${title}: ${info}`} data-tip={info}>i</button>
+				<button type="button" class="info" aria-label={`About ${title}: ${info}`} title={info}>i</button>
 			{/if}
 		</div>
 		{#if tag}<span class="tag">{tag}</span>{/if}
@@ -48,9 +48,10 @@
 	}
 	.panel-head {
 		display: flex;
+		flex-wrap: wrap;
 		align-items: baseline;
 		justify-content: space-between;
-		gap: 1rem;
+		gap: 0.35rem 1rem;
 		margin-bottom: 0.85rem;
 		padding-bottom: 0.6rem;
 		border-bottom: 1px solid var(--bg-subtle);
@@ -89,42 +90,13 @@
 		text-transform: none;
 		cursor: help;
 	}
-	.info::after {
-		content: attr(data-tip);
-		position: absolute;
-		top: calc(100% + 8px);
-		left: 0;
-		z-index: 20;
-		box-sizing: border-box;
-		width: max-content;
-		max-width: 300px;
-		border: 1px solid var(--border-strong);
-		border-radius: 6px;
-		background: var(--bg-surface);
-		padding: 0.55rem 0.7rem;
-		box-shadow: 0 10px 28px rgba(17, 24, 39, 0.16);
-		color: var(--text);
-		font-family: var(--sans, inherit);
-		font-size: 12px;
-		font-weight: 400;
-		letter-spacing: 0;
-		line-height: 1.45;
-		text-align: left;
-		white-space: normal;
-		visibility: hidden;
-		opacity: 0;
-		transition: opacity 120ms ease;
-		pointer-events: none;
-	}
-	.info:hover::after,
-	.info:focus-visible::after {
-		visibility: visible;
-		opacity: 1;
-	}
 	.tag {
 		display: inline-flex;
 		align-items: center;
 		gap: 0.35rem;
+		min-width: 0;
+		max-width: 100%;
+		overflow: hidden;
 		border: 1px solid var(--border-crisp);
 		border-radius: 999px;
 		background: var(--bg-surface);
@@ -132,6 +104,7 @@
 		color: var(--text-muted);
 		font-family: var(--mono);
 		font-size: 11px;
+		text-overflow: ellipsis;
 		white-space: nowrap;
 	}
 </style>

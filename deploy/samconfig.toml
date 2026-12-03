@@ -9,7 +9,7 @@
 #   sam deploy --config-file deploy/samconfig.toml \
 #     --image-repositories ProxyFunction=<ecr-repo> \
 #     --parameter-overrides "ImageUri=<ecr-repo>:latest \
-#       AllowedOrigins=https://dalangs-queryplan-agentic.vercel.app \
+#       AllowedOrigins=https://dalangs-query-plan.vercel.app \
 #       UpstreamUrl=https://openrouter.ai/api/v1/chat/completions \
 #       UpstreamModel=openrouter/free UpstreamKey=$UPSTREAM_KEY \
 #       FreeOnly=true RateLimitRpm=30"

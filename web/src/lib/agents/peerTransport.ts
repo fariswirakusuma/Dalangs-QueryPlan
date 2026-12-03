@@ -1,4 +1,4 @@
-// The three network operations a peer call can make, and nothing else.
+// The two network operations a peer call can make, and nothing else.
 //
 // Every fetch is credential-less, has a hard timeout, and maps its failure onto
 // a PeerResult: a dispatched request that times out is unknown_outcome (it is
@@ -69,47 +69,6 @@ export class PeerTransport {
 					detail: error instanceof Error ? error.message : String(error)
 				}
 			};
-		} finally {
-			clearTimeout(timer);
-		}
-	}
-
-	/** POST one agent turn to a peer endpoint, without credentials. */
-	async post(url: string, agent: string, slyData: Record<string, unknown>): Promise<PeerResult> {
-		const source = 'peer';
-		const controller = new AbortController();
-		const timer = setTimeout(() => controller.abort(), this.#timeoutMs);
-		try {
-			const response = await fetch(url, {
-				method: 'POST',
-				headers: { 'Content-Type': 'application/json', 'X-Dalangs-Peer': agent },
-				credentials: 'omit',
-				body: JSON.stringify({ agent, sly_data: slyData }),
-				signal: controller.signal
-			});
-			if (!response.ok) {
-				this.#metrics.record('operation_outcome_status', 'failed');
-				return { outcome: 'unreachable', source, detail: `peer replied ${response.status}` };
-			}
-			const body = await response.json().catch(() => null);
-			this.#metrics.record('operation_outcome_status', 'success');
-			return { outcome: 'answered', source, body };
-		} catch (error) {
-			// Dispatched and then cut off: the write may have happened.
-			if (controller.signal.aborted || isAbort(error)) {
-				this.#metrics.record('operation_outcome_status', 'unknown_outcome');
-				return {
-					outcome: 'unknown_outcome',
-					source,
-					detail: 'the peer did not answer before the timeout; the request may have been processed, so it is not retried'
-				};
-			}
-			if (error instanceof TypeError) {
-				// Connection never opened: safe to fall back to the demo manifest.
-				return { outcome: 'unreachable', source, detail: error.message };
-			}
-			this.#metrics.record('operation_outcome_status', 'unknown_outcome');
-			return { outcome: 'unknown_outcome', source, detail: String(error) };
 		} finally {
 			clearTimeout(timer);
 		}

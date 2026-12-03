@@ -8,7 +8,9 @@
     "front_agent": "query_orchestrator",
     "origin": "https://dalangs-query-plan.vercel.app",
     "manifest_url": "/agent-manifest.json",
-    "network_definition": "/dalangs_network.json"
+    "network_definition": "/dalangs_network.json",
+    "name": "dalangs_queryplan",
+    "hocon": "/dalangs_network.json"
   },
   "execution": {
     "surface": "browser",
@@ -45,22 +47,7 @@
       "wipe": "explicit_and_on_unload"
     }
   },
-  "peers": [
-    {
-      "id": "dba-policy",
-      "display_name": "DBA Policy Peer",
-      "manifest": "https://dalangs-dba-policy.vercel.app/agent-manifest.json",
-      "demo_fallback": "/peers/dba-policy/agent-manifest.json",
-      "policy": {
-        "sly_data": "deny_by_default",
-        "allowed_fields": [
-          "query_text",
-          "plan_summary"
-        ],
-        "consent_required": true
-      }
-    }
-  ],
+  "peers": [],
   "consent": {
     "mcp_discovery": "explicit",
     "peer_network_load": "explicit",

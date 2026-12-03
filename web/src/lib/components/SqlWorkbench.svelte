@@ -105,7 +105,7 @@
 		type="url"
 		value={peerUrl}
 		oninput={(event) => onPeerUrlInput(event.currentTarget.value)}
-		placeholder="Default: DBA Policy peer (or https://peer.example/agents/network)"
+		placeholder="https://peer.example/agents/network (local demo: http://localhost:3031/dba_policy)"
 		spellcheck="false"
 		disabled={running}
 	/>

@@ -76,6 +76,29 @@ export interface StreamResult {
 	bytesTransferred: number;
 }
 
+/** Abstract labels: the deployment URL never reaches the DOM. */
+export const ROUTER_LABEL = 'Default Proxy (/api/chat · Origin-Locked)';
+export const BYOK_LABEL = 'Custom BYOK Endpoint';
+
+export function endpointLabel(mode: InferenceMode): string {
+	return mode === 'byok' ? BYOK_LABEL : ROUTER_LABEL;
+}
+
+/**
+ * Joins a configured base with an API path without the double slash the AWS
+ * console leaves on a copied Function URL. A markdown link artifact such as
+ * `|(https://host/)` is stripped before the trailing slashes are removed.
+ */
+export function buildApiUrl(base: string, path: string): string {
+	const cleanBase = base
+		.trim()
+		// A copied Markdown link arrives as [url](url); keep the first URL.
+		.replace(/^\[([^\]]+)\]\([^)]+\)$/, '$1')
+		.replace(/\/+$/, '');
+	const cleanPath = path.startsWith('/') ? path : `/${path}`;
+	return `${cleanBase}${cleanPath}`;
+}
+
 export class InferenceError extends Error {
 	constructor(
 		message: string,
@@ -95,6 +118,12 @@ export class InferenceError extends Error {
 export function validateInferenceEndpoint(endpoint: string): void {
 	const trimmed = endpoint.trim();
 	if (trimmed === '') throw new InferenceError('inference endpoint must not be empty', 0);
+	if (/[<>\s]/.test(trimmed)) {
+		throw new InferenceError(
+			'invalid inference endpoint: spaces, angle brackets, or template placeholders are not allowed',
+			0
+		);
+	}
 	if (trimmed.startsWith('/')) {
 		if (trimmed.startsWith('//')) throw new InferenceError('protocol-relative inference endpoints are not allowed', 0);
 		return;
@@ -103,7 +132,7 @@ export function validateInferenceEndpoint(endpoint: string): void {
 	try {
 		parsed = new URL(trimmed);
 	} catch {
-		throw new InferenceError(`invalid inference endpoint URL: ${trimmed}`, 0);
+		throw new InferenceError('invalid inference endpoint URL', 0);
 	}
 	if (parsed.username !== '' || parsed.password !== '') {
 		throw new InferenceError('inference endpoint URL must not embed credentials', 0);
@@ -200,7 +229,7 @@ export async function streamChat(
 		}, ms);
 	};
 	const hardTimer = setTimeout(() => {
-		failure = `${config.endpoint} exceeded the ${MAX_TURN_MS} ms turn limit`;
+		failure = `${endpointLabel(config.mode)} exceeded the ${MAX_TURN_MS} ms turn limit`;
 		controller.abort();
 		rejectFailure?.(new InferenceError(failure, 0));
 	}, MAX_TURN_MS);

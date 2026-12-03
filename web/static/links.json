@@ -1,8 +1,4 @@
 {
   "version": 1,
-  "networks": {
-    "dalangs_queryplan": {
-      "dba-policy": "https://dalangs-dba-policy.vercel.app/agent-manifest.json"
-    }
-  }
+  "networks": {}
 }

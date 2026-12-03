@@ -1,6 +1,7 @@
 <script lang="ts">
 	import type { TraceStep } from '#lib/agents/orchestrator';
-import { formatDuration } from '#lib/format';
+	import { endpointLabel } from '#lib/agents/inference';
+	import { formatDuration } from '#lib/format';
 
 	let { trace }: { trace: TraceStep[] } = $props();
 
@@ -77,7 +78,7 @@ import { formatDuration } from '#lib/format';
 					<span class="badges">
 						<span
 							class="tag model"
-							title={`${step.provider === 'byok' ? 'BYOK' : 'router'}${step.endpoint ? ` · ${step.endpoint}` : ''}`}
+							title={`${step.provider ? endpointLabel(step.provider) : 'Deterministic Fallback'}${step.model ? ` · ${step.model}` : ''}`}
 						>
 							{modelBadge(step)}
 						</span>

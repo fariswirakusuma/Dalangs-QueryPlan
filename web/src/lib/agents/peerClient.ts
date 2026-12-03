@@ -89,12 +89,16 @@ export class PeerClient {
 		const peer = this.#network.peers[0];
 		if (!peer) throw new Error('this network declares no peer');
 
+		// Profile 0.3: the peer is a published network, not a remote execution
+		// service. Resolve its manifest (or `<base>/<network>` link) and run the
+		// front agent locally with the caller's router.
+		const ref = parsePeerReference(peer.manifest);
 		const decision = await this.#consent.request({
 			kind: 'peer_network_load',
 			title: `Load the ${peer.id} peer network?`,
 			detail:
-				'This sends a same-origin-safe summary to a cross-origin agent site. Only the sly_data fields the network declares as peer_allowed will travel; everything else stays in this tab.',
-			target: peer.manifest,
+				'This fetches the peer manifest without credentials, validates its network fail-closed, and executes its front agent locally in this browser. Only peer_allowed sly_data fields are shared; local_only stats and BYOK keys stay in this tab.',
+			target: ref.manifestUrl,
 			arguments: { agent: peer.agent, sly_data_in: peer.sly_data_in }
 		});
 		if (decision === 'denied') {
@@ -102,15 +106,14 @@ export class PeerClient {
 		}
 
 		const exported = this.#preparePeerSlyData(input);
-		if (!this.#spendRemoteCall()) return this.#remoteCallsExceeded('peer');
-		const direct = await this.#transport.post(peer.manifest, peer.agent, exported);
+		const direct = await this.#loadAndExecutePeer(ref, exported);
 		// Falling back is only safe when the connection never opened: a request
 		// that was dispatched and then timed out reports unknown_outcome and is
 		// never retried, because a retry could repeat a write.
 		if (direct.outcome === 'unreachable' && this.#fallback) {
 			return { ...(await this.#transport.readDemo(this.#fallback)), keySent: false };
 		}
-		return { ...direct, keySent: false };
+		return direct;
 	}
 
 	/**
@@ -206,9 +209,9 @@ export class PeerClient {
 		let manifestData: unknown;
 		if ('result' in manifestFetch) {
 			// `.../agents/<name>` may actually have been a site base. Retry only
-			// when the spec-style manifest URL was unreachable; a manifest that
-			// was found but lacks the exact network still fails closed.
-			if (!ref.networkName || !ref.fallbackManifestUrl) {
+			// when the spec-style manifest URL never opened; a timeout or a
+			// manifest that was found but lacks the exact network fails closed.
+			if (manifestFetch.result.outcome !== 'unreachable' || !ref.networkName || !ref.fallbackManifestUrl) {
 				return { ...manifestFetch.result, keySent: false };
 			}
 			if (!this.#spendRemoteCall()) return this.#remoteCallsExceeded(source);

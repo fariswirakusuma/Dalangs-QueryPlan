@@ -160,7 +160,7 @@ describe('the contract set gate', () => {
 
 	it('rejects peer lists that disagree', () => {
 		const doc = publishedManifest();
-		doc.peers = [];
+		doc.peers = [{ id: 'ghost', manifest: 'https://peer.example/dba_policy' }];
 		expect(validateContractSet(doc, published()).join()).toContain('peer ids disagree');
 	});
 

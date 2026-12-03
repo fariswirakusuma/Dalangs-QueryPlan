@@ -4,11 +4,13 @@
   "network": {
     "id": "dalangs.dba-policy.demo",
     "display_name": "DBA Policy Peer (same-origin demo fallback)",
-    "description": "Read-only policy opinion for an execution plan. Served from the same origin only when the cross-origin peer host is unreachable, so the consent and sly_data flow stay demonstrable offline.",
+    "description": "Read-only policy opinion for an execution plan. Published as a same-origin demo bundle and deployable unchanged to any HTTPS second origin.",
     "front_agent": "dba_policy_peer",
     "origin": "https://dalangs-query-plan.vercel.app",
     "manifest_url": "/peers/dba-policy/agent-manifest.json",
-    "network_definition": "network.json"
+    "network_definition": "network.json",
+    "name": "dba_policy",
+    "hocon": "network.json"
   },
   "execution": {
     "surface": "browser",

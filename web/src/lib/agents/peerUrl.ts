@@ -17,19 +17,28 @@ export interface PeerResult {
 
 const LOCAL_DEV_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', '::1']);
 
+/** Template placeholders and stray whitespace are never a fetchable URL. */
+function rejectUnsafe(raw: string): string {
+	const trimmed = raw.trim();
+	if (/[<>\s]/.test(trimmed)) {
+		throw new Error('invalid URL: spaces, angle brackets, or template placeholders are not allowed');
+	}
+	return trimmed;
+}
+
 /**
  * Validates an MCP endpoint URL before any consent or network contact.
  * Fail-closed: invalid, credentialed, or non-HTTPS remote URLs are rejected.
  */
 export function validateMcpUrl(rawUrl: string): string {
-	const trimmed = rawUrl.trim();
+	const trimmed = rejectUnsafe(rawUrl);
 	if (!trimmed) throw new Error('MCP endpoint URL cannot be empty');
 	if (trimmed.startsWith('//')) throw new Error('protocol-relative MCP URLs are not allowed');
 	let url: URL;
 	try {
 		url = new URL(trimmed);
 	} catch {
-		throw new Error(`invalid MCP endpoint URL: ${rawUrl}`);
+		throw new Error('invalid MCP endpoint URL');
 	}
 	if (url.username !== '' || url.password !== '') {
 		throw new Error('MCP endpoint URL must not contain embedded credentials');
@@ -58,7 +67,7 @@ export interface PeerReference {
  * required off localhost; credentials and protocol-relative forms are refused.
  */
 export function parsePeerReference(rawUrl: string): PeerReference {
-	const trimmed = rawUrl.trim();
+	const trimmed = rejectUnsafe(rawUrl);
 	if (!trimmed) throw new Error('peer URL cannot be empty');
 	if (trimmed.startsWith('//')) throw new Error('protocol-relative peer URLs are not allowed');
 	if (trimmed.startsWith('/')) {
@@ -71,7 +80,7 @@ export function parsePeerReference(rawUrl: string): PeerReference {
 	try {
 		url = new URL(trimmed);
 	} catch {
-		throw new Error(`invalid peer URL: ${rawUrl}`);
+		throw new Error('invalid peer URL');
 	}
 	if (url.username !== '' || url.password !== '') {
 		throw new Error('peer URL must not contain embedded credentials');
@@ -102,7 +111,7 @@ export function parsePeerReference(rawUrl: string): PeerReference {
  * `/agents/<network>` form used by the peer loader.
  */
 export function validatePeerUrl(rawUrl: string): string {
-	const trimmed = rawUrl.trim();
+	const trimmed = rejectUnsafe(rawUrl);
 	if (!trimmed) throw new Error('peer URL cannot be empty');
 	if (trimmed.startsWith('//')) throw new Error('protocol-relative peer URLs are not allowed');
 	if (trimmed.startsWith('/')) {
@@ -113,7 +122,7 @@ export function validatePeerUrl(rawUrl: string): string {
 	try {
 		url = new URL(trimmed);
 	} catch {
-		throw new Error(`invalid peer URL: ${rawUrl}`);
+		throw new Error('invalid peer URL');
 	}
 	if (url.username !== '' || url.password !== '') {
 		throw new Error('peer URL must not contain embedded credentials');
@@ -133,7 +142,7 @@ export function resolvePeerDefinitionUrl(rawDefUrl: unknown, manifestUrl: string
 	if (typeof rawDefUrl !== 'string' || rawDefUrl.trim() === '') {
 		throw new Error('peer agent-manifest.json is missing hocon or network_definition');
 	}
-	const trimmed = rawDefUrl.trim();
+	const trimmed = rejectUnsafe(rawDefUrl);
 	if (trimmed.startsWith('//')) {
 		throw new Error('protocol-relative peer network definition URLs are not allowed');
 	}
@@ -148,13 +157,13 @@ export function resolvePeerDefinitionUrl(rawDefUrl: unknown, manifestUrl: string
 		try {
 			resolved = new URL(trimmed);
 		} catch {
-			throw new Error(`invalid peer network definition URL: ${trimmed}`);
+			throw new Error('invalid peer network definition URL');
 		}
 	} else {
 		try {
 			resolved = new URL(trimmed, new URL(manifestUrl));
 		} catch {
-			throw new Error(`invalid peer network definition URL: ${trimmed}`);
+			throw new Error('invalid peer network definition URL');
 		}
 	}
 	if (resolved.username !== '' || resolved.password !== '') {
