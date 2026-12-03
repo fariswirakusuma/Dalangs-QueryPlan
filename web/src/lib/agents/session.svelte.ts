@@ -639,6 +639,9 @@ export class PlaygroundSession {
 			inference: this.inference.config(),
 			agentInference: this.inference.agentConfig(),
 			peerFallback: peer ? `/peers/${peer.id}/agent-manifest.json` : undefined,
+			// A free peer model can need longer than a manifest fetch. The call is
+			// still bounded and reports unknown_outcome instead of retrying.
+			peerTimeoutMs: 100_000,
 			mcpTools,
 			callMcp: (server, tool, args) => this.executeMcpTool(server, tool, args),
 			onProgress: ({ agent, status }) => {

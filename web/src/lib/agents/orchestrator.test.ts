@@ -56,6 +56,7 @@ function harness(
 		actions?: ActionClient;
 		network?: NetworkDefinition;
 		peerTimeoutMs?: number;
+		maxRunMs?: number;
 		inference?: InferenceConfig | null;
 		agentInference?: Record<string, InferenceConfig>;
 	} = {}
@@ -81,6 +82,7 @@ function harness(
 		metrics,
 		consent,
 		peerTimeoutMs: overrides.peerTimeoutMs ?? 20,
+		maxRunMs: overrides.maxRunMs,
 		peerFallback: '/peers/dba-policy/agent-manifest.json',
 		inference: overrides.inference ?? null,
 		agentInference: overrides.agentInference
@@ -100,6 +102,19 @@ describe('pre-execution validation', () => {
 		const network = publishedNetwork();
 		network.front_agent = 'ghost';
 		expect(() => harness({ network })).toThrow(/network rejected before execution/);
+	});
+
+	it('stops a run that exceeds max_run_ms', async () => {
+		const actions = {
+			call: vi.fn(
+				(_method: string, _params: unknown, signal?: AbortSignal) =>
+					new Promise((_resolve, reject) => {
+						signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')));
+					})
+			)
+		} as unknown as ActionClient;
+		const { runtime } = harness({ actions, maxRunMs: 10 });
+		await expect(runtime.run(input)).rejects.toThrow(/max_run_ms/);
 	});
 
 	it('rejects an input that fails the front agent schema without calling the worker', () => {

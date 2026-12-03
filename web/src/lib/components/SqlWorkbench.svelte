@@ -39,7 +39,7 @@
 		onCompute: () => void;
 		onRun: () => void;
 		onCancel: () => void;
-		onAsk: () => void;
+		onAsk: () => void | Promise<void>;
 		onOpenSettings: () => void;
 		onSaveQuery: () => void;
 		onDeleteQuery: (index: number) => void;
@@ -49,15 +49,21 @@
 	// Ask Peer is never a dead button: without a target it focuses the URL field
 	// and explains what to enter, instead of silently disabling.
 	let peerHint = $state('');
+	let peerBusy = $state(false);
 
-	function askPeer() {
+	async function askPeer() {
 		peerHint = '';
 		if (!canAsk) {
 			peerHint = 'Enter a peer network URL first, then click Ask Peer Network.';
 			document.getElementById('peer-url')?.focus();
 			return;
 		}
-		onAsk();
+		peerBusy = true;
+		try {
+			await onAsk();
+		} finally {
+			peerBusy = false;
+		}
 	}
 </script>
 
@@ -106,8 +112,8 @@
 	{#if running}
 		<button class="btn-stop" onclick={onCancel}>Stop Run</button>
 	{/if}
-	<button class="btn-peer" onclick={askPeer} disabled={running}>
-		Ask Peer Network
+	<button class="btn-peer" onclick={askPeer} disabled={running || peerBusy}>
+		{peerBusy ? 'Asking Peer…' : 'Ask Peer Network'}
 	</button>
 	<span class="shortcut-hint">Ctrl + Enter runs Compute Plan</span>
 </div>
