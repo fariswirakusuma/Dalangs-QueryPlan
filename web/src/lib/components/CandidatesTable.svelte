@@ -86,10 +86,10 @@
 		max-width: 320px;
 	}
 	.apply-btn {
-		border: 1px solid #10B981;
+		border: 1px solid #0D9488;
 		border-radius: 6px;
-		background: rgba(16, 185, 129, 0.14);
-		color: #34D399;
+		background: #ECFDF5;
+		color: #0F766E;
 		padding: 0.25rem 0.5rem;
 		font-size: 11px;
 		font-weight: 600;
@@ -97,6 +97,6 @@
 		white-space: nowrap;
 	}
 	.apply-btn:hover {
-		background: rgba(16, 185, 129, 0.24);
+		background: #ccfbf1;
 	}
 </style>

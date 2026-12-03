@@ -5,39 +5,39 @@
 		<title>Dalangs QueryPlan — banner source</title>
 		<style>
 			* { box-sizing: border-box; }
-			html, body { margin: 0; width: 1280px; height: 640px; overflow: hidden; background: #0b1120; }
-			body { position: relative; color: #f8fafc; font-family: Inter, "Segoe UI", system-ui, sans-serif; }
+			html, body { margin: 0; width: 1280px; height: 640px; overflow: hidden; background: #f1f5f9; }
+			body { position: relative; color: #0f172a; font-family: Inter, "Segoe UI", system-ui, sans-serif; }
 			.blob { position: absolute; border-radius: 50%; filter: blur(90px); }
-			.b1 { width: 520px; height: 420px; left: -120px; top: -120px; background: radial-gradient(circle, rgba(16, 185, 129, 0.55), transparent 70%); }
-			.b2 { width: 560px; height: 460px; left: 420px; top: 240px; background: radial-gradient(circle, rgba(56, 189, 248, 0.35), transparent 70%); }
-			.b3 { width: 420px; height: 380px; right: -100px; bottom: -140px; background: radial-gradient(circle, rgba(251, 191, 36, 0.28), transparent 70%); }
-			.grid { position: absolute; inset: 0; background-image: linear-gradient(rgba(56, 189, 248, 0.05) 1px, transparent 1px), linear-gradient(90deg, rgba(56, 189, 248, 0.05) 1px, transparent 1px); background-size: 48px 48px; mask-image: radial-gradient(ellipse at 50% 40%, #000 30%, transparent 75%); }
-			.noise { position: absolute; inset: 0; opacity: 0.055; mix-blend-mode: overlay; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='140' height='140' filter='url(%23n)' opacity='0.55'/%3E%3C/svg%3E"); }
-			.db { position: absolute; left: -30px; top: 190px; width: 360px; height: 430px; opacity: 0.18; }
+			.b1 { width: 520px; height: 420px; left: -120px; top: -120px; background: radial-gradient(circle, rgba(16, 185, 129, 0.2), transparent 70%); }
+			.b2 { width: 560px; height: 460px; left: 420px; top: 240px; background: radial-gradient(circle, rgba(14, 165, 233, 0.14), transparent 70%); }
+			.b3 { width: 420px; height: 380px; right: -100px; bottom: -140px; background: radial-gradient(circle, rgba(245, 158, 11, 0.16), transparent 70%); }
+			.grid { position: absolute; inset: 0; background-image: linear-gradient(rgba(15, 23, 42, 0.045) 1px, transparent 1px), linear-gradient(90deg, rgba(15, 23, 42, 0.045) 1px, transparent 1px); background-size: 48px 48px; mask-image: radial-gradient(ellipse at 45% 40%, #000 30%, transparent 78%); }
+			.noise { position: absolute; inset: 0; opacity: 0.04; mix-blend-mode: multiply; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='140' height='140' filter='url(%23n)' opacity='0.55'/%3E%3C/svg%3E"); }
+			.db { position: absolute; left: -36px; top: 190px; width: 360px; height: 430px; opacity: 0.16; }
 			.laptop { position: absolute; left: 34px; top: 108px; width: 760px; transform: perspective(1700px) rotateY(-12deg) rotateX(3deg) rotateZ(-1deg); transform-origin: 50% 50%; }
-			.lid { position: relative; width: 740px; margin: 0 auto; padding: 9px; border: 1px solid #334155; border-radius: 14px; background: linear-gradient(160deg, #1e293b, #0f172a); box-shadow: 0 40px 90px rgba(0, 0, 0, 0.62), 0 0 0 1px rgba(56, 189, 248, 0.08); }
-			.screen { border-radius: 8px; overflow: hidden; background: #090d16; border: 1px solid #1e293b; }
+			.lid { position: relative; width: 740px; margin: 0 auto; padding: 9px; border: 1px solid #1e293b; border-radius: 14px; background: linear-gradient(160deg, #1e293b, #0f172a); box-shadow: 0 34px 70px rgba(15, 23, 42, 0.24), 0 0 0 1px rgba(15, 118, 110, 0.1); }
+			.screen { border-radius: 8px; overflow: hidden; background: #f8fafc; border: 1px solid #334155; }
 			.screen img { display: block; width: 720px; height: auto; }
-			.cam { position: absolute; top: 3px; left: 50%; width: 5px; height: 5px; margin-left: -2.5px; border-radius: 50%; background: #0b1120; box-shadow: 0 0 0 1px #334155; }
-			.base { width: 800px; height: 15px; margin: -1px auto 0; border-radius: 0 0 12px 12px; background: linear-gradient(#334155, #162032 55%, #0b1120); box-shadow: 0 18px 34px rgba(0, 0, 0, 0.5); }
-			.identity { position: absolute; left: 812px; top: 92px; width: 424px; }
+			.cam { position: absolute; top: 3px; left: 50%; width: 5px; height: 5px; margin-left: -2.5px; border-radius: 50%; background: #0f172a; box-shadow: 0 0 0 1px #475569; }
+			.base { width: 800px; height: 15px; margin: -1px auto 0; border-radius: 0 0 12px 12px; background: linear-gradient(#e2e8f0, #cbd5e1 55%, #94a3b8); box-shadow: 0 16px 30px rgba(15, 23, 42, 0.16); }
+			.identity { position: absolute; left: 812px; top: 84px; width: 430px; padding: 22px; border: 1px solid #e2e8f0; border-radius: 16px; background: rgba(255, 255, 255, 0.78); box-shadow: 0 18px 40px rgba(15, 23, 42, 0.08); backdrop-filter: blur(8px); }
 			.brand { display: flex; align-items: center; gap: 12px; }
-			.logo { width: 52px; height: 52px; padding: 5px; border: 1px solid #334155; border-radius: 12px; background: #162032; }
+			.logo { width: 52px; height: 52px; padding: 5px; border: 1px solid #cbd5e1; border-radius: 12px; background: #ffffff; }
 			.logo svg { width: 100%; height: 100%; }
 			.wordmark { font-size: 27px; font-weight: 750; letter-spacing: -0.02em; }
-			.kicker { color: #94a3b8; font-family: "JetBrains Mono", ui-monospace, monospace; font-size: 10.5px; letter-spacing: 0.12em; text-transform: uppercase; }
-			.badge { display: inline-flex; margin-top: 22px; border: 1px solid rgba(56, 189, 248, 0.45); border-radius: 999px; background: rgba(56, 189, 248, 0.12); padding: 5px 11px; color: #38bdf8; font-family: "JetBrains Mono", ui-monospace, monospace; font-size: 10.5px; font-weight: 700; letter-spacing: 0.09em; }
-			h1 { margin: 20px 0 10px; font-size: 35px; line-height: 1.08; letter-spacing: -0.03em; }
-			p.desc { margin: 0; color: #cbd5e1; font-size: 14.5px; line-height: 1.55; }
-			.chips { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 16px; }
-			.chip { border: 1px solid #334155; border-radius: 7px; background: #111827; padding: 5px 9px; color: #e2e8f0; font-family: "JetBrains Mono", ui-monospace, monospace; font-size: 10.5px; }
-			.chip b { color: #34d399; }
-			.thumbs { display: flex; gap: 10px; margin-top: 20px; }
+			.kicker { color: #64748b; font-family: "JetBrains Mono", ui-monospace, monospace; font-size: 10.5px; letter-spacing: 0.12em; text-transform: uppercase; }
+			.badge { display: inline-flex; margin-top: 18px; border: 1px solid #0d9488; border-radius: 999px; background: #ecfdf5; padding: 5px 11px; color: #0f766e; font-family: "JetBrains Mono", ui-monospace, monospace; font-size: 10.5px; font-weight: 700; letter-spacing: 0.09em; }
+			h1 { margin: 16px 0 8px; font-size: 33px; line-height: 1.08; letter-spacing: -0.03em; color: #0f172a; }
+			p.desc { margin: 0; color: #334155; font-size: 14px; line-height: 1.55; }
+			.chips { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 14px; }
+			.chip { border: 1px solid #cbd5e1; border-radius: 7px; background: #ffffff; padding: 5px 9px; color: #1e293b; font-family: "JetBrains Mono", ui-monospace, monospace; font-size: 10.5px; }
+			.chip b { color: #0f766e; }
+			.thumbs { display: flex; gap: 10px; margin-top: 16px; }
 			.thumb { width: 150px; }
-			.thumb img { display: block; width: 150px; height: 94px; object-fit: cover; object-position: top left; border: 1px solid #334155; border-radius: 6px; }
-			.thumb span { display: block; margin-top: 5px; color: #94a3b8; font-family: "JetBrains Mono", ui-monospace, monospace; font-size: 9.5px; letter-spacing: 0.04em; }
+			.thumb img { display: block; width: 150px; height: 90px; object-fit: cover; object-position: top left; border: 1px solid #cbd5e1; border-radius: 6px; background: #fff; }
+			.thumb span { display: block; margin-top: 5px; color: #64748b; font-family: "JetBrains Mono", ui-monospace, monospace; font-size: 9.5px; letter-spacing: 0.04em; }
 			.foot { position: absolute; left: 34px; bottom: 20px; color: #64748b; font-family: "JetBrains Mono", ui-monospace, monospace; font-size: 10px; letter-spacing: 0.05em; }
-			.foot b { color: #94a3b8; }
+			.foot b { color: #334155; }
 		</style>
 	</head>
 	<body>
@@ -45,7 +45,7 @@
 		<div class="blob b2"></div>
 		<div class="blob b3"></div>
 		<div class="grid"></div>
-		<svg class="db" viewBox="0 0 200 240" fill="none" stroke="#38bdf8" stroke-width="3">
+		<svg class="db" viewBox="0 0 200 240" fill="none" stroke="#0f766e" stroke-width="3">
 			<ellipse cx="100" cy="40" rx="70" ry="24" />
 			<path d="M30 40v150c0 13 31 24 70 24s70-11 70-24V40" />
 			<path d="M30 90c0 13 31 24 70 24s70-11 70-24" />

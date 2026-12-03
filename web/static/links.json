@@ -1,0 +1,26 @@
+{
+  "spec_profile": "worldwide-agentic-web-mvp/0.3",
+  "networks": [
+    {
+      "id": "dalangs.queryplan",
+      "display_name": "Dalangs QueryPlan",
+      "manifest": "/agent-manifest.json",
+      "network_definition": "/dalangs_network.json",
+      "front_agent": "query_orchestrator",
+      "local_services": {
+        "transit": "web_worker_post_message"
+      }
+    }
+  ],
+  "peers": [
+    {
+      "id": "dba-policy",
+      "manifest": "https://dalangs-dba-policy.vercel.app/agent-manifest.json",
+      "demo_fallback": "/peers/dba-policy/agent-manifest.json"
+    }
+  ],
+  "contracts": {
+    "telemetry": "/telemetry.json",
+    "local_site_action_schema": "/schemas/local-site-action.schema.json"
+  }
+}

@@ -396,11 +396,11 @@
 		display: inline-flex;
 		align-items: center;
 		margin-left: 0.4rem;
-		border: 1px solid rgba(56, 189, 248, 0.4);
+		border: 1px solid #99f6e4;
 		border-radius: 999px;
-		background: rgba(56, 189, 248, 0.14);
+		background: #f0fdfa;
 		padding: 0.05rem 0.45rem;
-		color: #38BDF8;
+		color: #0f766e;
 		font-family: var(--mono);
 		font-size: 10px;
 		font-weight: 700;
@@ -425,17 +425,17 @@
 
 	.refresh {
 		flex: 0 0 auto;
-		border: 1px solid #334155;
+		border: 1px solid #cbd5e1;
 		border-radius: 6px;
-		background: #1E293B;
+		background: #ffffff;
 		padding: 0 0.6rem;
-		color: #E2E8F0;
+		color: var(--text-primary);
 		font-size: 12px;
 		cursor: pointer;
 	}
 
 	.refresh:hover:not(:disabled) {
-		background: #334155;
+		background: #f1f5f9;
 	}
 
 	.refresh:disabled {

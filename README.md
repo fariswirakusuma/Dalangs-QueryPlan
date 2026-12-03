@@ -2,6 +2,8 @@
 
 # Dalangs-QueryPlan
 
+<p align="center"><img src="assets/svg/logo.svg" alt="Dalangs QueryPlan logo" width="76" height="76" /></p>
+
 A browser-native SQL execution plan optimizer with a deterministic Go/WebAssembly cost model and a three-agent orchestration runtime, built against the Worldwide Agentic Web MVP (Profile 0.3) specification.
 
 The cost model runs inside the visitor's browser as a Local Site Action in a Web Worker. A stateless Go Fiber proxy provides optional default inference. Agent orchestration, schema validation, and tool invocation execute client-side; the proxy persists no query text, catalog statistics, or credentials.
@@ -16,7 +18,20 @@ The cost model runs inside the visitor's browser as a Local Site Action in a Web
 | --- | --- |
 | ![Telemetry & Audit](docs/screenshots/telemetry.png) | ![Inference](docs/screenshots/inference.png) |
 
-Banner source: [`docs/banner.html`](docs/banner.html). Industrial dark theme, captured at 1440 × 900 on Chromium.
+Banner source: [`docs/banner.html`](docs/banner.html). Industrial light enterprise theme, captured at 1440 × 900 on Chromium.
+
+## Runtime & versions
+
+| Layer | Version / runtime |
+| --- | --- |
+| Go (proxy + Wasm engine) | **Go 1.26**, `CGO_ENABLED=0` |
+| Wasm engine | `GOOS=js GOARCH=wasm` → `dalangs_cost.wasm` (~4.16 MB) with `wasm_exec.js` from the same Go 1.26 toolchain |
+| Goroutines | Go scheduler inside the single-threaded module Web Worker; cooperative goroutines, no OS threads. `go_goroutines` is exported in telemetry |
+| Browser JavaScript | SvelteKit **3.4**, Svelte **5.59**, Vite **8.4**, ES modules + module Web Worker |
+| Node (image build) | **Node 24** (`deploy/Dockerfile.frontend`) |
+| Proxy | Go **Fiber 2.52** on `net/http`, SSE passthrough, no session or database |
+| AWS Lambda | Container image on **`provided.al2023`**, **x86_64**, **256 MB**, **120 s**, **3** reserved concurrency, `InvokeMode: RESPONSE_STREAM`, built with `-tags lambda.norpc` |
+| Frontend hosting | Static SvelteKit (adapter-static) on Vercel; `nginx:1.29-alpine` for the local full-profile image |
 
 ## Architecture
 

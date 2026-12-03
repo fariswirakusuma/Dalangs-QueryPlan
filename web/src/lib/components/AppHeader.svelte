@@ -16,7 +16,7 @@
 	} = $props();
 </script>
 
-<header class="w-full bg-[#070B14] text-[#F8FAFC] border-b border-[#1E293B]">
+<header class="w-full bg-[#0F172A] text-[#F8FAFC] border-b border-[#1E293B]">
 	<div class="shell header-inner h-14 flex items-center justify-between">
 		<div class="flex items-center gap-3">
 			<DalangsLogo />

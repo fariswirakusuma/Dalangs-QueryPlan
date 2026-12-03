@@ -126,9 +126,9 @@
 
 <style>
 	.plan-tree-card {
-		border: 1px solid #1E293B;
-		border-radius: 6px;
-		background: #162032;
+		border: 1px solid var(--border-crisp);
+		border-radius: 8px;
+		background: var(--bg-subtle);
 		padding: 0.6rem;
 		min-width: 0;
 		overflow-x: auto;
@@ -151,10 +151,10 @@
 		display: inline-block;
 	}
 	.bad-dot {
-		background: #F59E0B;
+		background: #d97706;
 	}
 	.good-dot {
-		background: #10B981;
+		background: #0d9488;
 	}
 	.plan-svg {
 		display: block;
@@ -162,22 +162,21 @@
 		height: auto;
 	}
 	.edge {
-		stroke: #38BDF8;
+		stroke: #0F766E;
 		stroke-width: 1.5;
-		opacity: 0.75;
 	}
 	.node-box {
-		fill: #162032;
-		stroke: #334155;
+		fill: #FFFFFF;
+		stroke: #CBD5E1;
 		stroke-width: 1.2;
 	}
 	.node-box.bottleneck {
-		fill: #2A1B0B;
+		fill: #FFFBEB;
 		stroke: #F59E0B;
 	}
 	.node-box.projected.optimized {
-		fill: #0B2A2A;
-		stroke: #10B981;
+		fill: #ECFDF5;
+		stroke: #0F766E;
 	}
 	.node-op {
 		font: 600 12px var(--mono, ui-monospace, monospace);
