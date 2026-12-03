@@ -43,7 +43,7 @@ Banner source: [`docs/banner.html`](docs/banner.html). Industrial light enterpri
 | Browser JavaScript | SvelteKit **3.4**, Svelte **5.59**, Vite **8.4**, ES modules + module Web Worker |
 | Node (image build) | **Node 24** (`deploy/Dockerfile.frontend`) |
 | Proxy | Go **Fiber 2.52** on `net/http`, SSE passthrough, no session or database |
-| AWS Lambda | Container image on **`provided.al2023`**, **x86_64**, **256 MB**, **120 s**, unreserved concurrency (account minimum; reserve after a quota increase), `InvokeMode: RESPONSE_STREAM`, built with `-tags lambda.norpc` |
+| AWS Lambda | Container image on **`provided.al2023`**, **x86_64**, **256 MB**, **120 s**, **`ap-southeast-3` (Jakarta)**, unreserved concurrency (account minimum; reserve after a quota increase), `InvokeMode: RESPONSE_STREAM`, built with `-tags lambda.norpc` |
 | Frontend hosting | Static SvelteKit (adapter-static) on Vercel; `nginx:1.29-alpine` for the local full-profile image |
 
 ## Architecture
@@ -151,7 +151,7 @@ Without `UPSTREAM_KEY` the proxy answers `503` on `/api/chat`. In that configura
 docker compose -f deploy/docker-compose.yml --profile full up --build --wait   # proxy + built frontend
 ./scripts/run_local_proxy.sh --wait                                            # proxy only
 VERIFY_CONTAINERS=1 ./scripts/verify.sh                                        # build images, check boundary and YAML
-sam build --template deploy/template.yaml && sam deploy --guided
+sam build --template deploy/template.yaml && sam deploy --guided --region ap-southeast-3
 ```
 
 `deploy/Dockerfile.backend` runs the proxy under the Lambda-equivalent caps: 256 MB, 0.25 vCPU, read-only root filesystem. Its healthcheck invokes the binary (`/server -healthcheck`) because the distroless image has no shell or curl.
@@ -167,7 +167,7 @@ The frontend origin has one source of truth: `network.origin` in `web/static/age
 ```bash
 # 1. Proxy: 256 MB, 3 reserved concurrency, no database, no session.
 sam build --template deploy/template.yaml
-sam deploy --guided      # AllowedOrigins=<frontend origin>, UpstreamKey=<server-side key or empty>
+sam deploy --guided --region ap-southeast-3   # AllowedOrigins=..., UpstreamKey=...
 
 # 2. Frontend: Vercel Root Directory = web/, build variable
 #    VITE_API_BASE=https://<function-url>
