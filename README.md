@@ -43,6 +43,7 @@ The theme stays light and instrument-like, but the engine's activity is visible:
 - **Plan cost:** before/after bars grow from zero with `scaleX`, then transition width when a new plan is computed; the cheaper bar carries a soft teal glow.
 - **Plan tree:** connector edges flow with a dashed offset, the bottleneck node pulses amber, and hovering a node raises it with a teal stroke and shadow.
 - **Chrome:** the active tab underline scales in, the header has a navy gradient and a live inference dot, and panels lift on hover with a deeper elevation shadow.
+- **Functional controls:** every panel `ⓘ` is a real click/keyboard/touch disclosure, not a hover-only tooltip; **Ask Peer Network** uses the published GitHub Pages peer by default and reports `unknown_outcome` instead of retrying a timed-out call.
 
 All motion is CSS/SVG only (no animation library) and collapses under `prefers-reduced-motion: reduce`.
 
