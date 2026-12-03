@@ -2,7 +2,20 @@
 
 # Dalangs-QueryPlan
 
-<p align="center"><img src="assets/svg/logo.svg" alt="Dalangs QueryPlan logo" width="76" height="76" /></p>
+<p align="center"><img src="assets/svg/logo.svg" alt="Dalangs QueryPlan logo" width="180" height="180" /></p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/Go-1.26-00ADD8?logo=go&logoColor=white" alt="Go 1.26" />
+  <img src="https://img.shields.io/badge/WebAssembly-js%2Fwasm%20%C2%B7%204.16%20MB-654FF0?logo=webassembly&logoColor=white" alt="Go WebAssembly" />
+  <img src="https://img.shields.io/badge/Goroutines-cooperative%20%2F%20Wasm-00ADD8" alt="Go goroutines in Wasm" />
+  <img src="https://img.shields.io/badge/SvelteKit-3.4%20%C2%B7%20Svelte%205.59-FF3E00?logo=svelte&logoColor=white" alt="SvelteKit and Svelte" />
+  <img src="https://img.shields.io/badge/JS%20runtime-ES%20modules%20%2B%20Worker-F7DF1E?logo=javascript&logoColor=black" alt="JavaScript runtime" />
+  <img src="https://img.shields.io/badge/Node-24-339933?logo=node.js&logoColor=white" alt="Node 24" />
+  <img src="https://img.shields.io/badge/AWS%20Lambda-provided.al2023%20%C2%B7%20x86__64-FF9900?logo=awslambda&logoColor=white" alt="AWS Lambda" />
+  <img src="https://img.shields.io/badge/Profile-0.3%20Agentic%20Web-0F766E" alt="Profile 0.3" />
+  <img src="https://img.shields.io/badge/Transport-SSE%20streaming-0F766E" alt="SSE streaming" />
+  <img src="https://img.shields.io/badge/License-Apache%202.0-0F766E" alt="Apache 2.0" />
+</p>
 
 A browser-native SQL execution plan optimizer with a deterministic Go/WebAssembly cost model and a three-agent orchestration runtime, built against the Worldwide Agentic Web MVP (Profile 0.3) specification.
 

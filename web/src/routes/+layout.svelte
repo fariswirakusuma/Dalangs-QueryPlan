@@ -16,6 +16,57 @@
 <style>
 	@import "tailwindcss";
 
+	/* Self-hosted, CSP-safe: default-src 'self' covers same-origin fonts. */
+	@font-face {
+		font-family: 'Inter';
+		font-style: normal;
+		font-weight: 400;
+		font-display: swap;
+		src: url('/fonts/inter-400.woff2') format('woff2');
+	}
+	@font-face {
+		font-family: 'Inter';
+		font-style: normal;
+		font-weight: 500;
+		font-display: swap;
+		src: url('/fonts/inter-500.woff2') format('woff2');
+	}
+	@font-face {
+		font-family: 'Inter';
+		font-style: normal;
+		font-weight: 600;
+		font-display: swap;
+		src: url('/fonts/inter-600.woff2') format('woff2');
+	}
+	@font-face {
+		font-family: 'Inter';
+		font-style: normal;
+		font-weight: 700;
+		font-display: swap;
+		src: url('/fonts/inter-700.woff2') format('woff2');
+	}
+	@font-face {
+		font-family: 'JetBrains Mono';
+		font-style: normal;
+		font-weight: 400;
+		font-display: swap;
+		src: url('/fonts/jetbrains-mono-400.woff2') format('woff2');
+	}
+	@font-face {
+		font-family: 'JetBrains Mono';
+		font-style: normal;
+		font-weight: 500;
+		font-display: swap;
+		src: url('/fonts/jetbrains-mono-500.woff2') format('woff2');
+	}
+	@font-face {
+		font-family: 'JetBrains Mono';
+		font-style: normal;
+		font-weight: 600;
+		font-display: swap;
+		src: url('/fonts/jetbrains-mono-600.woff2') format('woff2');
+	}
+
 	:global(:root) {
 		--bg-canvas: #F1F5F9;
 		--bg-surface: #FFFFFF;
@@ -39,8 +90,8 @@
 		--warn: #B45309;
 		--info: #0369A1;
 
-		--mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
-		--sans: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+		--mono: 'JetBrains Mono', 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+		--sans: 'Inter', 'IBM Plex Sans', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
 
 		--ease-tactile: cubic-bezier(0.2, 0, 0, 1);
 		--ease-out-soft: cubic-bezier(0.16, 1, 0.3, 1);
@@ -88,6 +139,13 @@
 	:global(pre),
 	:global(kbd) {
 		font-family: var(--mono);
+		font-variant-numeric: tabular-nums;
+	}
+	:global(.font-mono) {
+		font-family: var(--mono) !important;
+	}
+	:global(.tag.model) {
+		font-family: var(--mono) !important;
 		font-variant-numeric: tabular-nums;
 	}
 
