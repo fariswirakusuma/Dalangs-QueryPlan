@@ -141,7 +141,7 @@ Static Application Security Testing runs on every push and pull request through 
 - Code scanning results: <https://github.com/fariswirakusuma/Dalangs-QueryPlan/security/code-scanning>
 - CodeQL workflow runs: <https://github.com/fariswirakusuma/Dalangs-QueryPlan/actions/workflows/github-code-scanning/codeql>
 
-The latest analysis (run [`47061459410`](https://github.com/fariswirakusuma/Dalangs-QueryPlan/actions/runs/47061459410)) completed all language jobs with **0 open alerts**. The three initial findings were fixed in code: missing workflow permissions, and the Lambda shim's request-forgery alert (the Function URL path/method now come from a fixed `/api/chat` + `/healthz` allowlist; no user-controlled value can choose the network target). Workflow actions are pinned to full commit SHAs and the workflow declares `permissions: contents: read`.
+The latest analysis (run [`47111353599`](https://github.com/fariswirakusuma/Dalangs-QueryPlan/actions/runs/47111353599)) completed all language jobs with **0 open alerts**. The three initial findings were fixed in code: missing workflow permissions, and the Lambda shim's request-forgery alert (the Function URL path/method now come from a fixed `/api/chat` + `/healthz` allowlist; no user-controlled value can choose the network target). Workflow actions are pinned to full commit SHAs and the workflow declares `permissions: contents: read`.
 
 ## Development
 
