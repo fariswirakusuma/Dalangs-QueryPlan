@@ -1,0 +1,25 @@
+# Non-secret SAM deploy defaults for the Dalangs proxy.
+#
+# The upstream credential is supplied at deploy time and never written here:
+#   export UPSTREAM_KEY="$(docker inspect deploy-proxy-1 \
+#     --format '{{range .Config.Env}}{{println .}}{{end}}' \
+#     | sed -n 's/^UPSTREAM_KEY=//p')"
+#
+# Then:
+#   sam deploy --config-file deploy/samconfig.toml \
+#     --image-repositories ProxyFunction=<ecr-repo> \
+#     --parameter-overrides "ImageUri=<ecr-repo>:latest \
+#       AllowedOrigins=https://dalangs-queryplan-agentic.vercel.app \
+#       UpstreamUrl=https://openrouter.ai/api/v1/chat/completions \
+#       UpstreamModel=openrouter/free UpstreamKey=$UPSTREAM_KEY \
+#       FreeOnly=true RateLimitRpm=30"
+#
+# Never omit UpstreamKey on an update: the template default is empty, which
+# would clear the deployed function's key and make /api/chat answer 503.
+version = 0.1
+
+[default.deploy.parameters]
+stack_name = "dalangs-queryplan-proxy"
+region = "us-east-1"
+capabilities = "CAPABILITY_IAM"
+resolve_s3 = true
