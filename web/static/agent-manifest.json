@@ -6,7 +6,7 @@
     "display_name": "Dalangs QueryPlan",
     "description": "Browser-native multi-agent SQL execution plan optimizer with a deterministic Go Wasm cost model.",
     "front_agent": "query_orchestrator",
-    "origin": "https://dalangs-queryplan-agentic.vercel.app",
+    "origin": "https://dalangs-query-plan.vercel.app",
     "manifest_url": "/agent-manifest.json",
     "network_definition": "/dalangs_network.json"
   },

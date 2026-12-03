@@ -6,7 +6,7 @@
     "display_name": "DBA Policy Peer (same-origin demo fallback)",
     "description": "Read-only policy opinion for an execution plan. Served from the same origin only when the cross-origin peer host is unreachable, so the consent and sly_data flow stay demonstrable offline.",
     "front_agent": "dba_policy_peer",
-    "origin": "https://dalangs-queryplan-agentic.vercel.app",
+    "origin": "https://dalangs-query-plan.vercel.app",
     "manifest_url": "/peers/dba-policy/agent-manifest.json",
     "network_definition": "network.json"
   },

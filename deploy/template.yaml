@@ -12,7 +12,7 @@ Parameters:
     Description: ECR image built from deploy/Dockerfile.lambda.
   AllowedOrigins:
     Type: CommaDelimitedList
-    Default: https://dalangs-queryplan-agentic.vercel.app
+    Default: https://dalangs-query-plan.vercel.app
     Description: >
       Exact browser origins. The proxy rejects wildcards at boot, so this list
       must name each origin.
