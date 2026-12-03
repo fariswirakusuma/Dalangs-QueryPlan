@@ -108,7 +108,9 @@ func TestCheckCatchesContractDrift(t *testing.T) {
 			actions[0].(map[string]any)["artifact"] = "/other.wasm"
 		},
 		"peers": func(doc map[string]any) {
-			doc["peers"] = []any{}
+			// The published manifest advertises no peer, so add one to make the
+			// manifest disagree with the (still empty) network list.
+			doc["peers"] = []any{map[string]any{"id": "ghost"}}
 		},
 	}
 
