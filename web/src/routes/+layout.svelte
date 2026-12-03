@@ -96,8 +96,8 @@
 		--ease-tactile: cubic-bezier(0.2, 0, 0, 1);
 		--ease-out-soft: cubic-bezier(0.16, 1, 0.3, 1);
 
-		--shadow-panel: 0 1px 3px rgba(15, 23, 42, 0.06);
-		--shadow-raised: 0 4px 12px rgba(15, 23, 42, 0.08);
+		--shadow-panel: 0 1px 2px rgba(15, 23, 42, 0.05), 0 8px 24px -18px rgba(15, 23, 42, 0.35);
+		--shadow-raised: 0 2px 4px rgba(15, 23, 42, 0.06), 0 18px 42px -24px rgba(15, 23, 42, 0.42);
 
 		color-scheme: light;
 	}
@@ -115,7 +115,11 @@
 
 	:global(body) {
 		min-height: 100dvh;
-		background: var(--bg-canvas);
+		background:
+			radial-gradient(1100px 520px at 12% -8%, rgba(148, 163, 184, 0.24), transparent 62%),
+			radial-gradient(900px 480px at 100% 0%, rgba(15, 118, 110, 0.08), transparent 55%),
+			var(--bg-canvas);
+		background-attachment: fixed;
 		color: var(--text-primary);
 		font-family: var(--sans);
 		font-size: 14px;
@@ -257,10 +261,19 @@
 		color: #0F172A;
 	}
 	:global(.panel) {
-		background: #FFFFFF !important;
+		background: linear-gradient(180deg, #FFFFFF 0%, #FCFDFE 100%) !important;
 		border-color: #CBD5E1 !important;
 		border-radius: 6px !important;
 		box-shadow: var(--shadow-panel) !important;
+		transition:
+			box-shadow 180ms var(--ease-out-soft),
+			border-color 180ms var(--ease-out-soft);
+	}
+	@media (hover: hover) {
+		:global(.panel:hover) {
+			border-color: #94A3B8 !important;
+			box-shadow: var(--shadow-raised) !important;
+		}
 	}
 	:global(.panel-head) {
 		margin: -1rem -1.1rem 0.85rem !important;

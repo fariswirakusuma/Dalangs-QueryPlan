@@ -238,6 +238,13 @@
 		background: var(--bg-surface);
 		padding: 1.25rem;
 		box-shadow: 0 18px 48px rgba(17, 24, 39, 0.18);
+		animation: mcp-enter 180ms var(--ease-out-soft);
+	}
+	@keyframes mcp-enter {
+		from {
+			opacity: 0.6;
+			transform: translateY(4px) scale(0.99);
+		}
 	}
 	.kind {
 		display: inline-flex;
@@ -321,5 +328,8 @@
 		.backdrop { place-items: start center; padding: 0.5rem; }
 		.modal { max-height: calc(100dvh - 1rem); padding: 1rem 0.85rem; }
 		.row { grid-template-columns: 1fr; }
+	}
+	@media (prefers-reduced-motion: reduce) {
+		.modal { animation: none; }
 	}
 </style>

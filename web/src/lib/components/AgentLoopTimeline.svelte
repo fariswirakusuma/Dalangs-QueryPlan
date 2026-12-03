@@ -81,6 +81,27 @@
 		font-size: 12px;
 		line-height: 1.5;
 	}
+	.live::after {
+		content: '';
+		display: inline-block;
+		width: 5px;
+		height: 11px;
+		margin-left: 5px;
+		border-radius: 1px;
+		background: var(--accent);
+		vertical-align: -1px;
+		animation: blink 1s steps(2, start) infinite;
+	}
+	@keyframes blink {
+		50% {
+			opacity: 0;
+		}
+	}
+	@media (prefers-reduced-motion: reduce) {
+		.live::after {
+			animation: none;
+		}
+	}
 	.llm-error {
 		margin: 0 0 0.6rem;
 		border: 1px solid #f59e0b;

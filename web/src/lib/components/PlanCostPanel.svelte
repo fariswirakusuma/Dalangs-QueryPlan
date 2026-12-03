@@ -155,13 +155,24 @@
 	}
 	.fill {
 		height: 100%;
+		transform-origin: left center;
 		transition: width 280ms cubic-bezier(0.16, 1, 0.3, 1);
+		animation: grow 620ms var(--ease-out-soft) both;
 	}
 	.fill.before {
-		background: var(--border-strong);
+		background: linear-gradient(90deg, #94a3b8, #cbd5e1);
 	}
 	.fill.after {
-		background: var(--accent);
+		background: linear-gradient(90deg, var(--accent), #14b8a6);
+		box-shadow: 0 0 0 1px rgba(15, 118, 110, 0.08), 0 0 12px rgba(15, 118, 110, 0.18);
+	}
+	@keyframes grow {
+		from {
+			transform: scaleX(0);
+		}
+		to {
+			transform: scaleX(1);
+		}
 	}
 	.muted {
 		color: var(--text-muted);
@@ -197,6 +208,7 @@
 	}
 	@media (prefers-reduced-motion: reduce) {
 		.fill {
+			animation: none;
 			transition: none;
 		}
 	}

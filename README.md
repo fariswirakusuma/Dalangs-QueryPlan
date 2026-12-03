@@ -32,7 +32,19 @@ The cost model runs inside the visitor's browser as a Local Site Action in a Web
 | --- | --- |
 | ![Telemetry & Audit](docs/screenshots/telemetry.png) | ![Inference](docs/screenshots/inference.png) |
 
-Banner source: [`docs/banner.html`](docs/banner.html). Industrial light enterprise theme, captured at 1440 × 900 on Chromium.
+Banner source: [`docs/banner.html`](docs/banner.html). Industrial light enterprise theme, captured on Chromium at 1440 px wide. Figma source: [Dalangs QueryPlan — UI & Motion](https://www.figma.com/design/RFWVJq1T807hHXz4wRbly7).
+
+### Interaction design
+
+The theme stays light and instrument-like, but the engine's activity is visible:
+
+- **Agent loop:** the active agent pill gets a slow shimmer and a pulsing dot; completed agents lock to a green check; the arrow to the next agent pulses while streaming.
+- **Streaming status:** the live line carries a blinking terminal cursor; completed trace cards rise in with a 200 ms transform/opacity transition and a teal left edge for LLM steps.
+- **Plan cost:** before/after bars grow from zero with `scaleX`, then transition width when a new plan is computed; the cheaper bar carries a soft teal glow.
+- **Plan tree:** connector edges flow with a dashed offset, the bottleneck node pulses amber, and hovering a node raises it with a teal stroke and shadow.
+- **Chrome:** the active tab underline scales in, the header has a navy gradient and a live inference dot, and panels lift on hover with a deeper elevation shadow.
+
+All motion is CSS/SVG only (no animation library) and collapses under `prefers-reduced-motion: reduce`.
 
 ## Runtime & versions
 

@@ -97,6 +97,9 @@
 	</button>
 	<span class="shortcut-hint">Ctrl + Enter runs Compute</span>
 </div>
+{#if running}
+	<div class="run-progress" role="progressbar" aria-label="Agent run in progress"><span></span></div>
+{/if}
 
 <div class="peer-input-row">
 	<label for="peer-url">Peer network URL (optional cross-origin manifest/base)</label>
@@ -249,7 +252,38 @@
 		cursor: pointer;
 		transition:
 			background-color 0.15s ease,
-			color 0.15s ease;
+			color 0.15s ease,
+			border-color 0.15s ease,
+			box-shadow 0.15s ease,
+			transform 0.15s var(--ease-out-soft);
+	}
+	.action-row button:hover:not(:disabled) {
+		transform: translateY(-1px);
+	}
+	.run-progress {
+		position: relative;
+		height: 3px;
+		margin-top: 0.55rem;
+		overflow: hidden;
+		border-radius: 999px;
+		background: #e2e8f0;
+	}
+	.run-progress span {
+		position: absolute;
+		top: 0;
+		bottom: 0;
+		width: 38%;
+		border-radius: inherit;
+		background: linear-gradient(90deg, transparent, #0f766e, #14b8a6, transparent);
+		animation: run-sweep 1.25s ease-in-out infinite;
+	}
+	@keyframes run-sweep {
+		from {
+			left: -40%;
+		}
+		to {
+			left: 100%;
+		}
 	}
 
 	.action-row button:disabled {
@@ -283,6 +317,7 @@
 	.btn-agentic:hover:not(:disabled) {
 		background-color: #0F766E;
 		border-color: #0F766E;
+		box-shadow: 0 8px 18px -8px rgba(15, 118, 110, 0.65);
 	}
 
 	.tag.key-guard {

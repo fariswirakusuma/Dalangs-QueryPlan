@@ -35,6 +35,9 @@
 			<span class="stack">
 				<span class="name">
 					{agent}
+					{#if status[agent] === 'done'}
+						<span class="check" aria-hidden="true">✓</span>
+					{/if}
 					{#if seconds !== null}
 						<span class="elapsed">{formatDuration(seconds * 1000)}</span>
 					{/if}
@@ -76,9 +79,11 @@
 	}
 
 	.name {
+		position: relative;
 		display: inline-flex;
 		align-items: center;
 		gap: 0.35rem;
+		overflow: hidden;
 		border: 1px solid var(--border-crisp);
 		border-radius: 999px;
 		background: var(--bg-surface);
@@ -87,9 +92,10 @@
 		font-family: var(--mono);
 		font-size: 11px;
 		transition:
-			color 120ms ease,
-			border-color 120ms ease,
-			background-color 120ms ease;
+			color 160ms ease,
+			border-color 160ms ease,
+			background-color 160ms ease,
+			transform 160ms var(--ease-out-soft);
 	}
 
 	.model {
@@ -125,7 +131,14 @@
 		font-variant-numeric: tabular-nums;
 	}
 
-	/* Active: pulse the dot, tint the pill. Never a jump. */
+	.check {
+		color: var(--ok);
+		font-size: 10px;
+		font-weight: 700;
+		animation: check-in 220ms var(--ease-out-soft) both;
+	}
+
+	/* Active: pulse the dot, sweep a soft shimmer through the pill. */
 	.node[data-status='active'] .dot {
 		background: var(--accent);
 		animation: pulse 1.2s ease-in-out infinite;
@@ -133,8 +146,17 @@
 
 	.node[data-status='active'] .name {
 		border-color: var(--accent);
-		background: var(--accent-soft);
+		background:
+			linear-gradient(100deg, transparent 20%, rgba(255, 255, 255, 0.75) 48%, transparent 76%),
+			var(--accent-soft);
+		background-size: 220% 100%;
 		color: var(--accent-hover);
+		animation: shimmer 1.7s linear infinite;
+	}
+
+	.node[data-status='active'] .edge {
+		color: var(--accent);
+		animation: edge-flow 900ms ease-in-out infinite;
 	}
 
 	/* Locked states: colour is the result, not decoration. */
@@ -166,8 +188,43 @@
 		}
 	}
 
+	@keyframes shimmer {
+		from {
+			background-position: 180% 0;
+		}
+		to {
+			background-position: -80% 0;
+		}
+	}
+
+	@keyframes edge-flow {
+		0%,
+		100% {
+			opacity: 0.35;
+			transform: translateX(0);
+		}
+		50% {
+			opacity: 1;
+			transform: translateX(2px);
+		}
+	}
+
+	@keyframes check-in {
+		from {
+			opacity: 0;
+			transform: scale(0.5);
+		}
+		to {
+			opacity: 1;
+			transform: scale(1);
+		}
+	}
+
 	@media (prefers-reduced-motion: reduce) {
-		.node[data-status='active'] .dot {
+		.node[data-status='active'] .dot,
+		.node[data-status='active'] .name,
+		.node[data-status='active'] .edge,
+		.check {
 			animation: none;
 		}
 	}

@@ -72,7 +72,7 @@
 		{#each trace as step, i (step.agent + ':' + step.depth + ':' + i)}
 			{@const items = bullets(step)}
 			{@const trail = reasoning(step)}
-			<li class="step-card">
+			<li class="step-card" class:llm={step.mode === 'inference'}>
 				<div class="top-row">
 					<span class="agent">{step.agent}</span>
 					<span class="badges">
@@ -143,8 +143,30 @@
 		gap: 0.5rem;
 		padding: 0.875rem 1rem;
 		border: 1px solid var(--border-crisp);
+		border-left: 3px solid var(--border-strong);
 		border-radius: 8px;
 		background: var(--bg-surface);
+		animation: step-in 200ms var(--ease-out-soft) both;
+	}
+	.step-card.llm {
+		border-left-color: var(--accent);
+	}
+
+	@keyframes step-in {
+		from {
+			opacity: 0;
+			transform: translateY(6px);
+		}
+		to {
+			opacity: 1;
+			transform: translateY(0);
+		}
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		.step-card {
+			animation: none;
+		}
 	}
 
 	.top-row {

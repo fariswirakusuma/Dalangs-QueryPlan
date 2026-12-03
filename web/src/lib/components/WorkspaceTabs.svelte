@@ -41,6 +41,7 @@
 		-webkit-overflow-scrolling: touch;
 	}
 	.tabs button {
+		position: relative;
 		border: 0;
 		border-bottom: 2px solid transparent;
 		border-radius: 0;
@@ -53,12 +54,29 @@
 		text-transform: uppercase;
 		white-space: nowrap;
 		flex: 0 0 auto;
+		transition:
+			color 160ms ease,
+			background-color 160ms ease;
+	}
+	.tabs button::after {
+		content: '';
+		position: absolute;
+		right: 0.85rem;
+		bottom: -1px;
+		left: 0.85rem;
+		height: 2px;
+		background: linear-gradient(90deg, #0f766e, #14b8a6);
+		transform: scaleX(0);
+		transform-origin: left center;
+		transition: transform 180ms var(--ease-out-soft);
+	}
+	.tabs button.active::after {
+		transform: scaleX(1);
 	}
 	.tabs button:hover:not(.active) {
 		color: #0F172A;
 	}
 	.tabs button.active {
-		border-bottom-color: #0F766E;
 		color: #0F766E;
 		font-weight: 600;
 	}

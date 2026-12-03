@@ -103,7 +103,7 @@
 			<line x1={e.x1} y1={e.y1} x2={e.x2} y2={e.y2} class="edge" />
 		{/each}
 		{#each nodes as n}
-			<g transform={`translate(${n.x},${n.y})`}>
+			<g class="node-group" transform={`translate(${n.x},${n.y})`}>
 				<title>{nodeMeta(n.node)} — {nodeStats(n.node)}</title>
 				{#if tone === 'baseline'}
 					<rect width={n.w} height={n.h} rx="6" class="node-box" class:bottleneck={n.node.isBottleneck} />
@@ -162,21 +162,54 @@
 		height: auto;
 	}
 	.edge {
-		stroke: #0F766E;
+		stroke: #0f766e;
 		stroke-width: 1.5;
+		stroke-dasharray: 4 4;
+		animation: flow 1.8s linear infinite;
+	}
+	.node-group {
+		cursor: default;
 	}
 	.node-box {
-		fill: #FFFFFF;
-		stroke: #CBD5E1;
+		fill: #ffffff;
+		stroke: #cbd5e1;
 		stroke-width: 1.2;
+		transition:
+			fill 160ms ease,
+			stroke 160ms ease,
+			stroke-width 160ms ease,
+			filter 160ms ease;
+	}
+	.node-group:hover .node-box {
+		stroke: var(--accent);
+		stroke-width: 2;
+		filter: drop-shadow(0 4px 10px rgba(15, 118, 110, 0.18));
 	}
 	.node-box.bottleneck {
-		fill: #FFFBEB;
-		stroke: #F59E0B;
+		fill: #fffbeb;
+		stroke: #f59e0b;
+		animation: bottleneck 2.2s ease-in-out infinite;
 	}
 	.node-box.projected.optimized {
-		fill: #ECFDF5;
-		stroke: #0F766E;
+		fill: #ecfdf5;
+		stroke: #0f766e;
+	}
+	@keyframes flow {
+		to {
+			stroke-dashoffset: -16;
+		}
+	}
+	@keyframes bottleneck {
+		50% {
+			stroke-width: 2.4;
+			filter: drop-shadow(0 0 6px rgba(245, 158, 11, 0.35));
+		}
+	}
+	@media (prefers-reduced-motion: reduce) {
+		.edge,
+		.node-box.bottleneck {
+			animation: none;
+		}
 	}
 	.node-op {
 		font: 600 12px var(--mono, ui-monospace, monospace);

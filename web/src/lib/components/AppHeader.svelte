@@ -16,7 +16,7 @@
 	} = $props();
 </script>
 
-<header class="w-full bg-[#0F172A] text-[#F8FAFC] border-b border-[#1E293B]">
+<header class="w-full text-[#F8FAFC] border-b border-[#1E293B]">
 	<div class="shell header-inner h-14 flex items-center justify-between">
 		<div class="flex items-center gap-3">
 			<DalangsLogo />
@@ -40,8 +40,9 @@
 				{status === 'ready' ? 'network validated' : status}
 			</span>
 			<span
-				class="runtime-badge inline-flex items-center rounded-full border border-[#334155] bg-[#1E293B] px-2.5 py-0.5 text-xs font-mono text-[#E2E8F0]"
+				class="runtime-badge inline-flex items-center gap-1.5 rounded-full border border-[#334155] bg-[#1E293B] px-2.5 py-0.5 text-xs font-mono text-[#E2E8F0]"
 			>
+				<span class="runtime-dot" class:on={runtimeLabel.startsWith('inference')} aria-hidden="true"></span>
 				{runtimeLabel}
 			</span>
 			<button class="header-btn" onclick={onOpenSettings}>Inference</button>
@@ -59,11 +60,33 @@
 <style>
 	/* Fluid industrial container: full width up to 1440px with thin,
 	   proportional side gutters. No Bootstrap, no fixed 12-column grid. */
+	header {
+		background:
+			linear-gradient(105deg, #0b1220 0%, #0f172a 46%, #122033 100%);
+		box-shadow: 0 1px 0 rgba(148, 163, 184, 0.12), 0 8px 24px -20px rgba(0, 0, 0, 0.8);
+	}
 	.shell {
 		width: 100%;
 		max-width: 1440px;
 		margin-inline: auto;
 		padding-inline: clamp(0.75rem, 2vw, 1.5rem);
+	}
+	.runtime-dot {
+		width: 6px;
+		height: 6px;
+		border-radius: 50%;
+		background: #64748b;
+		transition: background-color 160ms ease, box-shadow 160ms ease;
+	}
+	.runtime-dot.on {
+		background: #34d399;
+		box-shadow: 0 0 0 3px rgba(52, 211, 153, 0.16);
+		animation: runtime-pulse 1.8s ease-in-out infinite;
+	}
+	@keyframes runtime-pulse {
+		50% {
+			opacity: 0.55;
+		}
 	}
 	.header-btn {
 		display: inline-flex;
