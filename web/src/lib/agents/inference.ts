@@ -7,6 +7,7 @@
 // never enters a message, a log line, or telemetry.
 
 import type { JsonSchema } from '#lib/types/agent';
+import { parseJsonLoose } from './jsonRepair';
 
 export interface ToolCall {
 	id: string;
@@ -368,25 +369,10 @@ async function streamChatOnce(
 }
 
 /** Extracts the first JSON object or array from a model answer. */
-export function parseJsonAnswer(text: string): unknown {
-	const trimmed = text.trim();
-	if (trimmed === '') return null;
-	const fenced = trimmed.match(/```(?:json)?\s*\n([\s\S]*?)```/);
-	const candidate = fenced ? fenced[1] : trimmed;
+export function parseJsonAnswer(text: string): unknown | null {
 	try {
-		return JSON.parse(candidate);
+		return parseJsonLoose(text);
 	} catch {
-		// fall through to bracket extraction
+		return null;
 	}
-	const start = candidate.search(/[[{]/);
-	if (start < 0) return null;
-	for (let end = candidate.length; end > start; end--) {
-		const slice = candidate.slice(start, end);
-		try {
-			return JSON.parse(slice);
-		} catch {
-			continue;
-		}
-	}
-	return null;
 }

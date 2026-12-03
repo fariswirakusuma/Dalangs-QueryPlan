@@ -406,8 +406,15 @@ describe('parseToolArguments', () => {
 		expect(parseToolArguments('```\n{"b":2}\n```')).toEqual({ b: 2 });
 	});
 
-	it('still fails closed on non-JSON', () => {
+	it('unwraps double-encoded tool arguments', () => {
+		const once = JSON.stringify({ sql: 'SELECT 1' });
+		expect(parseToolArguments(JSON.stringify(once))).toEqual({ sql: 'SELECT 1' });
+		expect(parseToolArguments(JSON.stringify(JSON.stringify(once)))).toEqual({ sql: 'SELECT 1' });
+	});
+
+	it('still fails closed on non-JSON and non-objects', () => {
 		expect(() => parseToolArguments('not json at all')).toThrow(/valid JSON/);
+		expect(() => parseToolArguments('[1,2]')).toThrow(/JSON object/);
 	});
 });
 

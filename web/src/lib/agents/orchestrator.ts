@@ -26,6 +26,7 @@ import {
 	type StreamResult,
 	type ToolCall
 } from './inference';
+import { parseJsonLoose } from './jsonRepair';
 import type { ConsentGate } from './consentGuard';
 import { SlyData } from './slydataGuard';
 import { composeSummary, detectBottleneck, projectIndexes } from './wasmVerifierTool';
@@ -801,18 +802,16 @@ function parseArguments(raw: string): Record<string, unknown> {
  * runs afterwards, so a wrong structure fails closed.
  */
 export function parseToolArguments(raw: string): Record<string, unknown> {
-	let text = raw.trim();
-	text = text.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
-	const start = text.indexOf('{');
-	const end = text.lastIndexOf('}');
-	if (start >= 0 && end > start) text = text.slice(start, end + 1);
-	text = text.replace(/,(\s*[}\]])/g, '$1');
+	let parsed: unknown;
 	try {
-		const parsed = JSON.parse(text || '{}');
-		return typeof parsed === 'object' && parsed !== null ? (parsed as Record<string, unknown>) : {};
+		parsed = parseJsonLoose(raw);
 	} catch {
 		throw new Error('tool arguments were not valid JSON');
 	}
+	if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+		throw new Error('tool arguments must be a JSON object');
+	}
+	return parsed as Record<string, unknown>;
 }
 
 /** The exact provider failure, as the AGENT LOOP panel must show it. */
