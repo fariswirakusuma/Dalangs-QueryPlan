@@ -110,7 +110,9 @@
 {#if mcpOpen}
 	<McpDialog
 		declaredServers={session.declaredMcpServers}
+		servers={session.mcpServers}
 		note={session.mcpNote}
+		result={session.mcpResult}
 		busy={mcpBusy}
 		onAllow={async (url) => {
 			mcpBusy = true;
@@ -122,6 +124,14 @@
 		}}
 		onDeny={(url) => {
 			session.denyMcpDiscovery(url);
+		}}
+		onCall={async (server, tool, args) => {
+			mcpBusy = true;
+			try {
+				await session.callMcpTool(server, tool, args);
+			} finally {
+				mcpBusy = false;
+			}
 		}}
 		onClose={() => (mcpOpen = false)}
 	/>

@@ -1,11 +1,15 @@
-// Explicit consent gate for the three boundaries the profile requires:
-// MCP discovery, loading a cross-origin peer network, and any write action.
-// There is no "remember my choice": every boundary asks again, and a write
-// dialog shows the target and the exact arguments before it can execute.
+// Explicit consent gate for the boundaries the profile requires: MCP discovery,
+// MCP tool calls, loading a cross-origin peer network, and any write action.
+// There is no "remember my choice": every boundary asks again, and an MCP or
+// write dialog shows the target and the exact arguments before it can execute.
 
 import type { MetricsSink } from '#lib/types/telemetry';
 
-export type ConsentKind = 'mcp_discovery' | 'peer_network_load' | 'write_local_site_action';
+export type ConsentKind =
+	| 'mcp_discovery'
+	| 'mcp_tool_call'
+	| 'peer_network_load'
+	| 'write_local_site_action';
 export type ConsentDecision = 'granted' | 'denied';
 
 export interface ConsentRequest {

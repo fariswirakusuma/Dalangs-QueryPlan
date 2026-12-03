@@ -73,7 +73,7 @@ The published manifest intentionally advertises **no default cross-origin peer**
 
 ### MCP scope
 
-The MCP dialog performs third-party **discovery and consent** (JSON-RPC `initialize`). Grounded tool execution in this build is the registered local site action `run_cost_model`; MCP `tools/call` is not invoked. Profile 0.3's MVP check accepts a registered local site action as the grounded capability.
+The MCP dialog supports **multiple third-party servers** in one tab. Discovery performs JSON-RPC `initialize`, `notifications/initialized`, and paginated `tools/list`; each tool is then callable with `tools/call`. A call shows the destination, tool, and exact JSON arguments and waits for explicit consent; requests are credential-less, size/time bounded, and a dispatched call that times out is reported as `unknown_outcome` without retry. OAuth-protected servers fail closed because this build does not acquire MCP credentials. MCP tools are invoked manually from the dialog; the agent loop still grounds its cost reasoning in the local site action `run_cost_model`.
 
 ## Repository layout
 
@@ -128,7 +128,7 @@ BYOK ships provider presets for **OpenRouter** (the default), **OpenAI**, **Groq
 ## Security properties
 
 - **Origin allowlist.** The proxy rejects unlisted origins with `403` before rate limiting or any upstream call. Wildcards are rejected at boot.
-- **Consent.** MCP discovery, cross-origin peer loading, and write actions each require an explicit decision. The dialog displays the target origin and the arguments.
+- **Consent.** MCP discovery, every MCP tool call, cross-origin peer loading, and write actions each require an explicit decision. The dialog displays the target origin, tool, and arguments.
 - **`sly_data`.** Private context is deny-by-default at the peer boundary. `web/src/lib/agent/slydata.ts` rejects undeclared fields and credential-shaped names or values.
 - **BYOK credentials.** A visitor key is held in tab memory, sent only to the visitor's endpoint, excluded from `sly_data`, telemetry, and storage, and cleared on unload. The default proxy route never receives it.
 - **Outcome reporting.** A peer call that was dispatched and then timed out is reported as `unknown_outcome` and is not retried automatically.
@@ -236,6 +236,6 @@ CI runs two jobs: `verify` (Go, contracts, web tests, type check, static build) 
 - Index recommendations cover single-column indexes. Composite indexes are not modelled.
 - `LEFT JOIN` and `RIGHT JOIN` parse, but are costed as inner joins.
 - The manifest advertises no default cross-origin peer. The same-origin `/peers/dba-policy/` bundle is a demo fallback; enter a real second-origin URL (or the local `peer_site.cjs`) in **Peer network URL** and approve consent.
-- MCP has a consent gate and a declared-server list. There is no MCP client implementation.
+- MCP supports multiple servers, `tools/list`, and `tools/call` from the dialog. OAuth-protected MCP servers fail closed, and the agent loop does not auto-select MCP tools; those calls are visitor-initiated.
 - The inference path is verified against a stub router and against a provider error response. No successful call to a commercial provider is part of the test suite.
 - Catalog state is not persisted across reloads.

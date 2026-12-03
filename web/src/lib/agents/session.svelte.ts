@@ -21,8 +21,9 @@ import { AgentRuntime, type ActionClient, type PeerResult, type RunResult } from
 import { composeSummary, detectBottleneck, projectIndexes } from './wasmVerifierTool';
 import { toRunError, type RunError } from './errors';
 import { exampleQuery } from './examples';
+import { McpClient, type McpServer } from './mcpClient';
 import { validateMcpUrl } from './peerUrl';
-import { validateContractSet } from './validator';
+import { validateAgainst, validateContractSet } from './validator';
 
 export type SessionStatus = 'loading' | 'ready' | 'error';
 
@@ -56,6 +57,16 @@ export class PlaygroundSession {
 	peerUrl = $state('');
 	peerResult = $state<PeerResult | null>(null);
 	mcpNote = $state('');
+	/** Discovered MCP servers, keyed by URL; multiple servers coexist. */
+	mcpServers = $state<McpServer[]>([]);
+	mcpResult = $state<{
+		server: string;
+		tool: string;
+		outcome: string;
+		text?: string;
+		isError?: boolean;
+		detail?: string;
+	} | null>(null);
 
 	/** Per-agent pipeline state for the progress indicator. */
 	agentStatus = $state<Record<string, 'active' | 'done' | 'failed'>>({});
@@ -69,6 +80,7 @@ export class PlaygroundSession {
 	#consent?: ConsentGate;
 	#runtime?: AgentRuntime;
 	#computeController: AbortController | null = null;
+	#mcp = new McpClient();
 	#mcpOpenedAt = 0;
 
 	// --- state owned by the stores, re-exposed for the page -------------------
@@ -480,7 +492,6 @@ export class PlaygroundSession {
 	}
 
 	async approveMcpDiscovery(rawUrl: string): Promise<void> {
-		if (!this.#runtime) return;
 		let target: string;
 		try {
 			target = validateMcpUrl(rawUrl);
@@ -494,13 +505,72 @@ export class PlaygroundSession {
 		}
 
 		this.#recordConsent('mcp_discovery', target, 'granted');
+		this.mcpNote = 'Discovering tools…';
 		try {
-			this.mcpNote = await this.#runtime.probeMcpEndpoint(target);
+			const server = await this.#mcp.discover(target);
+			this.mcpServers = [...this.mcpServers.filter((entry) => entry.url !== server.url), server];
+			this.mcpResult = null;
+			const count = server.tools.length;
+			this.mcpNote = `MCP ${server.name ?? target}: ${count} tool${count === 1 ? '' : 's'} discovered.`;
 		} catch (error) {
 			this.mcpNote = `Fail-closed: ${error instanceof Error ? error.message : String(error)}`;
 		} finally {
 			this.#refreshMetrics();
 		}
+	}
+
+	/**
+	 * Executes one MCP tool after validating its schema and asking the visitor.
+	 * The consent dialog shows the destination and the exact arguments; a
+	 * denied call never reaches the network.
+	 */
+	async callMcpTool(serverUrl: string, toolName: string, args: unknown): Promise<void> {
+		const server = this.mcpServers.find((entry) => entry.url === serverUrl);
+		const tool = server?.tools.find((entry) => entry.name === toolName);
+		if (!server || !tool) {
+			this.mcpResult = {
+				server: serverUrl,
+				tool: toolName,
+				outcome: 'refused',
+				detail: 'server or tool is no longer available'
+			};
+			return;
+		}
+		const problems = validateAgainst(tool.inputSchema, args);
+		if (problems.length > 0) {
+			this.mcpResult = {
+				server: server.url,
+				tool: tool.name,
+				outcome: 'refused',
+				detail: `arguments rejected: ${problems.join('; ')}`
+			};
+			return;
+		}
+		if (!this.#consent) {
+			this.mcpResult = { server: server.url, tool: tool.name, outcome: 'refused', detail: 'consent gate unavailable' };
+			return;
+		}
+		const decision = await this.#consent.request({
+			kind: 'mcp_tool_call',
+			title: `Call MCP tool "${tool.name}"?`,
+			detail:
+				'This sends the arguments below to the third-party MCP server. The response is returned to this tab; no credentials or sly_data are attached.',
+			target: server.url,
+			arguments: args
+		});
+		if (decision === 'denied') {
+			this.mcpResult = { server: server.url, tool: tool.name, outcome: 'refused', detail: 'visitor declined' };
+			this.#refreshMetrics();
+			return;
+		}
+		this.mcpNote = `Calling ${tool.name}…`;
+		const result = await this.#mcp.call(server, tool.name, args);
+		this.mcpResult = { server: server.url, tool: tool.name, ...result };
+		this.mcpNote =
+			result.outcome === 'answered'
+				? `MCP ${tool.name}: ${result.isError ? 'tool reported an error' : 'answered'}.`
+				: `Fail-closed: ${result.detail ?? result.outcome}.`;
+		this.#refreshMetrics();
 	}
 
 	denyMcpDiscovery(rawUrl: string): void {

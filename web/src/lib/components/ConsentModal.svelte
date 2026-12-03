@@ -30,7 +30,9 @@
 	.backdrop {
 		position: fixed;
 		inset: 0;
-		z-index: 50;
+		/* Above the MCP/Settings dialogs: a tool call is initiated from inside
+		   the MCP dialog, so its consent prompt must win the stacking order. */
+		z-index: 60;
 		display: grid;
 		place-items: center;
 		padding: 1rem;

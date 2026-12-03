@@ -51,7 +51,8 @@
   "consent": {
     "mcp_discovery": "explicit",
     "peer_network_load": "explicit",
-    "write_local_site_action": "explicit_with_arguments_shown"
+    "write_local_site_action": "explicit_with_arguments_shown",
+    "mcp_tool_call": "explicit_with_arguments_shown"
   },
   "cors": {
     "access_control_allow_origin": "*",

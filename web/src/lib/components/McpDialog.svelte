@@ -1,24 +1,45 @@
 <script lang="ts">
+	import type { McpServer } from '#lib/agents/mcpClient';
 	import { validateMcpUrl } from '#lib/agents/peerUrl';
 
 	let {
 		declaredServers,
+		servers,
 		note,
+		result,
 		busy = false,
 		onAllow,
 		onDeny,
+		onCall,
 		onClose
 	}: {
 		declaredServers: string[];
+		servers: McpServer[];
 		note: string;
+		result: {
+			server: string;
+			tool: string;
+			outcome: string;
+			text?: string;
+			isError?: boolean;
+			detail?: string;
+		} | null;
 		busy?: boolean;
 		onAllow: (url: string) => void | Promise<void>;
 		onDeny: (url: string) => void;
+		onCall: (server: string, tool: string, args: unknown) => void | Promise<void>;
 		onClose: () => void;
 	} = $props();
 
 	let url = $state('');
 	let localError = $state('');
+	let selectedServer = $state('');
+	let selectedTool = $state('');
+	let argsText = $state('{}');
+
+	const activeServer = $derived(servers.find((server) => server.url === selectedServer) ?? servers[0]);
+	const activeTools = $derived(activeServer?.tools ?? []);
+	const activeTool = $derived(activeTools.find((tool) => tool.name === selectedTool) ?? activeTools[0]);
 
 	function submit(event: SubmitEvent) {
 		event.preventDefault();
@@ -37,19 +58,36 @@
 		localError = '';
 		onDeny(url.trim());
 	}
+
+	function call() {
+		localError = '';
+		if (!activeServer || !activeTool) return;
+		let args: unknown;
+		try {
+			args = argsText.trim() === '' ? {} : JSON.parse(argsText);
+		} catch (error) {
+			localError = `Arguments must be valid JSON: ${error instanceof Error ? error.message : String(error)}`;
+			return;
+		}
+		if (typeof args !== 'object' || args === null || Array.isArray(args)) {
+			localError = 'Arguments must be a JSON object.';
+			return;
+		}
+		void onCall(activeServer.url, activeTool.name, args);
+	}
 </script>
 
 <div class="backdrop">
 	<div class="modal" role="dialog" aria-modal="true" aria-labelledby="mcp-title">
-		<p class="kind">mcp discovery</p>
+		<p class="kind">mcp tools</p>
 		<h2 id="mcp-title">Discover MCP service</h2>
 		<p class="detail">
 			Third-party MCP discovery and calls require explicit consent before any network contact. Invalid
 			endpoints and denied requests fail closed; credentials and private context never leave this tab.
 		</p>
 		<p class="scope">
-			Scope in this build: MCP discovery and consent (JSON-RPC <code>initialize</code>). Grounded tool execution
-			is the registered local site action <code>run_cost_model</code>; MCP <code>tools/call</code> is not invoked.
+			Each server is discovered with JSON-RPC <code>initialize</code> + <code>tools/list</code>. A tool call
+			shows the destination and arguments first, then sends <code>tools/call</code> without credentials.
 		</p>
 
 		<div class="declared">
@@ -71,7 +109,7 @@
 				id="mcp-url"
 				type="url"
 				bind:value={url}
-				placeholder="https://tools.example/mcp"
+				placeholder="https://mcp.deepwiki.com/mcp"
 				autocomplete="off"
 				spellcheck="false"
 			/>
@@ -88,10 +126,93 @@
 				<button type="button" class="ghost" onclick={onClose}>Close</button>
 				<button type="button" class="deny" onclick={deny} disabled={busy}>Deny</button>
 				<button type="submit" class="allow" disabled={busy}>
-					{busy ? 'Discovering…' : 'Allow & discover'}
+					{busy ? 'Working…' : 'Allow & discover'}
 				</button>
 			</div>
 		</form>
+
+		<section class="servers">
+			<p class="label">Discovered servers</p>
+			{#if servers.length === 0}
+				<p class="empty">No server discovered in this tab yet.</p>
+			{:else}
+				<ul class="server-list">
+					{#each servers as server (server.url)}
+						<li>
+							<div>
+								<strong>{server.name ?? 'MCP server'}</strong>
+								<code>{server.url}</code>
+							</div>
+							<span class="count">{server.tools.length} tool{server.tools.length === 1 ? '' : 's'}</span>
+						</li>
+					{/each}
+				</ul>
+
+				{#if activeServer}
+					<div class="call">
+						<div class="row">
+							<div class="field">
+								<label for="mcp-server">Server</label>
+								<select
+									id="mcp-server"
+									value={activeServer.url}
+									onchange={(event) => {
+										selectedServer = event.currentTarget.value;
+										selectedTool = '';
+									}}
+								>
+									{#each servers as server (server.url)}
+										<option value={server.url}>{server.name ?? server.url}</option>
+									{/each}
+								</select>
+							</div>
+							<div class="field">
+								<label for="mcp-tool">Tool</label>
+								<select
+									id="mcp-tool"
+									value={activeTool?.name ?? ''}
+									onchange={(event) => (selectedTool = event.currentTarget.value)}
+									disabled={activeTools.length === 0}
+								>
+									{#each activeTools as tool (tool.name)}
+										<option value={tool.name}>{tool.name}</option>
+									{/each}
+								</select>
+							</div>
+						</div>
+
+						{#if activeTool}
+							{#if activeTool.description}
+								<p class="hint">{activeTool.description}</p>
+							{/if}
+							<div class="field">
+								<label for="mcp-args">Arguments (JSON)</label>
+								<textarea id="mcp-args" rows="4" bind:value={argsText} spellcheck="false"></textarea>
+							</div>
+							<details class="schema">
+								<summary>Input schema</summary>
+								<pre>{JSON.stringify(activeTool.inputSchema, null, 2)}</pre>
+							</details>
+							<button type="button" class="allow" onclick={call} disabled={busy}>
+								{busy ? 'Working…' : `Call ${activeTool.name}`}
+							</button>
+						{:else}
+							<p class="empty">This server exposes no tools.</p>
+						{/if}
+					</div>
+				{/if}
+			{/if}
+
+			{#if result}
+				<div class="result">
+					<p class="label">
+						{result.tool} · {result.outcome}{result.isError ? ' · tool error' : ''}
+					</p>
+					{#if result.text}<pre>{result.text}</pre>{/if}
+					{#if result.detail}<p class="status error">{result.detail}</p>{/if}
+				</div>
+			{/if}
+		</section>
 	</div>
 </div>
 
@@ -105,9 +226,13 @@
 		padding: 1rem;
 		background: rgba(17, 24, 39, 0.45);
 		backdrop-filter: blur(2px);
+		overflow-y: auto;
 	}
 	.modal {
-		width: min(560px, 100%);
+		width: min(640px, 100%);
+		min-width: 0;
+		max-height: 90dvh;
+		overflow-y: auto;
 		border: 1px solid var(--border-strong);
 		border-radius: 8px;
 		background: var(--bg-surface);
@@ -138,15 +263,19 @@
 		font-size: 12px;
 		line-height: 1.5;
 	}
-	.declared { margin-bottom: 0.75rem; padding: 0.6rem 0.75rem; border: 1px solid var(--border-crisp); border-radius: 6px; background: var(--bg-subtle); }
+	.declared,
+	.servers { margin-bottom: 0.75rem; padding: 0.6rem 0.75rem; border: 1px solid var(--border-crisp); border-radius: 6px; background: var(--bg-subtle); }
 	.label { margin: 0 0 0.35rem; color: var(--text-muted); font-size: 11px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; }
 	.empty { margin: 0; font-size: 13px; color: var(--text-muted); }
 	ul { margin: 0; padding-left: 1rem; }
 	li { font-size: 13px; }
-	code { font-family: var(--mono); font-size: 12px; }
+	code { font-family: var(--mono); font-size: 12px; overflow-wrap: anywhere; }
 	form { display: grid; gap: 0.35rem; }
-	input {
+	input,
+	select,
+	textarea {
 		width: 100%;
+		min-width: 0;
 		box-sizing: border-box;
 		border: 1px solid var(--border-crisp);
 		border-radius: 6px;
@@ -155,6 +284,7 @@
 		font: inherit;
 		font-size: 13px;
 	}
+	textarea { resize: vertical; font-family: var(--mono); font-size: 12px; }
 	.hint { margin: 0; color: var(--text-muted); font-size: 12px; }
 	.status { margin: 0.25rem 0 0; font-size: 13px; color: var(--text-muted); }
 	.status.error { color: var(--danger); font-family: var(--mono); font-size: 12px; }
@@ -164,4 +294,32 @@
 	.deny { border: 1px solid var(--danger); border-bottom: 2px solid var(--danger-hover); background: var(--bg-surface); color: var(--danger); font-weight: 600; }
 	.allow { border: 1px solid var(--accent); border-bottom: 2px solid var(--accent-edge); background: var(--accent); color: var(--accent-on); font-weight: 600; }
 	.allow:disabled, .deny:disabled { opacity: 0.5; cursor: not-allowed; }
+	.server-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.35rem; }
+	.server-list li { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; border-bottom: 1px solid var(--border-crisp); padding-bottom: 0.35rem; }
+	.server-list div { display: grid; min-width: 0; gap: 0.1rem; }
+	.count { flex: 0 0 auto; color: var(--text-muted); font-size: 11px; }
+	.call { display: grid; gap: 0.35rem; margin-top: 0.6rem; }
+	.row { display: grid; grid-template-columns: 1fr 1fr; gap: 0.5rem; }
+	.field { display: grid; gap: 0.2rem; min-width: 0; }
+	.field label { margin: 0; }
+	.schema summary { cursor: pointer; color: var(--text-muted); font-size: 12px; }
+	.schema pre,
+	.result pre {
+		max-height: 220px;
+		overflow: auto;
+		margin: 0.35rem 0 0;
+		border: 1px solid var(--border-crisp);
+		border-radius: 6px;
+		background: var(--bg-surface);
+		padding: 0.55rem;
+		font-family: var(--mono);
+		font-size: 11.5px;
+		white-space: pre-wrap;
+	}
+	.result { margin-top: 0.6rem; }
+	@media (max-width: 560px) {
+		.backdrop { place-items: start center; padding: 0.5rem; }
+		.modal { max-height: calc(100dvh - 1rem); padding: 1rem 0.85rem; }
+		.row { grid-template-columns: 1fr; }
+	}
 </style>
