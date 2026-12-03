@@ -17,27 +17,27 @@
 	@import "tailwindcss";
 
 	:global(:root) {
-		--bg-canvas: #f6f7f9;
-		--bg-surface: #ffffff;
-		--bg-subtle: #eceef2;
+		--bg-canvas: #0B1120;
+		--bg-surface: #111827;
+		--bg-subtle: #162032;
 
-		--border-crisp: #d0d5dd;
-		--border-strong: #98a2b3;
+		--border-crisp: #1E293B;
+		--border-strong: #334155;
 
-		--text-primary: #111827;
-		--text-muted: #4b5563;
+		--text-primary: #F8FAFC;
+		--text-muted: #94A3B8;
 
-		--accent: #0d9488;
-		--accent-hover: #0f766e;
-		--accent-edge: #115e59;
-		--accent-on: #ffffff;
-		--accent-soft: rgba(13, 148, 136, 0.09);
+		--accent: #38BDF8;
+		--accent-hover: #7DD3FC;
+		--accent-edge: #0284C7;
+		--accent-on: #0B1120;
+		--accent-soft: rgba(56, 189, 248, 0.14);
 
-		--danger: #dc2626;
-		--danger-hover: #b91c1c;
-		--ok: #15803d;
-		--warn: #b45309;
-		--info: #0052cc;
+		--danger: #DC2626;
+		--danger-hover: #EF4444;
+		--ok: #34D399;
+		--warn: #FBBF24;
+		--info: #38BDF8;
 
 		--mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
 		--sans: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
@@ -45,10 +45,10 @@
 		--ease-tactile: cubic-bezier(0.2, 0, 0, 1);
 		--ease-out-soft: cubic-bezier(0.16, 1, 0.3, 1);
 
-		--shadow-panel: 0 1px 2px rgba(16, 24, 40, 0.05), 0 1px 3px rgba(16, 24, 40, 0.04);
-		--shadow-raised: 0 4px 12px rgba(16, 24, 40, 0.08);
+		--shadow-panel: 0 4px 12px rgba(0, 0, 0, 0.35);
+		--shadow-raised: 0 8px 24px rgba(0, 0, 0, 0.45);
 
-		color-scheme: light;
+		color-scheme: dark;
 	}
 
 	:global(*),
@@ -94,7 +94,7 @@
 	:global(label) {
 		display: block;
 		margin-bottom: 0.35rem;
-		color: var(--text-muted);
+		color: #94A3B8;
 		font-size: 11px;
 		font-weight: 600;
 		letter-spacing: 0.06em;
@@ -112,9 +112,10 @@
 
 	:global(button) {
 		cursor: pointer;
-		border: 1px solid var(--border-strong);
+		border: 1px solid #334155;
 		border-radius: 6px;
-		background: var(--bg-surface);
+		background: #1E293B;
+		color: #E2E8F0;
 		padding: 0.45rem 0.85rem;
 		font-weight: 500;
 		transition:
@@ -141,17 +142,18 @@
 	:global(select),
 	:global(textarea) {
 		width: 100%;
-		border: 1px solid var(--border-crisp);
+		border: 1px solid #334155;
 		border-radius: 6px;
-		background: var(--bg-surface);
+		background: #090D16;
+		color: #F8FAFC;
 		padding: 0.45rem 0.6rem;
 	}
 
 	:global(input:focus-visible),
 	:global(select:focus-visible),
 	:global(textarea:focus-visible) {
-		border-color: var(--accent);
-		outline: 2px solid var(--accent-soft);
+		border-color: #38BDF8;
+		outline: 2px solid rgba(56, 189, 248, 0.3);
 		outline-offset: 0;
 	}
 
@@ -179,5 +181,101 @@
 			transition-duration: 0.001ms !important;
 			scroll-behavior: auto !important;
 		}
+	}
+
+	/* --- Industrial dark console shared surfaces ------------------------- */
+	:global(pre) {
+		margin: 0.5rem 0;
+		border: 1px solid #334155;
+		border-radius: 6px;
+		background: #090D16;
+		padding: 0.6rem 0.7rem;
+		color: #F8FAFC;
+		font-size: 11.5px;
+		line-height: 1.5;
+		overflow-x: auto;
+	}
+	:global(code) {
+		color: #E2E8F0;
+	}
+	:global(.panel) {
+		background: #111827 !important;
+		border-color: #1E293B !important;
+		border-radius: 6px !important;
+		box-shadow: var(--shadow-panel) !important;
+	}
+	:global(.panel-head) {
+		margin: -1rem -1.1rem 0.85rem !important;
+		padding: 0.6rem 1.1rem !important;
+		border-bottom: 1px solid #1E293B !important;
+		border-radius: 6px 6px 0 0;
+		background: #162032;
+	}
+	:global(.panel-head h2) {
+		color: #F1F5F9 !important;
+		font-size: 11.5px !important;
+		letter-spacing: 0.06em !important;
+	}
+	:global(thead th) {
+		background: #162032 !important;
+		color: #94A3B8 !important;
+		border-color: #1E293B !important;
+	}
+	:global(tbody td) {
+		background: #111827;
+		border-color: #1E293B !important;
+		color: #F8FAFC;
+	}
+	:global(tbody tr:hover td) {
+		background: #1E293B;
+	}
+	:global(.tag) {
+		background: #1E293B !important;
+		border-color: #334155 !important;
+		color: #CBD5E1 !important;
+	}
+	:global(.tag.mode.llm) {
+		background: rgba(56, 189, 248, 0.14) !important;
+		border-color: rgba(56, 189, 248, 0.4) !important;
+		color: #38BDF8 !important;
+	}
+	:global(.tag.mode.det) {
+		background: rgba(251, 191, 36, 0.12) !important;
+		border-color: rgba(251, 191, 36, 0.35) !important;
+		color: #FBBF24 !important;
+	}
+	:global(.backdrop) {
+		background: rgba(2, 6, 23, 0.72) !important;
+	}
+	:global(.modal) {
+		background: #111827 !important;
+		border: 1px solid #334155 !important;
+		color: #F8FAFC;
+	}
+	:global(.modal h2),
+	:global(.modal h3) {
+		color: #F8FAFC;
+	}
+	:global(.modal .detail),
+	:global(.modal .hint) {
+		color: #CBD5E1;
+	}
+	:global(button.secondary),
+	:global(button.ghost),
+	:global(button.refresh),
+	:global(button.copy) {
+		background: #1E293B;
+		border: 1px solid #334155;
+		color: #E2E8F0;
+	}
+	:global(.fallback-banner) {
+		background: rgba(251, 191, 36, 0.08) !important;
+		border-color: rgba(251, 191, 36, 0.35) !important;
+		color: #FDE68A !important;
+	}
+	:global(.error[role='alert']) {
+		background: rgba(239, 68, 68, 0.1) !important;
+		border-color: rgba(239, 68, 68, 0.4) !important;
+		color: #FCA5A5 !important;
 	}
 </style>

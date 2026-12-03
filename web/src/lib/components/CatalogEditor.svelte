@@ -402,20 +402,20 @@
 	}
 
 	.btn-soft {
-		background-color: #ffffff;
-		color: #1e293b;
-		border: 1px solid #cbd5e1;
+		background-color: #1E293B;
+		color: #E2E8F0;
+		border: 1px solid #334155;
 	}
 
 	.btn-soft:hover:not(:disabled) {
-		background-color: #f1f5f9;
-		border-color: #94a3b8;
+		background-color: #334155;
+		border-color: #475569;
 	}
 
 	.btn-primary {
-		background-color: #0d9488;
-		color: #ffffff;
-		border: 1px solid #0f766e;
+		background-color: #0284C7;
+		color: #FFFFFF;
+		border: 1px solid #0EA5E9;
 	}
 
 	.btn-primary:hover:not(:disabled) {

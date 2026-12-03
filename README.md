@@ -1,10 +1,22 @@
-# Dalangs-QueryPlan
+![Dalangs-QueryPlan Banner](docs/banner.png)
 
-<p align="center"><img src="assets/svg/logo.svg" alt="Dalangs QueryPlan logo" width="200" height="200" /></p>
+# Dalangs-QueryPlan
 
 A browser-native SQL execution plan optimizer with a deterministic Go/WebAssembly cost model and a three-agent orchestration runtime, built against the Worldwide Agentic Web MVP (Profile 0.3) specification.
 
 The cost model runs inside the visitor's browser as a Local Site Action in a Web Worker. A stateless Go Fiber proxy provides optional default inference. Agent orchestration, schema validation, and tool invocation execute client-side; the proxy persists no query text, catalog statistics, or credentials.
+
+## Screenshots
+
+| Overview | Query Optimization |
+| --- | --- |
+| ![Overview](docs/screenshots/overview.png) | ![Query Optimization](docs/screenshots/optimization.png) |
+
+| Telemetry & Audit | Inference / BYOK |
+| --- | --- |
+| ![Telemetry & Audit](docs/screenshots/telemetry.png) | ![Inference](docs/screenshots/inference.png) |
+
+Banner source: [`docs/banner.html`](docs/banner.html). Industrial dark theme, captured at 1440 × 900 on Chromium.
 
 ## Architecture
 

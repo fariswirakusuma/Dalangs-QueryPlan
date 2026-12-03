@@ -16,13 +16,15 @@
 	} = $props();
 </script>
 
-<header class="w-full bg-[#131C2E] text-[#F8FAFC] border-b border-[#1E293B]">
+<header class="w-full bg-[#070B14] text-[#F8FAFC] border-b border-[#1E293B]">
 	<div class="shell header-inner h-14 flex items-center justify-between">
 		<div class="flex items-center gap-3">
 			<DalangsLogo />
+			<span class="pulse" aria-hidden="true"></span>
 			<span class="text-base font-semibold tracking-tight text-[#F8FAFC]">Dalangs QueryPlan</span>
+			<span class="spec hidden lg:inline">PROFILE 0.3 · WASM + SSE</span>
 			<span
-				class="header-subtitle hidden sm:inline-block text-xs font-mono text-[#94A3B8] border-l border-[#334155] pl-3"
+				class="header-subtitle hidden xl:inline-block text-xs font-mono text-[#94A3B8] border-l border-[#334155] pl-3"
 				>Browser-Native Multi-Agent SQL Optimizer</span
 			>
 		</div>
@@ -30,9 +32,9 @@
 			<span
 				class="inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-mono
 					{status === 'ready'
-					? 'border-[#99F6E4] bg-[#F0FDFA] text-[#0F766E]'
+					? 'border-[#10B981] bg-[#10B981]/15 text-[#34D399]'
 					: status === 'error'
-						? 'border-[#FCA5A5] bg-[#FEF2F2] text-[#DC2626]'
+						? 'border-[#EF4444] bg-[#EF4444]/15 text-[#F87171]'
 						: 'border-[#334155] bg-[#1E293B] text-[#94A3B8]'}"
 			>
 				{status === 'ready' ? 'network validated' : status}
@@ -78,6 +80,27 @@
 	}
 	.header-btn:hover:not(:disabled) {
 		background-color: #334155;
+	}
+	.pulse {
+		width: 8px;
+		height: 8px;
+		border-radius: 50%;
+		background: #10B981;
+		box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.18);
+		animation: status-pulse 1.8s ease-in-out infinite;
+	}
+	.spec {
+		border-left: 1px solid #334155;
+		padding-left: 0.6rem;
+		color: #94A3B8;
+		font-family: var(--mono);
+		font-size: 10.5px;
+		letter-spacing: 0.08em;
+	}
+	@keyframes status-pulse {
+		50% {
+			opacity: 0.45;
+		}
 	}
 	@media (max-width: 768px) {
 		.header-inner {

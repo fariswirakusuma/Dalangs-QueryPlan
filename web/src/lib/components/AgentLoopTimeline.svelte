@@ -83,12 +83,12 @@
 	}
 	.llm-error {
 		margin: 0 0 0.6rem;
-		border: 1px solid #f59e0b;
-		border-left: 3px solid #b45309;
+		border: 1px solid rgba(251, 191, 36, 0.4);
+		border-left: 3px solid #F59E0B;
 		border-radius: 6px;
-		background: #fffbeb;
+		background: rgba(251, 191, 36, 0.08);
 		padding: 0.55rem 0.7rem;
-		color: #78350f;
+		color: #FDE68A;
 		font-size: 12px;
 		line-height: 1.45;
 		overflow-wrap: anywhere;

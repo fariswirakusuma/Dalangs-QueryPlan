@@ -99,7 +99,7 @@
 		border-radius: 6px;
 		background: var(--bg-surface);
 		padding: 0.2rem 0.5rem;
-		color: #1e293b;
+		color: #E2E8F0;
 		font-size: 11.5px;
 		font-weight: 600;
 		cursor: pointer;

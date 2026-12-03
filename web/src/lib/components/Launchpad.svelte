@@ -38,10 +38,10 @@
 
 <style>
 	.banner {
-		border: 1px solid #e2e8f0;
-		border-left: 4px solid #0d9488;
-		border-radius: 8px;
-		background: #ffffff;
+		border: 1px solid #1E293B;
+		border-left: 4px solid #10B981;
+		border-radius: 6px;
+		background: #111827;
 		padding: 1rem 1.15rem;
 		margin-bottom: 1rem;
 		box-shadow: var(--shadow-panel);
@@ -86,10 +86,10 @@
 		display: inline-flex;
 		align-items: center;
 		gap: 0.25rem;
-		border: 1px solid #cbd5e1;
+		border: 1px solid #334155;
 		border-radius: 6px;
-		background: #ffffff;
-		color: #1e293b;
+		background: #1E293B;
+		color: #E2E8F0;
 		font-size: 13px;
 		font-weight: 600;
 		padding: 0.55rem 0.9rem;
@@ -97,7 +97,7 @@
 		transition: background-color 120ms ease;
 	}
 	.btn-secondary:hover {
-		background: #f1f5f9;
+		background: #334155;
 	}
 	.steps {
 		display: grid;

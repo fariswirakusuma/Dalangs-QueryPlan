@@ -113,7 +113,7 @@
 		padding: 0.5rem 0.65rem;
 	}
 	.inference dt {
-		color: #334155;
+		color: #94A3B8;
 		font-size: 10.5px;
 		font-weight: 700;
 		letter-spacing: 0.06em;
@@ -121,7 +121,7 @@
 	}
 	.inference dd {
 		margin: 0.2rem 0 0;
-		color: #1e293b;
+		color: #F8FAFC;
 		font-size: 12.5px;
 		overflow-wrap: anywhere;
 	}
@@ -129,7 +129,7 @@
 		width: 100%;
 		border-collapse: collapse;
 		font-size: 12.5px;
-		color: #1e293b;
+		color: #F8FAFC;
 	}
 	.models th,
 	.models td {
@@ -138,14 +138,14 @@
 		text-align: left;
 	}
 	.models th {
-		color: #334155;
+		color: #94A3B8;
 		font-size: 10.5px;
 		letter-spacing: 0.06em;
 		text-transform: uppercase;
 	}
 	.panel-sub {
 		margin: 0 0 0.7rem;
-		color: #334155;
+		color: #CBD5E1;
 		font-size: 12.5px;
 		line-height: 1.55;
 	}

@@ -34,7 +34,8 @@
 		display: flex;
 		gap: 0.25rem;
 		margin-bottom: 1rem;
-		border-bottom: 1px solid var(--border-crisp);
+		border-bottom: 1px solid #1E293B;
+		background: #0F172A;
 		overflow-x: auto;
 		white-space: nowrap;
 		-webkit-overflow-scrolling: touch;
@@ -45,7 +46,7 @@
 		border-radius: 0;
 		background: transparent;
 		padding: 0.5rem 0.85rem;
-		color: var(--text-muted);
+		color: #94A3B8;
 		font-size: 12px;
 		font-weight: 600;
 		letter-spacing: 0.04em;
@@ -54,11 +55,11 @@
 		flex: 0 0 auto;
 	}
 	.tabs button:hover:not(.active) {
-		color: var(--text-primary);
+		color: #F8FAFC;
 	}
 	.tabs button.active {
-		border-bottom-color: #0d9488;
-		color: #0f766e;
+		border-bottom-color: #38BDF8;
+		color: #38BDF8;
 		font-weight: 600;
 	}
 	@media (max-width: 768px) {

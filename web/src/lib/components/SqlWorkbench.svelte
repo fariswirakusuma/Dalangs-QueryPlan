@@ -250,28 +250,31 @@
 	}
 
 	.btn-compute {
-		background-color: #0d9488;
-		color: #ffffff;
-		border: 1px solid #0f766e;
+		background-color: rgba(16, 185, 129, 0.14);
+		color: #34D399;
+		border: 1px solid #10B981;
+		font-weight: 700;
 	}
 
 	.btn-compute:hover:not(:disabled) {
-		background-color: #0f766e;
+		background-color: rgba(16, 185, 129, 0.24);
 	}
 
 	.btn-compute:focus-visible {
-		outline: 2px solid #0d9488;
+		outline: 2px solid #10B981;
 		outline-offset: 2px;
 	}
 
 	.btn-agentic {
-		background-color: #131c2e;
-		color: #f8fafc;
-		border: 1px solid #131c2e;
+		background-color: #0284C7;
+		color: #FFFFFF;
+		border: 1px solid #0EA5E9;
+		font-weight: 700;
 	}
 
 	.btn-agentic:hover:not(:disabled) {
-		background-color: #1e293b;
+		background-color: #0EA5E9;
+		border-color: #38BDF8;
 	}
 
 	.btn-stop {
@@ -285,14 +288,14 @@
 	}
 
 	.btn-peer {
-		background-color: #ffffff;
-		color: #1e293b;
-		border: 1px solid #cbd5e1;
+		background-color: #1E293B;
+		color: #E2E8F0;
+		border: 1px solid #334155;
 		padding: 0.5rem 0.75rem;
 	}
 
 	.btn-peer:hover:not(:disabled) {
-		background-color: #f1f5f9;
+		background-color: #334155;
 	}
 
 	.shortcut-hint {
@@ -347,17 +350,17 @@
 
 	.fallback-banner {
 		margin-top: 0.75rem;
-		border: 1px solid #CBD5E1;
+		border: 1px solid #334155;
 		border-left: 3px solid #475569;
 		border-radius: 6px;
-		background: #F8FAFC;
+		background: #111827;
 		padding: 0.7rem 0.8rem;
 	}
-	.fallback-title { margin: 0; color: #334155; font-size: 13px; font-weight: 650; }
-	.llm-error { border-color: #F59E0B; border-left-color: #B45309; background: #FFFBEB; }
-	.llm-error .fallback-title { color: #92400E; }
-	.llm-error .fallback-detail { color: #78350F; }
-	.fallback-detail { margin: 0.25rem 0 0; color: #475569; font-size: 12px; line-height: 1.45; }
+	.fallback-title { margin: 0; color: #E2E8F0; font-size: 13px; font-weight: 650; }
+	.llm-error { border-color: rgba(251, 191, 36, 0.4); border-left-color: #F59E0B; background: rgba(251, 191, 36, 0.08); }
+	.llm-error .fallback-title { color: #FDE68A; }
+	.llm-error .fallback-detail { color: #FCD34D; }
+	.fallback-detail { margin: 0.25rem 0 0; color: #CBD5E1; font-size: 12px; line-height: 1.45; }
 	.fallback-actions { display: flex; gap: 0.5rem; flex-wrap: wrap; margin-top: 0.6rem; }
 
 	.error {
