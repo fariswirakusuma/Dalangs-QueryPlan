@@ -136,6 +136,8 @@ export function frameData(frame: string): string | null {
 }
 
 interface StreamDelta {
+	/** OpenAI-compatible providers and OpenRouter put the concrete model here. */
+	model?: string;
 	choices?: {
 		delta?: {
 			content?: string | null;
@@ -287,6 +289,8 @@ async function streamChatOnce(
 	let ttftMs = -1;
 	let chunkCount = 0;
 	let bytesTransferred = 0;
+	let resolvedModel: string | undefined =
+		response.headers.get('X-Resolved-Model') ?? config.model ?? undefined;
 	const calls = new Map<number, { id: string; name: string; arguments: string }>();
 
 	const handle = (payload: string) => {
@@ -298,6 +302,9 @@ async function streamChatOnce(
 			return; // keep-alive or provider-specific noise
 		}
 		const delta = frame.choices?.[0]?.delta;
+		// The chunk names the concrete model, which is the only way to see what
+		// `openrouter/free` actually routed to.
+		if (typeof frame.model === 'string' && frame.model.trim() !== '') resolvedModel = frame.model;
 		if (!delta) return;
 
 		if (delta.content) {
@@ -354,7 +361,7 @@ async function streamChatOnce(
 		ttftMs: ttftMs < 0 ? streamMs : ttftMs,
 		streamMs,
 		status: response.status,
-		resolvedModel: response.headers.get('X-Resolved-Model') ?? config.model ?? undefined,
+		resolvedModel,
 		chunkCount,
 		bytesTransferred
 	};

@@ -249,4 +249,20 @@ describe('streamChat', () => {
 		const result = await streamChat({ mode: 'router', endpoint: '/api/chat' }, messages, []);
 		expect(result.resolvedModel).toBe('nvidia/nemotron-3.5-lightning:free');
 	});
+
+	it('prefers the concrete model named inside the stream chunks', async () => {
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(
+				async () =>
+					new Response(
+						'data: {"model":"nvidia/nemotron-3.5-lightning:free","choices":[{"delta":{"content":"x"}}]}\n\ndata: [DONE]\n\n',
+						{ status: 200, headers: { 'X-Resolved-Model': 'openrouter/free' } }
+					)
+			)
+		);
+
+		const result = await streamChat({ mode: 'router', endpoint: '/api/chat' }, messages, []);
+		expect(result.resolvedModel).toBe('nvidia/nemotron-3.5-lightning:free');
+	});
 });
