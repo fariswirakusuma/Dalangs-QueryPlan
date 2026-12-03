@@ -206,7 +206,7 @@
 			{#if result}
 				<div class="result">
 					<p class="label">
-						{result.tool} · {result.outcome}{result.isError ? ' · tool error' : ''}
+						Last result: {result.tool} · {result.outcome}{result.isError ? ' · tool error' : ''}
 					</p>
 					{#if result.text}<pre>{result.text}</pre>{/if}
 					{#if result.detail}<p class="status error">{result.detail}</p>{/if}

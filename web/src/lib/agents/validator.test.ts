@@ -198,9 +198,9 @@ describe('delegation graph helpers', () => {
 });
 
 describe('validateAgainst', () => {
-	it('reports a missing required property', () => {
+	it('reports a missing required property with one leading slash', () => {
 		const problems = validateAgainst({ type: 'object', required: ['query'] }, {});
-		expect(problems.join()).toContain('query');
+		expect(problems).toContain('/query is required');
 	});
 
 	it('reports an unusable schema instead of throwing', () => {

@@ -14,7 +14,8 @@ function isObject(value: unknown): value is Record<string, unknown> {
 }
 
 function at(path: string, key: string | number): string {
-	return `${path}/${key}`;
+	// The root path is "/", so concatenating it would print a double slash.
+	return path === '/' ? `/${key}` : `${path}/${key}`;
 }
 
 function matchesType(type: string, value: unknown): boolean {
