@@ -66,6 +66,9 @@ export class PeerClient {
 		const customPeer = input.peerUrl?.trim();
 		if (customPeer) {
 			const ref = parsePeerReference(customPeer);
+			const peerFields = this.#network.sly_data.fields
+				.filter((field) => field.scope === 'peer_allowed')
+				.map((field) => field.name);
 			const decision = await this.#consent.request({
 				kind: 'peer_network_load',
 				title: 'Load cross-origin peer network?',
@@ -75,7 +78,7 @@ export class PeerClient {
 				arguments: {
 					manifest_url: ref.manifestUrl,
 					network: ref.networkName ?? '(single)',
-					sly_data_in: ['query_text', 'plan_summary']
+					sly_data_in: peerFields
 				}
 			});
 			if (decision === 'denied') {
@@ -105,7 +108,9 @@ export class PeerClient {
 			return { outcome: 'refused', source: 'consent', detail: 'visitor declined', keySent: false };
 		}
 
-		const exported = this.#preparePeerSlyData(input);
+		// The caller's per-peer allow-list is the destination-scoped policy;
+		// the peer manifest may narrow it further but never widen it.
+		const exported = this.#preparePeerSlyData(input, peer.sly_data_in);
 		const direct = await this.#loadAndExecutePeer(ref, exported);
 		// Falling back is only safe when the connection never opened: a request
 		// that was dispatched and then timed out reports unknown_outcome and is
@@ -176,7 +181,10 @@ export class PeerClient {
 		}
 	}
 
-	#preparePeerSlyData(input: { query: string; planSummary: string; catalogStats?: unknown }): Record<string, unknown> {
+	#preparePeerSlyData(
+		input: { query: string; planSummary: string; catalogStats?: unknown },
+		allowed?: readonly string[]
+	): Record<string, unknown> {
 		const sly = SlyData.fromNetwork(this.#network.sly_data.fields);
 		sly.put('query_text', input.query);
 		sly.put('plan_summary', input.planSummary);
@@ -184,8 +192,15 @@ export class PeerClient {
 			sly.put('catalog_stats', input.catalogStats);
 		}
 		const exported = sly.exportForPeer();
-		this.#metrics.record('sly_data_filtered_fields_count', exported.filtered);
-		return exported.data;
+		if (!allowed) {
+			this.#metrics.record('sly_data_filtered_fields_count', exported.filtered);
+			return exported.data;
+		}
+		const allow = new Set(allowed);
+		const data = Object.fromEntries(Object.entries(exported.data).filter(([name]) => allow.has(name)));
+		const dropped = Object.keys(exported.data).length - Object.keys(data).length;
+		this.#metrics.record('sly_data_filtered_fields_count', exported.filtered + dropped);
+		return data;
 	}
 
 	/** Hard ceiling on outbound calls, from the network definition. */

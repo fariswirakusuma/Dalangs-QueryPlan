@@ -2,7 +2,11 @@
   "network_name": "dba_policy",
   "version": "1.0",
   "front_agent": "dba_policy_peer",
-  "resolution": { "mode": "resolved", "includes": [], "environment_substitution": false },
+  "resolution": {
+    "mode": "resolved",
+    "includes": [],
+    "environment_substitution": false
+  },
   "limits": {
     "max_delegation_depth": 2,
     "max_agent_invocations": 4,
@@ -15,9 +19,16 @@
       "role": "front_agent",
       "instructions": "Review the shared query_text and plan_summary read-only. Give a concise verdict (keep, add_index, rewrite_join) and one reason.",
       "tools": [],
-      "allow_delegation": ["index_auditor"],
-      "input_schema": { "type": "object" },
-      "output_schema": { "type": "object" }
+      "allow_delegation": [
+        "index_auditor"
+      ],
+      "input_schema": {
+        "type": "object"
+      },
+      "output_schema": {
+        "type": "object"
+      },
+      "description": "Read-only peer front agent that returns a policy verdict for the shared plan summary."
     },
     {
       "name": "index_auditor",
@@ -25,16 +36,27 @@
       "instructions": "Audit the proposed index against the shared plan_summary. Reply with one risk and one safe alternative.",
       "tools": [],
       "allow_delegation": [],
-      "input_schema": { "type": "object" },
-      "output_schema": { "type": "object" }
+      "input_schema": {
+        "type": "object"
+      },
+      "output_schema": {
+        "type": "object"
+      },
+      "description": "Internal peer agent that audits an index candidate for risk and a safe alternative."
     }
   ],
   "tools": [],
   "sly_data": {
     "policy": "deny_by_default",
     "fields": [
-      { "name": "query_text", "scope": "peer_allowed" },
-      { "name": "plan_summary", "scope": "peer_allowed" }
+      {
+        "name": "query_text",
+        "scope": "peer_allowed"
+      },
+      {
+        "name": "plan_summary",
+        "scope": "peer_allowed"
+      }
     ]
   },
   "peers": []

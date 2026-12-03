@@ -76,6 +76,8 @@ export type JsonSchema = {
 export interface AgentDefinition {
 	name: string;
 	role: string;
+	/** The agent's function description, the public purpose a peer reads. */
+	description: string;
 	instructions: string;
 	tools: string[];
 	allow_delegation: string[];

@@ -250,6 +250,46 @@ describe('peer boundary', () => {
 		expect(fetchSpy).toHaveBeenCalledTimes(3);
 	});
 
+	it('applies the caller per-peer allow-list before the peer manifest can accept more', async () => {
+		const fetchSpy = vi.fn(async (url: string | URL | Request) => {
+			const target = String(url);
+			const body = target.endsWith('/network.json')
+				? {
+						front_agent: 'peer_front',
+						agents: [{ name: 'peer_front', instructions: 'Review.', allow_delegation: [] }]
+					}
+				: {
+						network: {
+							name: 'dba_policy',
+							front_agent: 'peer_front',
+							network_definition: 'network.json'
+						},
+						sly_data: { accepts: ['query_text', 'plan_summary'] }
+					};
+			return new Response(JSON.stringify(body), {
+				status: 200,
+				headers: { 'Content-Type': 'application/json' }
+			});
+		});
+		vi.stubGlobal('fetch', fetchSpy);
+		const network = networkWithPeer();
+		network.peers[0].sly_data_in = ['query_text'];
+		const { runtime, consent, metrics } = harness({ network });
+
+		const pending = runtime.callPeer({
+			query: 'SELECT 1',
+			planSummary: 'SeqScan',
+			catalogStats: { tables: 1 }
+		});
+		consent.decide('granted');
+		const result = await pending;
+
+		expect(result.outcome).toBe('answered');
+		expect((result.body as { sly_data_sent: string[] }).sly_data_sent).toEqual(['query_text']);
+		// catalog_stats is local_only and plan_summary is outside the peer allow-list.
+		expect(metrics.values.get('sly_data_filtered_fields_count')).toBe(2);
+	});
+
 	it('reports unknown_outcome and never retries a dispatched call that times out', async () => {
 		const fetchSpy = vi.fn(
 			(_url: string | URL | Request, init?: RequestInit) =>

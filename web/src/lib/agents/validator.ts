@@ -172,6 +172,9 @@ export function validateNetwork(definition: unknown): string[] {
 		}
 		if (names.has(agent.name)) problems.push(`agent ${agent.name} is declared twice`);
 		names.add(agent.name);
+		if (typeof agent.description !== 'string' || agent.description.trim() === '') {
+			problems.push(`agent ${agent.name} has no description`);
+		}
 		if (typeof agent.instructions !== 'string' || agent.instructions.trim() === '') {
 			problems.push(`agent ${agent.name} has no instructions`);
 		}

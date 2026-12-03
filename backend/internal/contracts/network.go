@@ -28,6 +28,9 @@ func checkNetwork(staticDir string) []string {
 			problems = append(problems, "dalangs_network.json has an unnamed agent")
 			continue
 		}
+		if a.Description == "" {
+			problems = append(problems, fmt.Sprintf("agent %s missing description", a.Name))
+		}
 		if a.Instructions == "" {
 			problems = append(problems, fmt.Sprintf("agent %s missing instructions", a.Name))
 		}

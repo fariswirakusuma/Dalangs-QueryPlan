@@ -56,6 +56,7 @@ type manifest struct {
 
 type agent struct {
 	Name         string          `json:"name"`
+	Description  string          `json:"description"`
 	Instructions string          `json:"instructions"`
 	InputSchema  json.RawMessage `json:"input_schema"`
 	OutputSchema json.RawMessage `json:"output_schema"`
