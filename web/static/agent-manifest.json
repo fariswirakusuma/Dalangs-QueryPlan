@@ -47,7 +47,22 @@
       "wipe": "explicit_and_on_unload"
     }
   },
-  "peers": [],
+  "peers": [
+    {
+      "id": "dba-policy",
+      "display_name": "DBA Policy Peer",
+      "manifest": "https://fariswirakusuma.github.io/dalangs-dba-policy/dba_policy",
+      "demo_fallback": "/peers/dba-policy/agent-manifest.json",
+      "policy": {
+        "sly_data": "deny_by_default",
+        "allowed_fields": [
+          "query_text",
+          "plan_summary"
+        ],
+        "consent_required": true
+      }
+    }
+  ],
   "consent": {
     "mcp_discovery": "explicit",
     "peer_network_load": "explicit",

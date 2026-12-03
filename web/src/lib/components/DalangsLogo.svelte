@@ -1,8 +1,12 @@
-<!-- Icon only, no text. Sized by the caller (default 32x32). -->
+<script lang="ts">
+	// Icon only, no text. Sized by the caller (default 32x32).
+	let { size = 32 }: { size?: number } = $props();
+</script>
+
 <svg
 	viewBox="0 0 40 40"
-	width="32"
-	height="32"
+	width={size}
+	height={size}
 	aria-hidden="true"
 	xmlns="http://www.w3.org/2000/svg"
 >

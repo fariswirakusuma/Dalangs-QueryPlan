@@ -17,9 +17,9 @@ test('completes an inference-mode run through the router', async ({ page }) => {
 	// silently running deterministically.
 	await expect(page.getByText('inference · router')).toBeVisible();
 
-	await page.getByRole('button', { name: 'Run Agentic Optimizer' }).click();
+	await page.getByRole('button', { name: 'Run Agent Optimization' }).click();
 	await expect(page.getByRole('button', { name: 'Stop' })).toHaveCount(0);
-	await expect(page.getByRole('button', { name: 'Run Agentic Optimizer' })).toBeEnabled();
+	await expect(page.getByRole('button', { name: 'Run Agent Optimization' })).toBeEnabled();
 
 	const plan = panel(page, 'Plan cost');
 	await expect(plan).toContainText('IndexScan');

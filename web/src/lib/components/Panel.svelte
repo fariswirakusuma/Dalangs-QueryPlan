@@ -27,7 +27,10 @@
 		<div class="panel-title">
 			<h2>{title}</h2>
 			{#if info}
-				<button type="button" class="info" aria-label={`About ${title}: ${info}`} title={info}>i</button>
+				<details class="info">
+					<summary aria-label={`About ${title}: ${info}`}>i</summary>
+					<div class="info-pop" role="note">{info}</div>
+				</details>
 			{/if}
 		</div>
 		{#if tag}<span class="tag">{tag}</span>{/if}
@@ -69,9 +72,13 @@
 		letter-spacing: 0.08em;
 		text-transform: uppercase;
 	}
-	/* The ⓘ is a hover/focus popover: no click, no state, no layout shift. */
+	/* A real disclosure: click, keyboard, and touch all show the explanation. */
 	.info {
 		position: relative;
+		display: inline-flex;
+		align-items: center;
+	}
+	.info summary {
 		display: inline-flex;
 		align-items: center;
 		justify-content: center;
@@ -79,6 +86,7 @@
 		width: 14px;
 		height: 14px;
 		padding: 0;
+		list-style: none;
 		border: 1px solid var(--border-strong);
 		border-radius: 50%;
 		background: var(--bg-surface);
@@ -88,7 +96,42 @@
 		font-weight: 700;
 		line-height: 1;
 		text-transform: none;
-		cursor: help;
+		cursor: pointer;
+	}
+	.info summary::-webkit-details-marker {
+		display: none;
+	}
+	.info[open] summary {
+		border-color: var(--accent);
+		background: var(--accent-soft);
+		color: var(--accent-hover);
+	}
+	.info-pop {
+		position: absolute;
+		top: calc(100% + 8px);
+		left: 0;
+		z-index: 30;
+		box-sizing: border-box;
+		width: min(300px, 78vw);
+		border: 1px solid var(--border-strong);
+		border-radius: 6px;
+		background: var(--bg-surface);
+		padding: 0.55rem 0.7rem;
+		box-shadow: var(--shadow-raised);
+		color: var(--text-primary);
+		font-family: var(--sans);
+		font-size: 12px;
+		font-weight: 400;
+		line-height: 1.45;
+		text-align: left;
+		white-space: normal;
+		animation: info-in 140ms var(--ease-out-soft);
+	}
+	@keyframes info-in {
+		from {
+			opacity: 0;
+			transform: translateY(-3px);
+		}
 	}
 	.tag {
 		display: inline-flex;

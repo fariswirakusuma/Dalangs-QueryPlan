@@ -28,6 +28,7 @@ import {
 	type ToolCall
 } from './inference';
 import { parseJsonLoose } from './jsonRepair';
+import type { McpCallResult } from './mcpClient';
 import type { ConsentGate } from './consentGuard';
 import { SlyData } from './slydataGuard';
 import { composeSummary, detectBottleneck, projectIndexes } from './wasmVerifierTool';
@@ -161,6 +162,15 @@ export interface AgentProgress {
 	status: 'active' | 'done' | 'failed';
 }
 
+/** One MCP tool exposed to the model, namespaced by its server. */
+export interface McpAgentTool {
+	functionName: string;
+	server: string;
+	tool: string;
+	description?: string;
+	inputSchema: Record<string, unknown>;
+}
+
 export interface RuntimeOptions {
 	network: NetworkDefinition;
 	actions: ActionClient;
@@ -172,6 +182,12 @@ export interface RuntimeOptions {
 	/** Demo fallback served from the same origin when the peer host is absent. */
 	peerFallback?: string;
 	peerTimeoutMs?: number;
+	/** Hard wall-clock ceiling for one run; defaults to ten minutes. */
+	maxRunMs?: number;
+	/** Discovered MCP tools, already namespaced for model function calls. */
+	mcpTools?: McpAgentTool[];
+	/** Consent-gated MCP dispatcher supplied by the session. */
+	callMcp?: (server: string, tool: string, args: unknown) => Promise<McpCallResult>;
 	/** Fired as each agent starts and finishes, for the pipeline indicator. */
 	onProgress?: (event: AgentProgress) => void;
 }
@@ -212,6 +228,9 @@ export class AgentRuntime {
 	#peers: PeerClient;
 	#onProgress?: (event: AgentProgress) => void;
 	#controller: AbortController | null = null;
+	#maxRunMs: number;
+	#mcpTools: McpAgentTool[];
+	#callMcp?: (server: string, tool: string, args: unknown) => Promise<McpCallResult>;
 
 	constructor(options: RuntimeOptions) {
 		const problems = validateNetwork(options.network);
@@ -224,6 +243,9 @@ export class AgentRuntime {
 		this.#consent = options.consent;
 		this.#inference = options.inference ?? null;
 		this.#agentInference = options.agentInference ?? {};
+		this.#maxRunMs = options.maxRunMs ?? 600_000;
+		this.#mcpTools = options.mcpTools ?? [];
+		this.#callMcp = options.callMcp;
 		this.#onProgress = options.onProgress;
 		this.#peers = new PeerClient({
 			network: this.#network,
@@ -269,6 +291,14 @@ export class AgentRuntime {
 
 		const controller = new AbortController();
 		this.#controller = controller;
+		let deadlineHit = false;
+		const deadline =
+			this.#maxRunMs > 0
+				? setTimeout(() => {
+						deadlineHit = true;
+						controller.abort('max_run_ms reached');
+					}, this.#maxRunMs)
+				: undefined;
 		this.#recordEnvironment();
 		// A deterministic run uses no proxy, no consent prompt and exports no
 		// sly_data, so those counts are genuinely zero. Recording them keeps the
@@ -337,10 +367,15 @@ export class AgentRuntime {
 				...(ctx.inferenceError ? { fallbackReason: ctx.inferenceError } : {})
 			};
 		} catch (error) {
+			if (deadlineHit) {
+				this.#metrics.record('operation_outcome_status', 'failed');
+				throw new Error(`run exceeded max_run_ms (${this.#maxRunMs} ms)`);
+			}
 			const cancelled = controller.signal.aborted || isAbort(error);
 			this.#metrics.record('operation_outcome_status', cancelled ? 'cancelled' : 'failed');
 			throw error;
 		} finally {
+			if (deadline) clearTimeout(deadline);
 			this.#metrics.record('agent_loop_total_ms', performance.now() - started);
 			this.#metrics.record('total_agent_invocations', ctx.invocations);
 			this.#metrics.record('tool_call_count', ctx.toolCalls);
@@ -594,6 +629,46 @@ export class AgentRuntime {
 			return this.#costModel(ctx, args.params);
 		}
 
+		if (call.function.name === 'call_peer') {
+			if (agent.name !== this.#network.front_agent) {
+				throw new Error(`${agent.name} may not contact the peer network`);
+			}
+			const question = typeof args.question === 'string' ? args.question.trim() : '';
+			const planSummary = ctx.plan
+				? composeSummary(ctx.plan, detectBottleneck(ctx.plan), projectIndexes(ctx.plan)).plan_summary
+				: 'No plan computed yet.';
+			ctx.toolCalls++;
+			const result = await this.#peers.callPeer({
+				query: question ? `${ctx.input.query}\n\nQuestion for the peer: ${question}` : ctx.input.query,
+				planSummary
+			});
+			// The peer answer returns through the normal tool-result path, so the
+			// model can synthesize it; a refusal is a result, not a crash.
+			return {
+				outcome: result.outcome,
+				peer: result.body ?? null,
+				detail: result.detail ?? null,
+				credential_sent: result.keySent === true
+			};
+		}
+
+		const mcpTool = this.#mcpTools.find((entry) => entry.functionName === call.function.name);
+		if (mcpTool) {
+			if (!this.#callMcp) throw new Error('MCP dispatcher is not configured');
+			const problems = validateAgainst(mcpTool.inputSchema, args);
+			if (problems.length > 0) {
+				throw new Error(`${mcpTool.functionName} arguments rejected: ${problems.join('; ')}`);
+			}
+			ctx.toolCalls++;
+			const result = await this.#callMcp(mcpTool.server, mcpTool.tool, args);
+			return {
+				outcome: result.outcome,
+				text: result.text ?? null,
+				is_error: result.isError === true,
+				detail: result.detail ?? null
+			};
+		}
+
 		const prefix = 'delegate_to_';
 		if (call.function.name.startsWith(prefix)) {
 			const target = call.function.name.slice(prefix.length);
@@ -775,6 +850,38 @@ export class AgentRuntime {
 					name: `delegate_to_${target}`,
 					description: `Delegate to ${target}: ${agentTarget.instructions.slice(0, 180)}`,
 					parameters: agentTarget.input_schema
+				}
+			});
+		}
+		if (agent.name === this.#network.front_agent) {
+			for (const mcp of this.#mcpTools) {
+				tools.push({
+					type: 'function',
+					function: {
+						name: mcp.functionName,
+						description: mcp.description ?? `MCP tool ${mcp.tool} on ${mcp.server}`,
+						parameters: mcp.inputSchema
+					}
+				});
+			}
+		}
+		if (agent.name === this.#network.front_agent && this.#network.peers.length > 0) {
+			tools.push({
+				type: 'function',
+				function: {
+					name: 'call_peer',
+					description:
+						'Ask the declared peer agent network for a read-only policy opinion. The visitor must approve the contact first. Use only when the local plan needs a second opinion; never invent peer results.',
+					parameters: {
+						type: 'object',
+						properties: {
+							question: {
+								type: 'string',
+								description: 'The specific read-only policy question for the peer.'
+							}
+						},
+						required: ['question']
+					}
 				}
 			});
 		}

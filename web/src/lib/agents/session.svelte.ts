@@ -21,7 +21,7 @@ import { AgentRuntime, type ActionClient, type PeerResult, type RunResult } from
 import { composeSummary, detectBottleneck, projectIndexes } from './wasmVerifierTool';
 import { toRunError, type RunError } from './errors';
 import { exampleQuery } from './examples';
-import { McpClient, type McpServer } from './mcpClient';
+import { McpClient, type McpCallResult, type McpServer } from './mcpClient';
 import { validateMcpUrl } from './peerUrl';
 import { validateAgainst, validateContractSet } from './validator';
 
@@ -403,7 +403,7 @@ export class PlaygroundSession {
 
 		// Without a credential the loop still runs deterministically: every agent
 		// computes locally (Wasm + heuristics) instead of calling an LLM. That
-		// keeps "Run Agentic Optimizer" usable on a fresh visit with no key, as
+		// keeps "Run Agent Optimization" usable on a fresh visit with no key, as
 		// the spec's default-router check requires.
 		this.running = true;
 		this.error = null;
@@ -473,7 +473,7 @@ export class PlaygroundSession {
 			this.peerResult = await this.#runtime.callPeer({
 				query: this.sql,
 				// A peer can answer a query before a plan exists; say so instead
-				// of leaving Ask peer disabled until Compute was pressed.
+				// of leaving Ask Peer Network disabled until Compute was pressed.
 				planSummary: this.result?.summary.plan_summary ?? 'No plan computed yet.',
 				preset: this.presetName,
 				peerUrl: this.peerUrl,
@@ -512,6 +512,8 @@ export class PlaygroundSession {
 			this.mcpResult = null;
 			const count = server.tools.length;
 			this.mcpNote = `MCP ${server.name ?? target}: ${count} tool${count === 1 ? '' : 's'} discovered.`;
+			// Rebuild so the model can call the newly discovered tools.
+			if (!this.running) await this.#rebuildRuntime();
 		} catch (error) {
 			this.mcpNote = `Fail-closed: ${error instanceof Error ? error.message : String(error)}`;
 		} finally {
@@ -525,31 +527,24 @@ export class PlaygroundSession {
 	 * denied call never reaches the network.
 	 */
 	async callMcpTool(serverUrl: string, toolName: string, args: unknown): Promise<void> {
+		await this.executeMcpTool(serverUrl, toolName, args);
+	}
+
+	/** Shared by the manual dialog and the model's MCP tool calls. */
+	async executeMcpTool(serverUrl: string, toolName: string, args: unknown): Promise<McpCallResult> {
 		const server = this.mcpServers.find((entry) => entry.url === serverUrl);
 		const tool = server?.tools.find((entry) => entry.name === toolName);
-		if (!server || !tool) {
-			this.mcpResult = {
-				server: serverUrl,
-				tool: toolName,
-				outcome: 'refused',
-				detail: 'server or tool is no longer available'
-			};
-			return;
-		}
+		const refuse = (detail: string): McpCallResult => {
+			const result = { server: serverUrl, tool: toolName, outcome: 'refused' as const, detail };
+			this.mcpResult = result;
+			this.mcpNote = `Fail-closed: ${detail}`;
+			this.#refreshMetrics();
+			return result;
+		};
+		if (!server || !tool) return refuse('server or tool is no longer available');
 		const problems = validateAgainst(tool.inputSchema, args);
-		if (problems.length > 0) {
-			this.mcpResult = {
-				server: server.url,
-				tool: tool.name,
-				outcome: 'refused',
-				detail: `arguments rejected: ${problems.join('; ')}`
-			};
-			return;
-		}
-		if (!this.#consent) {
-			this.mcpResult = { server: server.url, tool: tool.name, outcome: 'refused', detail: 'consent gate unavailable' };
-			return;
-		}
+		if (problems.length > 0) return refuse(`arguments rejected: ${problems.join('; ')}`);
+		if (!this.#consent) return refuse('consent gate unavailable');
 		const decision = await this.#consent.request({
 			kind: 'mcp_tool_call',
 			title: `Call MCP tool "${tool.name}"?`,
@@ -558,11 +553,7 @@ export class PlaygroundSession {
 			target: server.url,
 			arguments: args
 		});
-		if (decision === 'denied') {
-			this.mcpResult = { server: server.url, tool: tool.name, outcome: 'refused', detail: 'visitor declined' };
-			this.#refreshMetrics();
-			return;
-		}
+		if (decision === 'denied') return refuse('visitor declined');
 		this.mcpNote = `Calling ${tool.name}…`;
 		const result = await this.#mcp.call(server, tool.name, args);
 		this.mcpResult = { server: server.url, tool: tool.name, ...result };
@@ -571,6 +562,7 @@ export class PlaygroundSession {
 				? `MCP ${tool.name}: ${result.isError ? 'tool reported an error' : 'answered'}.`
 				: `Fail-closed: ${result.detail ?? result.outcome}.`;
 		this.#refreshMetrics();
+		return result;
 	}
 
 	denyMcpDiscovery(rawUrl: string): void {
@@ -630,6 +622,15 @@ export class PlaygroundSession {
 
 		await this.inference.refresh();
 		const peer = this.network.peers[0];
+		const mcpTools = this.mcpServers.flatMap((server) =>
+			server.tools.map((tool) => ({
+				functionName: mcpFunctionName(server, tool.name),
+				server: server.url,
+				tool: tool.name,
+				description: `${tool.description ?? tool.name} (MCP server ${server.name ?? new URL(server.url).hostname})`,
+				inputSchema: tool.inputSchema as Record<string, unknown>
+			}))
+		);
 		this.#runtime = new AgentRuntime({
 			network: this.network,
 			actions: this.#actions,
@@ -638,6 +639,8 @@ export class PlaygroundSession {
 			inference: this.inference.config(),
 			agentInference: this.inference.agentConfig(),
 			peerFallback: peer ? `/peers/${peer.id}/agent-manifest.json` : undefined,
+			mcpTools,
+			callMcp: (server, tool, args) => this.executeMcpTool(server, tool, args),
 			onProgress: ({ agent, status }) => {
 				this.agentStatus = { ...this.agentStatus, [agent]: status };
 				// A live clock on the active pill: a 60s model turn must not look
@@ -658,6 +661,13 @@ export class PlaygroundSession {
 		this.rows = this.#telemetry.rows();
 		this.unknownMetrics = this.#telemetry.unknownMetrics;
 	}
+}
+
+/** Model-facing function names are unique per host + tool, without slashes. */
+function mcpFunctionName(server: McpServer, tool: string): string {
+	const host = new URL(server.url).hostname.replace(/[^a-z0-9]/gi, '_').slice(0, 24);
+	const name = tool.replace(/[^a-z0-9_]/gi, '_');
+	return `mcp_${host}_${name}`.slice(0, 64);
 }
 
 async function getJson<T>(url: string): Promise<T> {

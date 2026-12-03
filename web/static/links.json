@@ -1,4 +1,8 @@
 {
   "version": 1,
-  "networks": {}
+  "networks": {
+    "dalangs_queryplan": {
+      "dba-policy": "https://fariswirakusuma.github.io/dalangs-dba-policy/dba_policy"
+    }
+  }
 }

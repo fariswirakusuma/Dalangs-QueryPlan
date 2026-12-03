@@ -12,7 +12,7 @@ describe('links.json', () => {
 		// not a manifest file: the runtime derives <base>/agent-manifest.json.
 		for (const bindings of Object.values(networks)) {
 			for (const url of Object.values(bindings)) {
-				expect(url).toMatch(/^https?:\/\/[^/]+\/[^/]+$/);
+				expect(url).toMatch(/^https?:\/\/[^/]+\/.+$/);
 				expect(url.endsWith('.json')).toBe(false);
 			}
 		}

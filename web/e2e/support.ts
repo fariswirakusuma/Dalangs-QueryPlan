@@ -11,14 +11,14 @@ export const panel = (page: Page, heading: string) =>
 export async function ready(page: Page) {
 	await page.goto('/');
 	await expect(page.getByText('network validated')).toBeVisible();
-	await expect(page.getByRole('button', { name: 'Compute Wasm Plan' })).toBeEnabled();
+	await expect(page.getByRole('button', { name: 'Compute Plan' })).toBeEnabled();
 }
 
 /** Runs the plan and waits for the run to finish (the Stop control disappears). */
 export async function runPlan(page: Page) {
-	await page.getByRole("button", { name: /Compute Wasm Plan|Running Wasm/ }).click();
+	await page.getByRole("button", { name: /Compute Plan/ }).click();
 	await expect(page.getByRole('button', { name: 'Stop' })).toHaveCount(0);
-	await expect(page.getByRole('button', { name: 'Compute Wasm Plan' })).toBeEnabled();
+	await expect(page.getByRole('button', { name: 'Compute Plan' })).toBeEnabled();
 }
 
 /** Switches the workspace tab without losing the in-memory session state. */

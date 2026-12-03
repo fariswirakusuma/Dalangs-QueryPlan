@@ -81,7 +81,13 @@ node scripts/peer_site.cjs   # http://localhost:3031/dba_policy
 
 Paste `http://localhost:3031/dba_policy` into **Peer network URL** and approve the consent dialog. Profile 0.3 reads the final path component as the network name (`dba_policy`) and derives `http://localhost:3031/agent-manifest.json`; a direct manifest URL also works. The `peer-second-origin.spec.ts` E2E proves the manifest/definition fetch, the local graph trace, and that the BYOK key is never sent.
 
-The published manifest intentionally advertises **no default cross-origin peer**: `peers` is empty and `links.json` has no bindings, so a dead host is never presented to a visitor. Deploy the bundle to a real second origin (Vercel project with `outputDirectory: "."`, static hosting, etc.), verify the manifest returns `200` with `Access-Control-Allow-Origin: *`, then add it to `peers` and `links.json` and push.
+The published peer is live on **GitHub Pages**, a second origin from the Vercel app:
+
+```text
+https://fariswirakusuma.github.io/dalangs-dba-policy/dba_policy
+```
+
+It returns the manifest with `Access-Control-Allow-Origin: *`; `agent-manifest.json`, `dalangs_network.json`, and `links.json` all reference that URL, so **Ask Peer Network** works without typing a URL. The GitHub Pages repo is public and contains only the two public artifacts.
 
 ### MCP scope
 
@@ -247,7 +253,7 @@ CI runs two jobs: `verify` (Go, contracts, web tests, type check, static build) 
 
 - Index recommendations cover single-column indexes. Composite indexes are not modelled.
 - `LEFT JOIN` and `RIGHT JOIN` parse, but are costed as inner joins.
-- The manifest advertises no default cross-origin peer. The same-origin `/peers/dba-policy/` bundle is a demo fallback; enter a real second-origin URL (or the local `peer_site.cjs`) in **Peer network URL** and approve consent.
+- The default cross-origin peer is published on GitHub Pages. The same-origin `/peers/dba-policy/` bundle remains a demo fallback; a custom URL (or the local `peer_site.cjs`) can override the default in **Peer Network URL**.
 - MCP supports multiple servers, `tools/list`, and `tools/call` from the dialog. OAuth-protected MCP servers fail closed, and the agent loop does not auto-select MCP tools; those calls are visitor-initiated.
 - The inference path is verified against a stub router and against a provider error response. No successful call to a commercial provider is part of the test suite.
 - Catalog state is not persisted across reloads.

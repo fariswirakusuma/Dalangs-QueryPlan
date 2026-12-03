@@ -28,7 +28,10 @@
       "output_schema": {
         "type": "object"
       },
-      "description": "Read-only peer front agent that returns a policy verdict for the shared plan summary."
+      "description": "Read-only peer front agent that returns a policy verdict for the shared plan summary.",
+      "function": {
+        "description": "Read-only peer front agent that returns a policy verdict for the shared plan summary."
+      }
     },
     {
       "name": "index_auditor",
@@ -42,7 +45,10 @@
       "output_schema": {
         "type": "object"
       },
-      "description": "Internal peer agent that audits an index candidate for risk and a safe alternative."
+      "description": "Internal peer agent that audits an index candidate for risk and a safe alternative.",
+      "function": {
+        "description": "Internal peer agent that audits an index candidate for risk and a safe alternative."
+      }
     }
   ],
   "tools": [],

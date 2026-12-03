@@ -102,7 +102,7 @@ test('runs all three agents against a mocked BYOK SSE stream', async ({ page }) 
 	await dialog.getByRole('button', { name: 'Save' }).click();
 	await expect(page.getByText('inference · byok')).toBeVisible();
 
-	await page.getByRole('button', { name: 'Run Agentic Optimizer' }).click();
+	await page.getByRole('button', { name: 'Run Agent Optimization' }).click();
 
 	const trace = panel(page, 'Agent loop');
 	// The loop must finish with every agent, not stall at "2 of 3 started".

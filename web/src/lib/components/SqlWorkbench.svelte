@@ -45,6 +45,20 @@
 		onDeleteQuery: (index: number) => void;
 		onLoadQuery: (index: number) => void;
 	} = $props();
+
+	// Ask Peer is never a dead button: without a target it focuses the URL field
+	// and explains what to enter, instead of silently disabling.
+	let peerHint = $state('');
+
+	function askPeer() {
+		peerHint = '';
+		if (!canAsk) {
+			peerHint = 'Enter a peer network URL first, then click Ask Peer Network.';
+			document.getElementById('peer-url')?.focus();
+			return;
+		}
+		onAsk();
+	}
 </script>
 
 <div class="scenarios">
@@ -84,19 +98,23 @@
 
 <div class="action-row">
 	<button class="btn-compute" onclick={onCompute} disabled={running}>
-		Compute Wasm Plan
+		Compute Plan
 	</button>
 	<button class="btn-agentic" onclick={onRun} disabled={running}>
-		Run Agentic Optimizer
+		Run Agent Optimization
 	</button>
 	{#if running}
 		<button class="btn-stop" onclick={onCancel}>Stop Run</button>
 	{/if}
-	<button class="btn-peer" onclick={onAsk} disabled={running || !canAsk}>
-		Ask peer
+	<button class="btn-peer" onclick={askPeer} disabled={running}>
+		Ask Peer Network
 	</button>
-	<span class="shortcut-hint">Ctrl + Enter runs Compute</span>
+	<span class="shortcut-hint">Ctrl + Enter runs Compute Plan</span>
 </div>
+<p class="run-hint">
+	<strong>Compute Plan</strong> runs the deterministic Go Wasm engine locally. <strong>Run Agent Optimization</strong>
+	streams the same plan through the three-agent LLM loop.
+</p>
 {#if running}
 	<div class="run-progress" role="progressbar" aria-label="Agent run in progress"><span></span></div>
 {/if}
@@ -108,10 +126,11 @@
 		type="url"
 		value={peerUrl}
 		oninput={(event) => onPeerUrlInput(event.currentTarget.value)}
-		placeholder="https://peer.example/agents/network (local demo: http://localhost:3031/dba_policy)"
+		placeholder="Default: DBA Policy peer · or https://peer.example/agents/network"
 		spellcheck="false"
 		disabled={running}
 	/>
+	{#if peerHint}<p class="peer-hint" role="status">{peerHint}</p>{/if}
 </div>
 
 {#if agenticFallback}
@@ -122,7 +141,7 @@
 		<p class="fallback-detail">
 			{fallbackReason
 				? 'The configured endpoint failed, so this run came from the local Wasm plan and heuristics. The provider message above is shown verbatim.'
-				: 'Run Agentic Optimizer ran without an active inference key/endpoint, so results came from local deterministic heuristics. Configure an inference provider for LLM reasoning.'}
+				: 'Run Agent Optimization ran without an active inference key/endpoint, so results came from local deterministic heuristics. Configure an inference provider for LLM reasoning.'}
 		</p>
 		<div class="fallback-actions">
 			<button class="secondary" onclick={onOpenSettings}>Configure OpenRouter (:free models) in Inference</button>
@@ -140,7 +159,7 @@
 		{#if error.canComputeLocally}
 			<div class="error-actions">
 				<button class="secondary" onclick={onOpenSettings}>Open Inference settings</button>
-				<button class="secondary" onclick={onCompute} disabled={running}>Compute Wasm Plan</button>
+				<button class="secondary" onclick={onCompute} disabled={running}>Compute Plan</button>
 			</div>
 		{/if}
 	</div>
@@ -357,6 +376,22 @@
 		color: var(--text-muted);
 		font-family: var(--mono);
 		font-size: 11px;
+	}
+	.run-hint {
+		margin: 0.45rem 0 0;
+		color: var(--text-muted);
+		font-size: 12px;
+		line-height: 1.45;
+	}
+	.run-hint strong {
+		color: var(--text-primary);
+		font-weight: 600;
+	}
+	.peer-hint {
+		margin: 0.3rem 0 0;
+		color: var(--warn);
+		font-family: var(--mono);
+		font-size: 11.5px;
 	}
 
 	.peer-input-row {

@@ -36,8 +36,22 @@ export class PeerTransport {
 				method: 'GET',
 				headers: { Accept: 'application/json' },
 				credentials: 'omit',
+				// A redirect to another origin is a new destination. Never follow
+				// it silently: fail closed and ask the visitor to enter the final
+				// URL so the consent dialog names the real origin.
+				redirect: 'manual',
 				signal: controller.signal
 			});
+			if (response.type === 'opaqueredirect' || (response.status >= 300 && response.status < 400)) {
+				this.#metrics.record('operation_outcome_status', 'refused');
+				return {
+					result: {
+						outcome: 'refused',
+						source: 'peer',
+						detail: 'the peer redirected; enter the final network URL so the new origin can be consented to'
+					}
+				};
+			}
 			if (!response.ok) {
 				this.#metrics.record('operation_outcome_status', 'failed');
 				return {

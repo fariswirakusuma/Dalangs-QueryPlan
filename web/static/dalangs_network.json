@@ -113,7 +113,10 @@
           }
         }
       },
-      "description": "Front agent that validates the SQL request, calls the Wasm cost model, and delegates bottleneck and index analysis."
+      "description": "Front agent that validates the SQL request, calls the Wasm cost model, and delegates bottleneck and index analysis.",
+      "function": {
+        "description": "Front agent that validates the SQL request, calls the Wasm cost model, and delegates bottleneck and index analysis."
+      }
     },
     {
       "name": "plan_detector",
@@ -182,7 +185,10 @@
           }
         }
       },
-      "description": "Specialist that identifies the dominant access-path or join bottleneck from the computed plan."
+      "description": "Specialist that identifies the dominant access-path or join bottleneck from the computed plan.",
+      "function": {
+        "description": "Specialist that identifies the dominant access-path or join bottleneck from the computed plan."
+      }
     },
     {
       "name": "index_projector",
@@ -302,7 +308,10 @@
           }
         }
       },
-      "description": "Specialist that projects and scores index candidates against the computed plan."
+      "description": "Specialist that projects and scores index candidates against the computed plan.",
+      "function": {
+        "description": "Specialist that projects and scores index candidates against the computed plan."
+      }
     }
   ],
   "tools": [
@@ -407,5 +416,17 @@
       }
     ]
   },
-  "peers": []
+  "peers": [
+    {
+      "id": "dba-policy",
+      "agent": "dba_policy_peer",
+      "manifest": "https://fariswirakusuma.github.io/dalangs-dba-policy/dba_policy",
+      "consent_required": true,
+      "sly_data_in": [
+        "query_text",
+        "plan_summary"
+      ],
+      "sly_data_out": []
+    }
+  ]
 }

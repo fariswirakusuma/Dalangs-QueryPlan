@@ -64,9 +64,9 @@ test('runs the agentic optimizer with 3 agents and shows rationale', async ({ pa
 	// model can spend a full 120s turn cap and still finish the run.
 	test.setTimeout(360_000);
 	await ready(page);
-	await page.getByRole('button', { name: 'Run Agentic Optimizer' }).click();
+	await page.getByRole('button', { name: 'Run Agent Optimization' }).click();
 	await expect(page.getByRole('button', { name: 'Stop' })).toHaveCount(0, { timeout: 300_000 });
-	await expect(page.getByRole('button', { name: 'Run Agentic Optimizer' })).toBeEnabled();
+	await expect(page.getByRole('button', { name: 'Run Agent Optimization' })).toBeEnabled();
 
 	await expect(panel(page, 'Agent loop')).toContainText('3 invocations');
 	// Each agent reports its ordered trail, not just a verdict.
@@ -120,7 +120,7 @@ test('refuses the cross-site peer call when consent is denied', async ({ page })
 	// The published manifest advertises no default peer, so the visitor names
 	// the second origin explicitly. The local peer server runs on 3031.
 	await page.locator('#peer-url').fill('http://localhost:3031/dba_policy');
-	await page.getByRole('button', { name: 'Ask peer' }).click();
+	await page.getByRole('button', { name: 'Ask Peer Network' }).click();
 
 	// The dialog must name the exact target and the fields that would travel.
 	const dialog = page.getByRole('alertdialog');
