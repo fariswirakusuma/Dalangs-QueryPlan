@@ -65,6 +65,8 @@ describe('McpClient', () => {
 		]);
 		expect(calls[2].headers['Mcp-Session-Id']).toBe('s1');
 		expect(calls[3].headers['Mcp-Session-Id']).toBe('s1');
+		expect(calls[2].headers['MCP-Protocol-Version']).toBe('2025-06-18');
+		expect(calls[3].headers['MCP-Protocol-Version']).toBe('2025-06-18');
 		for (const call of calls) {
 			expect(call.credentials).toBe('omit');
 			expect(call.headers.Authorization).toBeUndefined();

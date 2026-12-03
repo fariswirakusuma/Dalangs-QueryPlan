@@ -153,6 +153,8 @@ export class McpClient {
 				Accept: 'application/json, text/event-stream'
 			};
 			if (sessionId) headers['Mcp-Session-Id'] = sessionId;
+			// 2025-06-18 clients send the negotiated version after initialize.
+			if (method !== 'initialize') headers['MCP-Protocol-Version'] = MCP_PROTOCOL_VERSION;
 			const response = await fetch(url, {
 				method: 'POST',
 				headers,
