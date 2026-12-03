@@ -8,13 +8,16 @@
     "front_agent": "dba_policy_peer",
     "origin": "https://dalangs-queryplan-agentic.vercel.app",
     "manifest_url": "/peers/dba-policy/agent-manifest.json",
-    "network_definition": "/peers/dba-policy/agent-manifest.json"
+    "network_definition": "network.json"
   },
   "execution": {
     "surface": "browser",
     "runtime": "js-agent-runtime",
     "agent_invocation": "in-browser",
-    "validation": { "mode": "json_schema", "when": "pre_execution" },
+    "validation": {
+      "mode": "json_schema",
+      "when": "pre_execution"
+    },
     "limits": {
       "max_delegation_depth": 1,
       "max_agent_invocations": 2,
@@ -27,17 +30,31 @@
   "inference": {
     "default_router": null,
     "protocol": "https_sse",
-    "byok": { "supported": false, "credential_storage": "none" }
+    "byok": {
+      "supported": false,
+      "credential_storage": "none"
+    }
   },
   "sly_data": {
     "policy": "deny_by_default",
-    "accepts": ["query_text", "plan_summary"],
-    "rejects": ["catalog_stats", "byok_key", "authorization"]
+    "accepts": [
+      "query_text",
+      "plan_summary"
+    ],
+    "rejects": [
+      "catalog_stats",
+      "byok_key",
+      "authorization"
+    ]
   },
   "policy": {
     "read_only": true,
     "mutates_state": false,
-    "verdicts": ["keep", "add_index", "rewrite_join"],
+    "verdicts": [
+      "keep",
+      "add_index",
+      "rewrite_join"
+    ],
     "note": "This peer never writes. A timed-out call is reported as unknown_outcome and is not retried."
   },
   "consent": {

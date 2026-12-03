@@ -257,10 +257,17 @@ export function validateNetwork(definition: unknown): string[] {
 	return problems;
 }
 
+export interface PeerGraphAgent {
+	name: string;
+	instructions: string;
+	delegates: string[];
+}
+
 export interface PeerFrontAgent {
 	name: string;
 	instructions: string;
 	agents: string[];
+	graph: PeerGraphAgent[];
 }
 
 /**
@@ -292,6 +299,7 @@ export function validatePeerNetwork(
 	if (Array.isArray(definition.agents)) {
 		const names = new Set<string>();
 		const edges = new Map<string, string[]>();
+		const graph: PeerGraphAgent[] = [];
 		let front: PeerFrontAgent | undefined;
 		const frontName =
 			typeof definition.front_agent === 'string' && definition.front_agent
@@ -312,11 +320,17 @@ export function validatePeerNetwork(
 				? item.allow_delegation.filter((d): d is string => typeof d === 'string')
 				: [];
 			edges.set(item.name, deps);
+			graph.push({
+				name: item.name,
+				instructions: typeof item.instructions === 'string' ? item.instructions : '',
+				delegates: deps
+			});
 			if (item.name === frontName) {
 				front = {
 					name: item.name,
 					instructions: typeof item.instructions === 'string' ? item.instructions : '',
-					agents: []
+					agents: [],
+					graph: []
 				};
 			}
 		}
@@ -331,7 +345,10 @@ export function validatePeerNetwork(
 		}
 		const cycle = findCycle(edges);
 		if (cycle) problems.push(`peer delegation cycle: ${cycle.join(' -> ')}`);
-		if (front) front.agents = [...names];
+		if (front) {
+			front.agents = [...names];
+			front.graph = graph;
+		}
 		return { problems, frontAgent: front };
 	}
 
@@ -339,6 +356,7 @@ export function validatePeerNetwork(
 	if (Array.isArray(definition.tools) && definition.tools.length > 0) {
 		const names = new Set<string>();
 		const edges = new Map<string, string[]>();
+		const graph: PeerGraphAgent[] = [];
 		let firstName = '';
 		const byName = new Map<string, Record<string, unknown>>();
 		for (const entry of definition.tools) {
@@ -354,6 +372,13 @@ export function validatePeerNetwork(
 				? entry.tools.filter((t): t is string => typeof t === 'string' && !t.startsWith('http'))
 				: [];
 			edges.set(entry.name, sub);
+			const instructions =
+				typeof entry.instructions === 'string' && entry.instructions.trim() !== ''
+					? entry.instructions
+					: isObject(entry.function) && typeof entry.function.description === 'string'
+						? entry.function.description
+						: '';
+			graph.push({ name: entry.name, instructions, delegates: sub });
 		}
 		for (const [nodeName, deps] of edges) {
 			for (const dep of deps) {
@@ -380,7 +405,7 @@ export function validatePeerNetwork(
 					: 'Evaluate the shared query_text and plan_summary read-only.';
 		return {
 			problems,
-			frontAgent: { name: frontName, instructions, agents: [...names] }
+			frontAgent: { name: frontName, instructions, agents: [...names], graph }
 		};
 	}
 

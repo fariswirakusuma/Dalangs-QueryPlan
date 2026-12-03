@@ -140,6 +140,11 @@ export function resolvePeerDefinitionUrl(rawDefUrl: unknown, manifestUrl: string
 	let resolved: URL;
 	if (manifestUrl.startsWith('/')) {
 		if (trimmed.startsWith('/')) return trimmed;
+		if (!trimmed.includes('://')) {
+			// Resolve against the manifest path without needing window in tests.
+			const relative = new URL(trimmed, `https://local.invalid${manifestUrl}`);
+			return `${relative.pathname}${relative.search}${relative.hash}`;
+		}
 		try {
 			resolved = new URL(trimmed);
 		} catch {

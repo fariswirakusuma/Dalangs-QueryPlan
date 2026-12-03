@@ -58,6 +58,20 @@ Three zones:
 - **Browser runtime.** SvelteKit UI, JavaScript agent runtime, Wasm worker, WASM telemetry panel.
 - **External boundaries.** Stateless proxy (`Dockerfile.lambda`, also runnable locally), visitor-supplied inference (BYOK), optional cross-origin peer agent, optional MCP services.
 
+### Second-origin peer (Profile 0.3)
+
+`web/static/peers/dba-policy/` is a complete peer bundle: `agent-manifest.json` plus `network.json` with two agents (`dba_policy_peer` → `index_auditor`). Serve it on a second origin locally:
+
+```bash
+node scripts/peer_site.cjs   # http://localhost:3031/agent-manifest.json
+```
+
+Paste that URL into **Peer network URL** and approve the consent dialog. The `peer-second-origin.spec.ts` E2E proves the manifest/definition fetch, the local graph trace, and that the BYOK key is never sent. For production, deploy that directory as a second Vercel project; its `vercel.json` enables CORS.
+
+### MCP scope
+
+The MCP dialog performs third-party **discovery and consent** (JSON-RPC `initialize`). Grounded tool execution in this build is the registered local site action `run_cost_model`; MCP `tools/call` is not invoked. Profile 0.3's MVP check accepts a registered local site action as the grounded capability.
+
 ## Repository layout
 
 ```text

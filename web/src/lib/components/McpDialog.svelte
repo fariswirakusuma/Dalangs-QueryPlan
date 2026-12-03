@@ -47,6 +47,10 @@
 			Third-party MCP discovery and calls require explicit consent before any network contact. Invalid
 			endpoints and denied requests fail closed; credentials and private context never leave this tab.
 		</p>
+		<p class="scope">
+			Scope in this build: MCP discovery and consent (JSON-RPC <code>initialize</code>). Grounded tool execution
+			is the registered local site action <code>run_cost_model</code>; MCP <code>tools/call</code> is not invoked.
+		</p>
 
 		<div class="declared">
 			<p class="label">Declared by network</p>
@@ -123,6 +127,17 @@
 	}
 	h2 { margin-bottom: 0.5rem; font-size: 18px; }
 	.detail { margin: 0 0 0.75rem; color: var(--text-muted); font-size: 13px; }
+	.scope {
+		margin: 0 0 0.75rem;
+		border: 1px solid #CBD5E1;
+		border-left: 3px solid #0F766E;
+		border-radius: 6px;
+		background: #F8FAFC;
+		padding: 0.5rem 0.6rem;
+		color: #334155;
+		font-size: 12px;
+		line-height: 1.5;
+	}
 	.declared { margin-bottom: 0.75rem; padding: 0.6rem 0.75rem; border: 1px solid var(--border-crisp); border-radius: 6px; background: var(--bg-subtle); }
 	.label { margin: 0 0 0.35rem; color: var(--text-muted); font-size: 11px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; }
 	.empty { margin: 0; font-size: 13px; color: var(--text-muted); }

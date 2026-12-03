@@ -27,5 +27,12 @@ export default defineConfig({
 		trace: 'retain-on-failure',
 		video: 'off'
 	},
-	projects
+	projects,
+	webServer: {
+		command: 'node ../scripts/peer_site.cjs',
+		url: 'http://localhost:3031/agent-manifest.json',
+		reuseExistingServer: true,
+		timeout: 15_000,
+		env: { PEER_PORT: '3031' }
+	}
 });

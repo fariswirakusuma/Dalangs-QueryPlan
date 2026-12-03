@@ -52,6 +52,12 @@ describe('resolvePeerDefinitionUrl', () => {
 		).toBe('https://peer.example/agents/network.json');
 	});
 
+	it('resolves a relative definition against a same-origin manifest path', () => {
+		expect(resolvePeerDefinitionUrl('network.json', '/peers/dba-policy/agent-manifest.json')).toBe(
+			'/peers/dba-policy/network.json'
+		);
+	});
+
 	it('rejects credentials and protocol-relative URLs', () => {
 		expect(() =>
 			resolvePeerDefinitionUrl('https://user:pass@cdn.example/network.json', 'https://peer.example/agent-manifest.json')
