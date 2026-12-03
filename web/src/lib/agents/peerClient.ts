@@ -12,7 +12,8 @@ import type { ConsentGate } from './consentGuard';
 import { SlyData } from './slydataGuard';
 import { executePeerFrontAgent } from './peerExecutor';
 import type { InferenceConfig } from './inference';
-import { resolvePeerDefinitionUrl, validateMcpUrl, validatePeerUrl, type PeerResult } from './peerUrl';
+import { parsePeerReference, resolvePeerDefinitionUrl, validateMcpUrl, type PeerReference, type PeerResult } from './peerUrl';
+import { selectPeerNetwork } from './peerManifest';
 import { PeerTransport } from './peerTransport';
 import { validatePeerNetwork } from './validator';
 
@@ -64,19 +65,25 @@ export class PeerClient {
 	}): Promise<PeerResult> {
 		const customPeer = input.peerUrl?.trim();
 		if (customPeer) {
-			const manifestUrl = validatePeerUrl(customPeer);
+			const ref = parsePeerReference(customPeer);
 			const decision = await this.#consent.request({
 				kind: 'peer_network_load',
 				title: 'Load cross-origin peer network?',
 				detail:
 					'This fetches agent-manifest.json without credentials, validates its network fail-closed, and executes its front agent locally in this browser. Only peer_allowed sly_data fields are shared; local_only stats and BYOK keys never leave this tab.',
-				target: manifestUrl,
-				arguments: { manifest_url: manifestUrl, sly_data_in: ['query_text', 'plan_summary'] }
+				target: ref.manifestUrl,
+				arguments: {
+					manifest_url: ref.manifestUrl,
+					network: ref.networkName ?? '(single)',
+					sly_data_in: ['query_text', 'plan_summary']
+				}
 			});
-			if (decision === 'denied') return { outcome: 'refused', source: 'consent', detail: 'visitor declined' };
+			if (decision === 'denied') {
+				return { outcome: 'refused', source: 'consent', detail: 'visitor declined', keySent: false };
+			}
 
 			const exported = this.#preparePeerSlyData(input);
-			return this.#loadAndExecutePeer(manifestUrl, exported);
+			return this.#loadAndExecutePeer(ref, exported);
 		}
 
 		const peer = this.#network.peers[0];
@@ -90,7 +97,9 @@ export class PeerClient {
 			target: peer.manifest,
 			arguments: { agent: peer.agent, sly_data_in: peer.sly_data_in }
 		});
-		if (decision === 'denied') return { outcome: 'refused', source: 'consent', detail: 'visitor declined' };
+		if (decision === 'denied') {
+			return { outcome: 'refused', source: 'consent', detail: 'visitor declined', keySent: false };
+		}
 
 		const exported = this.#preparePeerSlyData(input);
 		if (!this.#spendRemoteCall()) return this.#remoteCallsExceeded('peer');
@@ -99,9 +108,9 @@ export class PeerClient {
 		// that was dispatched and then timed out reports unknown_outcome and is
 		// never retried, because a retry could repeat a write.
 		if (direct.outcome === 'unreachable' && this.#fallback) {
-			return this.#transport.readDemo(this.#fallback);
+			return { ...(await this.#transport.readDemo(this.#fallback)), keySent: false };
 		}
-		return direct;
+		return { ...direct, keySent: false };
 	}
 
 	/**
@@ -184,17 +193,41 @@ export class PeerClient {
 	}
 
 	#remoteCallsExceeded(source: string): PeerResult {
-		return { outcome: 'refused', source, detail: 'max_remote_calls reached' };
+		return { outcome: 'refused', source, detail: 'max_remote_calls reached', keySent: false };
 	}
 
-	async #loadAndExecutePeer(manifestUrl: string, slyData: Record<string, unknown>): Promise<PeerResult> {
+	async #loadAndExecutePeer(ref: PeerReference, slyData: Record<string, unknown>): Promise<PeerResult> {
 		const source = 'peer_local_runtime';
 		if (!this.#spendRemoteCall()) return this.#remoteCallsExceeded(source);
 
+		let manifestUrl = ref.manifestUrl;
+		let requested = ref.networkName;
 		const manifestFetch = await this.#transport.fetchJson(manifestUrl);
-		if ('result' in manifestFetch) return manifestFetch.result;
-		const manifest = isRecord(manifestFetch.data) ? manifestFetch.data : {};
-		const networkMeta = isRecord(manifest.network) ? manifest.network : {};
+		let manifestData: unknown;
+		if ('result' in manifestFetch) {
+			// `.../agents/<name>` may actually have been a site base. Retry only
+			// when the spec-style manifest URL was unreachable; a manifest that
+			// was found but lacks the exact network still fails closed.
+			if (!ref.networkName || !ref.fallbackManifestUrl) {
+				return { ...manifestFetch.result, keySent: false };
+			}
+			if (!this.#spendRemoteCall()) return this.#remoteCallsExceeded(source);
+			const fallback = await this.#transport.fetchJson(ref.fallbackManifestUrl);
+			if ('result' in fallback) return { ...manifestFetch.result, keySent: false };
+			manifestData = fallback.data;
+			manifestUrl = ref.fallbackManifestUrl;
+			requested = undefined;
+		} else {
+			manifestData = manifestFetch.data;
+		}
+
+		const manifest = isRecord(manifestData) ? manifestData : {};
+		const selected = selectPeerNetwork(manifest, requested);
+		if ('error' in selected) {
+			this.#metrics.record('operation_outcome_status', 'failed');
+			return { outcome: 'refused', source: 'peer_validation', detail: selected.error, keySent: false };
+		}
+		const { definitionRef, declaredFront, peerId } = selected;
 
 		const peerSly =
 			isRecord(manifest.sly_data) && Array.isArray(manifest.sly_data.accepts)
@@ -206,38 +239,54 @@ export class PeerClient {
 
 		let definitionUrl: string;
 		try {
-			definitionUrl = resolvePeerDefinitionUrl(networkMeta.network_definition, manifestUrl);
+			definitionUrl = resolvePeerDefinitionUrl(definitionRef, manifestUrl);
 		} catch (error) {
 			this.#metrics.record('operation_outcome_status', 'failed');
 			return {
 				outcome: 'refused',
 				source: 'peer_validation',
-				detail: error instanceof Error ? error.message : String(error)
+				detail: error instanceof Error ? error.message : String(error),
+				keySent: false
 			};
+		}
+
+		const manifestOrigin = manifestUrl.startsWith('/') ? '' : new URL(manifestUrl).origin;
+		const definitionOrigin = definitionUrl.startsWith('/') ? manifestOrigin : new URL(definitionUrl).origin;
+		if (definitionOrigin !== manifestOrigin) {
+			const decision = await this.#consent.request({
+				kind: 'peer_network_load',
+				title: 'Load the peer network definition from another origin?',
+				detail:
+					'The manifest points to a network definition on a different origin. It is fetched without credentials and validated fail-closed before execution.',
+				target: definitionUrl,
+				arguments: { manifest_url: manifestUrl, definition_url: definitionUrl }
+			});
+			if (decision === 'denied') {
+				return { outcome: 'refused', source: 'consent', detail: 'visitor declined', keySent: false };
+			}
 		}
 
 		let definition: unknown = manifest;
 		if (definitionUrl !== manifestUrl) {
 			if (!this.#spendRemoteCall()) return this.#remoteCallsExceeded(source);
 			const defFetch = await this.#transport.fetchJson(definitionUrl);
-			if ('result' in defFetch) return defFetch.result;
+			if ('result' in defFetch) return { ...defFetch.result, keySent: false };
 			definition = defFetch.data;
 		}
 
-		const declaredFront = typeof networkMeta.front_agent === 'string' ? networkMeta.front_agent : undefined;
 		const validated = validatePeerNetwork(definition, declaredFront);
 		if (validated.problems.length > 0 || !validated.frontAgent) {
 			this.#metrics.record('operation_outcome_status', 'failed');
 			return {
 				outcome: 'refused',
 				source: 'peer_validation',
-				detail: `peer network rejected before execution: ${validated.problems.join('; ')}`
+				detail: `peer network rejected before execution: ${validated.problems.join('; ')}`,
+				keySent: false
 			};
 		}
 
-		const peerId = typeof networkMeta.id === 'string' && networkMeta.id ? networkMeta.id : manifestUrl;
 		const slot = this.#inference ?? Object.values(this.#agentInference)[0] ?? null;
-		return executePeerFrontAgent({
+		const result = await executePeerFrontAgent({
 			slot,
 			peerId,
 			frontAgent: validated.frontAgent,
@@ -246,6 +295,7 @@ export class PeerClient {
 			metrics: this.#metrics,
 			timeoutMs: this.#transport.timeoutMs
 		});
+		return { ...result, keySent: false };
 	}
 }
 

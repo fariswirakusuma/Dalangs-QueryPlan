@@ -2,7 +2,7 @@
   "manifest_version": "1.0",
   "spec_profile": "worldwide-agentic-web-mvp/0.3",
   "network": {
-    "id": "dalangs.queryplan",
+    "id": "dalangs_queryplan",
     "display_name": "Dalangs QueryPlan",
     "description": "Browser-native multi-agent SQL execution plan optimizer with a deterministic Go Wasm cost model.",
     "front_agent": "query_orchestrator",

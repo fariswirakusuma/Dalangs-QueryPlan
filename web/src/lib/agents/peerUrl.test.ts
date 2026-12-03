@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { validateMcpUrl } from './peerUrl';
+import { parsePeerReference, resolvePeerDefinitionUrl, validateMcpUrl } from './peerUrl';
 
 describe('validateMcpUrl', () => {
 	it('accepts https endpoints and localhost http for development', () => {
@@ -14,5 +14,50 @@ describe('validateMcpUrl', () => {
 		expect(() => validateMcpUrl('https://user:pass@tools.example/mcp')).toThrow(/credentials/);
 		expect(() => validateMcpUrl('http://tools.example/mcp')).toThrow(/HTTPS/);
 		expect(() => validateMcpUrl('not a url')).toThrow(/invalid/);
+	});
+});
+
+describe('parsePeerReference', () => {
+	it('maps the Profile 0.3 network URL to the site manifest', () => {
+		expect(parsePeerReference('https://peer.example/agents/transit')).toEqual({
+			manifestUrl: 'https://peer.example/agents/agent-manifest.json',
+			networkName: 'transit',
+			fallbackManifestUrl: 'https://peer.example/agents/transit/agent-manifest.json'
+		});
+	});
+
+	it('treats a manifest URL as a single-network manifest', () => {
+		expect(parsePeerReference('https://peer.example/agent-manifest.json')).toEqual({
+			manifestUrl: 'https://peer.example/agent-manifest.json'
+		});
+	});
+
+	it('maps a bare origin to /agent-manifest.json', () => {
+		expect(parsePeerReference('https://peer.example')).toEqual({
+			manifestUrl: 'https://peer.example/agent-manifest.json'
+		});
+	});
+});
+
+describe('resolvePeerDefinitionUrl', () => {
+	it('allows an absolute definition on another origin', () => {
+		expect(
+			resolvePeerDefinitionUrl('https://cdn.example/network.json', 'https://peer.example/agent-manifest.json')
+		).toBe('https://cdn.example/network.json');
+	});
+
+	it('resolves a relative definition against the manifest', () => {
+		expect(
+			resolvePeerDefinitionUrl('network.json', 'https://peer.example/agents/agent-manifest.json')
+		).toBe('https://peer.example/agents/network.json');
+	});
+
+	it('rejects credentials and protocol-relative URLs', () => {
+		expect(() =>
+			resolvePeerDefinitionUrl('https://user:pass@cdn.example/network.json', 'https://peer.example/agent-manifest.json')
+		).toThrow(/credentials/);
+		expect(() => resolvePeerDefinitionUrl('//cdn.example/network.json', 'https://peer.example/agent-manifest.json')).toThrow(
+			/protocol-relative/
+		);
 	});
 });

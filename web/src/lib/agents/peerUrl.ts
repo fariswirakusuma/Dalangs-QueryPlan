@@ -11,6 +11,8 @@ export interface PeerResult {
 	source: string;
 	body?: unknown;
 	detail?: string;
+	/** False for every path: a peer never receives the caller's BYOK key. */
+	keySent?: boolean;
 }
 
 const LOCAL_DEV_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', '::1']);
@@ -40,9 +42,64 @@ export function validateMcpUrl(rawUrl: string): string {
 }
 
 /**
- * Validates and normalizes a peer URL before any consent dialog or fetch.
- * Enforces HTTPS for remote origins, blocks embedded URL credentials and
- * protocol-relative URLs, and maps a base network URL to agent-manifest.json.
+ * A peer reference is either a manifest URL or the Profile 0.3 peer-network
+ * form `https://peer.example/agents/<network>`: the final path component is the
+ * network name and the preceding path is the site base.
+ */
+export interface PeerReference {
+	manifestUrl: string;
+	networkName?: string;
+	/** If a network reference 404s, retry the raw URL as a site base. */
+	fallbackManifestUrl?: string;
+}
+
+/**
+ * Validates a peer reference before any consent dialog or fetch. HTTPS is
+ * required off localhost; credentials and protocol-relative forms are refused.
+ */
+export function parsePeerReference(rawUrl: string): PeerReference {
+	const trimmed = rawUrl.trim();
+	if (!trimmed) throw new Error('peer URL cannot be empty');
+	if (trimmed.startsWith('//')) throw new Error('protocol-relative peer URLs are not allowed');
+	if (trimmed.startsWith('/')) {
+		const [pathOnly] = trimmed.split(/[?#]/);
+		return {
+			manifestUrl: pathOnly.endsWith('.json') ? trimmed : `${trimmed.replace(/\/+$/, '')}/agent-manifest.json`
+		};
+	}
+	let url: URL;
+	try {
+		url = new URL(trimmed);
+	} catch {
+		throw new Error(`invalid peer URL: ${rawUrl}`);
+	}
+	if (url.username !== '' || url.password !== '') {
+		throw new Error('peer URL must not contain embedded credentials');
+	}
+	const allowedHttp = url.protocol === 'http:' && LOCAL_DEV_HOSTS.has(url.hostname);
+	if (url.protocol !== 'https:' && !allowedHttp) {
+		throw new Error('peer URL must use HTTPS (only localhost may use HTTP)');
+	}
+	if (url.pathname.endsWith('.json')) return { manifestUrl: url.toString() };
+	const path = url.pathname.replace(/\/+$/, '');
+	const segments = path.split('/').filter(Boolean);
+	if (segments.length === 0) {
+		return { manifestUrl: `${url.origin}/agent-manifest.json` };
+	}
+	const networkName = segments[segments.length - 1];
+	const basePath = segments.slice(0, -1).join('/');
+	const base = `${url.origin}${basePath ? `/${basePath}` : ''}`;
+	return {
+		manifestUrl: `${base}/agent-manifest.json`,
+		networkName,
+		fallbackManifestUrl: `${url.origin}${path}/agent-manifest.json`
+	};
+}
+
+/**
+ * Legacy base-URL helper: a non-JSON URL is treated as a site base and gets
+ * /agent-manifest.json appended. parsePeerReference implements the Profile 0.3
+ * `/agents/<network>` form used by the peer loader.
  */
 export function validatePeerUrl(rawUrl: string): string {
 	const trimmed = rawUrl.trim();
@@ -71,35 +128,36 @@ export function validatePeerUrl(rawUrl: string): string {
 	return url.toString();
 }
 
-/** Resolves network.network_definition from a consented manifest, same origin only. */
+/** Resolves a manifest's hocon / network_definition, cross-origin allowed. */
 export function resolvePeerDefinitionUrl(rawDefUrl: unknown, manifestUrl: string): string {
 	if (typeof rawDefUrl !== 'string' || rawDefUrl.trim() === '') {
-		throw new Error('peer agent-manifest.json is missing network.network_definition');
+		throw new Error('peer agent-manifest.json is missing hocon or network_definition');
 	}
 	const trimmed = rawDefUrl.trim();
 	if (trimmed.startsWith('//')) {
-		throw new Error('protocol-relative peer network_definition URLs are not allowed');
+		throw new Error('protocol-relative peer network definition URLs are not allowed');
 	}
-	if (manifestUrl.startsWith('/')) {
-		if (!trimmed.startsWith('/')) {
-			throw new Error('relative peer manifest requires a same-origin / path for network_definition');
-		}
-		return trimmed;
-	}
-	const manifestParsed = new URL(manifestUrl);
 	let resolved: URL;
-	try {
-		resolved = new URL(trimmed, manifestParsed);
-	} catch {
-		throw new Error(`invalid peer network_definition URL: ${trimmed}`);
+	if (manifestUrl.startsWith('/')) {
+		if (trimmed.startsWith('/')) return trimmed;
+		try {
+			resolved = new URL(trimmed);
+		} catch {
+			throw new Error(`invalid peer network definition URL: ${trimmed}`);
+		}
+	} else {
+		try {
+			resolved = new URL(trimmed, new URL(manifestUrl));
+		} catch {
+			throw new Error(`invalid peer network definition URL: ${trimmed}`);
+		}
 	}
 	if (resolved.username !== '' || resolved.password !== '') {
-		throw new Error('peer network_definition URL must not contain embedded credentials');
+		throw new Error('peer network definition URL must not contain embedded credentials');
 	}
-	if (resolved.origin !== manifestParsed.origin) {
-		throw new Error(
-			`peer network_definition origin (${resolved.origin}) does not match consented manifest origin (${manifestParsed.origin})`
-		);
+	const allowedHttp = resolved.protocol === 'http:' && LOCAL_DEV_HOSTS.has(resolved.hostname);
+	if (resolved.protocol !== 'https:' && !allowedHttp) {
+		throw new Error('peer network definition URL must use HTTPS (localhost may use HTTP)');
 	}
 	return resolved.toString();
 }

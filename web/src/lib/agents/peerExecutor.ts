@@ -31,11 +31,14 @@ export async function executePeerFrontAgent(exec: PeerExecution): Promise<PeerRe
 		return {
 			outcome: 'answered',
 			source,
+			keySent: false,
 			body: {
 				peer: exec.peerId,
 				front_agent: exec.frontAgent.name,
 				validated_agents: exec.frontAgent.agents,
 				mode: 'deterministic',
+				router: 'caller',
+				credential_sent: false,
 				sly_data_sent: slyDataSent,
 				instructions_preview: exec.frontAgent.instructions.slice(0, 180),
 				policy: exec.policy ?? null
@@ -70,11 +73,14 @@ export async function executePeerFrontAgent(exec: PeerExecution): Promise<PeerRe
 		return {
 			outcome: 'answered',
 			source,
+			keySent: false,
 			body: {
 				peer: exec.peerId,
 				front_agent: exec.frontAgent.name,
 				validated_agents: exec.frontAgent.agents,
 				mode: 'inference',
+				router: 'caller',
+				credential_sent: false,
 				sly_data_sent: slyDataSent,
 				response: parsed ?? result.text
 			}
@@ -85,6 +91,7 @@ export async function executePeerFrontAgent(exec: PeerExecution): Promise<PeerRe
 			return {
 				outcome: 'unknown_outcome',
 				source,
+				keySent: false,
 				detail: 'peer inference timed out in the browser; operation outcome is unknown'
 			};
 		}
@@ -92,6 +99,7 @@ export async function executePeerFrontAgent(exec: PeerExecution): Promise<PeerRe
 		return {
 			outcome: 'unreachable',
 			source,
+			keySent: false,
 			detail: error instanceof Error ? error.message : String(error)
 		};
 	} finally {

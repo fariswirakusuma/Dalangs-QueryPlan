@@ -341,17 +341,19 @@ describe('peer boundary', () => {
 		expect(result.outcome).toBe('answered');
 		expect(result.source).toBe('peer_local_runtime');
 		expect(metrics.values.get('sly_data_filtered_fields_count')).toBe(1);
-		expect(calls).toHaveLength(3);
+		// The spec-form URL probes the parent manifest first, then the base
+		// fallback used by this legacy peer layout, the definition, and the model.
+		expect(calls).toHaveLength(4);
 		// Peer fetches never carry credentials or BYOK keys
-		expect(calls[0].method).toBe('GET');
-		expect(calls[0].credentials).toBe('omit');
-		expect(JSON.stringify(calls[0].headers)).not.toContain('sk-visitor-secret-123');
-		expect(calls[1].method).toBe('GET');
-		expect(calls[1].credentials).toBe('omit');
+		for (const index of [0, 1, 2]) {
+			expect(calls[index].method).toBe('GET');
+			expect(calls[index].credentials).toBe('omit');
+			expect(JSON.stringify(calls[index].headers)).not.toContain('sk-visitor-secret-123');
+		}
 		// BYOK inference call carries caller's key ONLY to caller's inference endpoint and omits local_only catalog_stats
-		expect(calls[2].url).toBe('https://api.openai.com/v1/chat/completions');
-		expect(calls[2].body).not.toContain('secretRows');
-		expect(calls[2].body).toContain('SeqScan on orders');
+		expect(calls[3].url).toBe('https://api.openai.com/v1/chat/completions');
+		expect(calls[3].body).not.toContain('secretRows');
+		expect(calls[3].body).toContain('SeqScan on orders');
 	});
 
 	it('fails closed when a cross-origin peer network contains a delegation cycle', async () => {

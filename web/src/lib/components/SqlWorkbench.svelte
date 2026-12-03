@@ -149,9 +149,17 @@
 			<span class="tag" class:ok={peer.outcome === 'answered'} class:warn={peer.outcome === 'unknown_outcome'} class:bad={peer.outcome !== 'answered' && peer.outcome !== 'unknown_outcome'}>
 				peer · {peer.outcome}
 			</span>
+			{#if peer.keySent === false}
+				<span class="tag key-guard">BYOK key not sent</span>
+			{/if}
 			<span class="source">source: {peer.source}</span>
 		</div>
 		{#if peer.detail}<p class="detail">{peer.detail}</p>{/if}
+		{#if peer.keySent === false}
+			<p class="key-line">
+				The peer ran locally on the caller's router. No BYOK credential was sent to the peer origin.
+			</p>
+		{/if}
 		{#if peer.body}<pre>{JSON.stringify(peer.body, null, 2)}</pre>{/if}
 	</div>
 {/if}
@@ -277,6 +285,17 @@
 		border-color: #0F766E;
 	}
 
+	.tag.key-guard {
+		border-color: #10B981;
+		background: #ECFDF5;
+		color: #0F766E;
+	}
+	.key-line {
+		margin: 0.35rem 0 0;
+		color: #475569;
+		font-size: 12px;
+		line-height: 1.45;
+	}
 	.btn-stop {
 		background-color: #dc2626;
 		color: #ffffff;
