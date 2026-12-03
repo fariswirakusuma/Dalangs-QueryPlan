@@ -1,6 +1,11 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { ROUTER_LABEL, type InferenceSettings } from '#lib/agents/inference';
+	import {
+		DEFAULT_BYOK_ENDPOINT,
+		DEFAULT_BYOK_MODEL,
+		ROUTER_LABEL,
+		type InferenceSettings
+	} from '#lib/agents/inference';
 	import { fetchFreeModels, FREE_FALLBACK, formatContext, type FreeModelOption } from '#lib/agents/freeModels';
 
 	let {
@@ -44,6 +49,53 @@
 	let revealEndpoint = $state(false);
 	let customEndpoint = $state('');
 	const routerDisplay = $derived(routerDefault ? ROUTER_LABEL : 'Custom router endpoint');
+
+	// OpenAI-compatible providers whose APIs allow direct browser CORS. A key
+	// is only valid for the provider that issued it; the select keeps them paired.
+	const BYOK_PROVIDERS = [
+		{
+			id: 'openrouter',
+			label: 'OpenRouter',
+			endpoint: DEFAULT_BYOK_ENDPOINT,
+			model: DEFAULT_BYOK_MODEL
+		},
+		{
+			id: 'openai',
+			label: 'OpenAI',
+			endpoint: 'https://api.openai.com/v1/chat/completions',
+			model: 'gpt-4o-mini'
+		},
+		{
+			id: 'groq',
+			label: 'Groq',
+			endpoint: 'https://api.groq.com/openai/v1/chat/completions',
+			model: 'llama-3.3-70b-versatile'
+		},
+		{
+			id: 'mistral',
+			label: 'Mistral',
+			endpoint: 'https://api.mistral.ai/v1/chat/completions',
+			model: 'mistral-small-latest'
+		},
+		{
+			id: 'together',
+			label: 'Together',
+			endpoint: 'https://api.together.xyz/v1/chat/completions',
+			model: 'meta-llama/Llama-3.3-70B-Instruct-Turbo'
+		},
+		{ id: 'custom', label: 'Custom endpoint', endpoint: '', model: '' }
+	];
+	const byokProvider = $derived(
+		BYOK_PROVIDERS.find((provider) => provider.endpoint === form.byokEndpoint)?.id ?? 'custom'
+	);
+
+	function selectProvider(id: string) {
+		const provider = BYOK_PROVIDERS.find((entry) => entry.id === id);
+		if (!provider) return;
+		// Custom clears the preset so the visitor can type any compatible URL.
+		form.byokEndpoint = provider.endpoint;
+		form.byokModel = provider.model;
+	}
 
 	async function loadModels() {
 		loading = true;
@@ -116,8 +168,8 @@
 			...form,
 			mode: 'router',
 			routerModel: '',
-			byokEndpoint: 'https://api.openai.com/v1/chat/completions',
-			byokModel: 'gpt-4o-mini',
+			byokEndpoint: DEFAULT_BYOK_ENDPOINT,
+			byokModel: DEFAULT_BYOK_MODEL,
 			byokKey: '',
 			agents: resetAgents
 		});
@@ -220,6 +272,18 @@
 				</div>
 			{:else}
 				<div class="field">
+					<label for="byok-provider">Provider</label>
+					<select
+						id="byok-provider"
+						value={byokProvider}
+						onchange={(event) => selectProvider(event.currentTarget.value)}
+					>
+						{#each BYOK_PROVIDERS as provider (provider.id)}
+							<option value={provider.id}>{provider.label}</option>
+						{/each}
+					</select>
+				</div>
+				<div class="field">
 					<label for="byok-endpoint">OpenAI-compatible endpoint</label>
 					<input id="byok-endpoint" bind:value={form.byokEndpoint} />
 				</div>
@@ -229,11 +293,19 @@
 				</div>
 				<p class="hint">
 					BYOK spends your own key over HTTPS directly from this tab, so any model id your provider accepts
-					is allowed here — the proxy's free-tier gate does not apply. The key must belong to the endpoint
-					above (an OpenRouter key will be rejected by <code>api.openai.com</code>, and the other way
-					around). A blank key makes no model call: the header shows
-					<code>deterministic · no credential</code> and the run stays local.
+					is allowed here — the proxy's free-tier gate does not apply. The key must belong to the provider
+					above; the endpoint and model stay editable for any OpenAI-compatible service. A blank key makes
+					no model call: the header shows <code>deterministic · no credential</code> and the run stays
+					local.
 				</p>
+				{#if form.byokKey.trim().startsWith('sk-or-v1-') && byokProvider !== 'openrouter'}
+					<p class="hint warn">
+						This looks like an OpenRouter key. Select OpenRouter above, or the provider will reject it.
+					</p>
+				{/if}
+				{#if form.byokKey.trim().startsWith('gsk_') && byokProvider !== 'groq'}
+					<p class="hint warn">This looks like a Groq key. Select Groq above, or the provider will reject it.</p>
+				{/if}
 				<div class="field">
 					<label for="byok-key">API key (memory only)</label>
 					<input id="byok-key" type="password" autocomplete="off" spellcheck="false" bind:value={form.byokKey} />

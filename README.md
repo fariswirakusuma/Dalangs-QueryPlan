@@ -123,6 +123,8 @@ The files are validated as one set. `validateContractSet()` in `web/src/lib/agen
 
 Each of the three agents can use its own inference endpoint. In the Inference dialog an agent either inherits the default slot or declares a router or BYOK endpoint and model. A run whose agents used different slots reports mode `mixed`; the trace records the mode per invocation.
 
+BYOK ships provider presets for **OpenRouter** (the default), **OpenAI**, **Groq**, **Mistral**, and **Together**, plus a **Custom endpoint** option. The endpoint and model remain editable, so any OpenAI-compatible provider that permits browser CORS works; the key must belong to the selected provider.
+
 ## Security properties
 
 - **Origin allowlist.** The proxy rejects unlisted origins with `403` before rate limiting or any upstream call. Wildcards are rejected at boot.

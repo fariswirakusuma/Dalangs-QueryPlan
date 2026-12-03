@@ -29,6 +29,10 @@ export interface ChatTool {
 
 export type InferenceMode = 'router' | 'byok';
 
+/** BYOK defaults: the same provider family the site's default router uses. */
+export const DEFAULT_BYOK_ENDPOINT = 'https://openrouter.ai/api/v1/chat/completions';
+export const DEFAULT_BYOK_MODEL = 'openai/gpt-4o-mini';
+
 export interface InferenceConfig {
 	mode: InferenceMode;
 	endpoint: string;

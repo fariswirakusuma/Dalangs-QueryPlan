@@ -5,7 +5,14 @@
 // sly_data, and wiped on unload. Nothing here builds an AgentRuntime; the
 // session does that from the config these methods return.
 
-import { buildApiUrl, type InferenceConfig, type InferenceMode, type InferenceSettings } from '#lib/agents/inference';
+import {
+	buildApiUrl,
+	DEFAULT_BYOK_ENDPOINT,
+	DEFAULT_BYOK_MODEL,
+	type InferenceConfig,
+	type InferenceMode,
+	type InferenceSettings
+} from '#lib/agents/inference';
 
 export type InferenceTarget = InferenceMode | 'none';
 
@@ -20,8 +27,8 @@ const DEFAULT_SETTINGS: InferenceSettings = {
 	// Empty means "whatever UPSTREAM_MODEL the proxy holds": the site owns its
 	// default model, and a pinned client id would silently override it.
 	routerModel: '',
-	byokEndpoint: 'https://api.openai.com/v1/chat/completions',
-	byokModel: 'gpt-4o-mini',
+	byokEndpoint: DEFAULT_BYOK_ENDPOINT,
+	byokModel: DEFAULT_BYOK_MODEL,
 	byokKey: '',
 	agents: {}
 };
