@@ -43,7 +43,7 @@ Banner source: [`docs/banner.html`](docs/banner.html). Industrial light enterpri
 | Browser JavaScript | SvelteKit **3.4**, Svelte **5.59**, Vite **8.4**, ES modules + module Web Worker |
 | Node (image build) | **Node 24** (`deploy/Dockerfile.frontend`) |
 | Proxy | Go **Fiber 2.52** on `net/http`, SSE passthrough, no session or database |
-| AWS Lambda | Container image on **`provided.al2023`**, **x86_64**, **256 MB**, **120 s**, **3** reserved concurrency, `InvokeMode: RESPONSE_STREAM`, built with `-tags lambda.norpc` |
+| AWS Lambda | Container image on **`provided.al2023`**, **x86_64**, **256 MB**, **120 s**, unreserved concurrency (account minimum; reserve after a quota increase), `InvokeMode: RESPONSE_STREAM`, built with `-tags lambda.norpc` |
 | Frontend hosting | Static SvelteKit (adapter-static) on Vercel; `nginx:1.29-alpine` for the local full-profile image |
 
 ## Architecture

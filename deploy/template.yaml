@@ -49,7 +49,9 @@ Globals:
     # Must stay above MAX_TURN_MS (120 s) in the browser, or Lambda truncates
     # a stream the client was still reading.
     Timeout: 120
-    ReservedConcurrentExecutions: 3
+    # Reserved concurrency is omitted: this account's total concurrency is at
+    # the 10-unreserved minimum, so a reservation fails at deploy. Add
+    # ReservedConcurrentExecutions: 3 after a quota increase.
     Architectures:
       - x86_64
 
