@@ -14,7 +14,6 @@ import (
 	"log"
 	"net"
 	"net/http"
-	"net/url"
 	"time"
 
 	"github.com/aws/aws-lambda-go/events"
@@ -35,7 +34,6 @@ var framingHeaders = map[string]bool{
 
 type host struct {
 	base     string
-	addr     string
 	client   *http.Client
 	shutdown func() error
 }
@@ -56,7 +54,6 @@ func New(cfg proxy.Config) (*host, error) {
 	}()
 	return &host{
 		base: "http://" + ln.Addr().String(),
-		addr: ln.Addr().String(),
 		// No overall Timeout: a completion may stream past any fixed budget.
 		client: &http.Client{
 			Transport: &http.Transport{MaxIdleConns: 4, IdleConnTimeout: 90 * time.Second},
@@ -75,21 +72,29 @@ func (s *host) Handle(ctx context.Context, event *events.LambdaFunctionURLReques
 		payload = decoded
 	}
 
-	target := s.base + event.RawPath
-	if event.RawQueryString != "" {
-		target += "?" + event.RawQueryString
+	// The proxy owns exactly two routes. Selecting the path from a fixed
+	// allowlist keeps the untrusted event path from choosing a network target;
+	// the method is allowlisted for the same reason.
+	var path, method string
+	requested := event.RequestContext.HTTP.Method
+	if requested == "" {
+		requested = http.MethodGet
 	}
-	// The event path is untrusted, but it can never change the destination:
-	// the only allowed origin is the loopback proxy this process just started.
-	parsed, err := url.Parse(target)
-	if err != nil || parsed.Scheme != "http" || parsed.Host != s.addr {
-		return reply(http.StatusBadRequest, `{"error":"invalid_request"}`), nil
+	switch event.RawPath {
+	case "/healthz":
+		if requested != http.MethodGet && requested != http.MethodOptions {
+			return reply(http.StatusMethodNotAllowed, `{"error":"method_not_allowed"}`), nil
+		}
+		path, method = "/healthz", requested
+	case "/api/chat":
+		if requested != http.MethodPost && requested != http.MethodOptions {
+			return reply(http.StatusMethodNotAllowed, `{"error":"method_not_allowed"}`), nil
+		}
+		path, method = "/api/chat", requested
+	default:
+		return reply(http.StatusNotFound, `{"error":"not_found"}`), nil
 	}
-	method := event.RequestContext.HTTP.Method
-	if method == "" {
-		method = http.MethodGet
-	}
-	req, err := http.NewRequestWithContext(ctx, method, parsed.String(), bytes.NewReader(payload))
+	req, err := http.NewRequestWithContext(ctx, method, s.base+path, bytes.NewReader(payload))
 	if err != nil {
 		return reply(http.StatusBadRequest, `{"error":"invalid_request"}`), nil
 	}
@@ -103,7 +108,7 @@ func (s *host) Handle(ctx context.Context, event *events.LambdaFunctionURLReques
 	resp, err := s.client.Do(req)
 	if err != nil {
 		// The browser gets a proxy fault it can show, not a Lambda error page.
-		log.Printf("dalangs-lambda: %s %s: %v", method, event.RawPath, err)
+		log.Printf("dalangs-lambda: %s %s: %v", method, path, err)
 		return reply(http.StatusBadGateway, `{"error":"proxy_unreachable"}`), nil
 	}
 	return stream(resp), nil
