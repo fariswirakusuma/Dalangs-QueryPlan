@@ -15,6 +15,7 @@
   <img src="https://img.shields.io/badge/Profile-0.3%20Agentic%20Web-0F766E" alt="Profile 0.3" />
   <img src="https://img.shields.io/badge/Transport-SSE%20streaming-0F766E" alt="SSE streaming" />
   <img src="https://img.shields.io/badge/License-Apache%202.0-0F766E" alt="Apache 2.0" />
+  <a href="https://github.com/fariswirakusuma/Dalangs-QueryPlan/security/code-scanning"><img src="https://github.com/fariswirakusuma/Dalangs-QueryPlan/actions/workflows/github-code-scanning/codeql/badge.svg" alt="CodeQL" /></a>
 </p>
 
 A browser-native SQL execution plan optimizer with a deterministic Go/WebAssembly cost model and a three-agent orchestration runtime, built against the Worldwide Agentic Web MVP (Profile 0.3) specification.
@@ -130,6 +131,15 @@ Each of the three agents can use its own inference endpoint. In the Inference di
 - **BYOK credentials.** A visitor key is held in tab memory, sent only to the visitor's endpoint, excluded from `sly_data`, telemetry, and storage, and cleared on unload. The default proxy route never receives it.
 - **Outcome reporting.** A peer call that was dispatched and then timed out is reported as `unknown_outcome` and is not retried automatically.
 - **Image boundary.** `deploy/Dockerfile.backend` copies `backend/cmd/server` plus `backend/internal/proxy`; `deploy/Dockerfile.lambda` copies `backend/cmd/lambda` plus the same proxy. The Wasm engine is absent from both images: an import of `backend/internal/cost`, `backend/internal/catalog`, `backend/internal/rpc`, or `backend/internal/sqlparse` from either entrypoint fails the image build.
+
+### SAST (CodeQL)
+
+Static Application Security Testing runs on every push and pull request through GitHub's CodeQL **default setup**. It analyzes the three languages in this repository: **Go**, **JavaScript/TypeScript**, and the **GitHub Actions** workflows.
+
+- Code scanning results: <https://github.com/fariswirakusuma/Dalangs-QueryPlan/security/code-scanning>
+- CodeQL workflow runs: <https://github.com/fariswirakusuma/Dalangs-QueryPlan/actions/workflows/github-code-scanning/codeql>
+
+The first analysis (run [`47060147411`](https://github.com/fariswirakusuma/Dalangs-QueryPlan/actions/runs/47060147411)) completed all language jobs. The workflow actions are pinned to full commit SHAs and the workflow declares `permissions: contents: read`, satisfying the repository's SHA-pinning policy and CodeQL's least-privilege rule.
 
 ## Development
 

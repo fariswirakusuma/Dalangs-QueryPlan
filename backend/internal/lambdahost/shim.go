@@ -14,6 +14,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/url"
 	"time"
 
 	"github.com/aws/aws-lambda-go/events"
@@ -34,6 +35,7 @@ var framingHeaders = map[string]bool{
 
 type host struct {
 	base     string
+	addr     string
 	client   *http.Client
 	shutdown func() error
 }
@@ -54,6 +56,7 @@ func New(cfg proxy.Config) (*host, error) {
 	}()
 	return &host{
 		base: "http://" + ln.Addr().String(),
+		addr: ln.Addr().String(),
 		// No overall Timeout: a completion may stream past any fixed budget.
 		client: &http.Client{
 			Transport: &http.Transport{MaxIdleConns: 4, IdleConnTimeout: 90 * time.Second},
@@ -76,11 +79,17 @@ func (s *host) Handle(ctx context.Context, event *events.LambdaFunctionURLReques
 	if event.RawQueryString != "" {
 		target += "?" + event.RawQueryString
 	}
+	// The event path is untrusted, but it can never change the destination:
+	// the only allowed origin is the loopback proxy this process just started.
+	parsed, err := url.Parse(target)
+	if err != nil || parsed.Scheme != "http" || parsed.Host != s.addr {
+		return reply(http.StatusBadRequest, `{"error":"invalid_request"}`), nil
+	}
 	method := event.RequestContext.HTTP.Method
 	if method == "" {
 		method = http.MethodGet
 	}
-	req, err := http.NewRequestWithContext(ctx, method, target, bytes.NewReader(payload))
+	req, err := http.NewRequestWithContext(ctx, method, parsed.String(), bytes.NewReader(payload))
 	if err != nil {
 		return reply(http.StatusBadRequest, `{"error":"invalid_request"}`), nil
 	}
