@@ -26,6 +26,9 @@
 		planSummaries?: PlanSummary[];
 	} = $props();
 
+	// A rejected candidate leaves the plan intact: one "current" tree is the
+	// honest view, not two identical panels.
+	const changed = $derived((result?.plan.deltaPercent ?? 0) > 0.005);
 	const candidateRows = $derived(
 		result
 			? [
@@ -79,10 +82,16 @@
 
 	{#if result.plan.planTree}
 		<h3>Execution plan tree</h3>
-		<div class="plan-trees">
-			<ExecutionPlanTreeSvg node={result.plan.planTree.baseline} label="Baseline" tone="baseline" />
-			<ExecutionPlanTreeSvg node={result.plan.planTree.projected} label="Projected" tone="projected" />
-		</div>
+		{#if changed}
+			<div class="plan-trees">
+				<ExecutionPlanTreeSvg node={result.plan.planTree.baseline} label="Baseline" tone="baseline" />
+				<ExecutionPlanTreeSvg node={result.plan.planTree.projected} label="Projected" tone="projected" />
+			</div>
+		{:else}
+			<div class="plan-trees single">
+				<ExecutionPlanTreeSvg node={result.plan.planTree.baseline} label="Current plan" tone="projected" />
+			</div>
+		{/if}
 	{/if}
 
 	<CandidatesTable
@@ -203,5 +212,8 @@
 		grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
 		gap: 0.75rem;
 		margin: 0.4rem 0 0.9rem;
+	}
+	.plan-trees.single {
+		grid-template-columns: minmax(0, 1fr);
 	}
 </style>

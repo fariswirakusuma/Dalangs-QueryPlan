@@ -237,6 +237,20 @@ func selfCost(n Node) float64 {
 	return sum
 }
 
+// UsesIndexScan reports whether any node in the tree probes an index. A
+// no-candidate outcome on an indexed plan is "already optimal", not a scan.
+func UsesIndexScan(n Node) bool {
+	if n.Op == "IndexScan" || n.Op == "IndexOnlyScan" {
+		return true
+	}
+	for _, child := range n.Children {
+		if UsesIndexScan(child) {
+			return true
+		}
+	}
+	return false
+}
+
 // MarkBottleneck marks the highest self-cost node so a planner outside this
 // package can label the summary without duplicating the tie-break rule.
 func MarkBottleneck(n *Node) { markBottleneck(n) }

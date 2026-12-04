@@ -209,16 +209,20 @@ export function composeSummary(
 		const names = projected.recommended_indexes!.map((idx) => String(idx.name ?? 'index'));
 		recommendations.push(`${kind}: apply ${names.join(', ')}.`);
 	} else if (kind === 'write_amplification_reject') {
-		recommendations.push(
-			`${kind}: no index recommended; ${detected.detail || 'write maintenance outweighs the read gain'}.`
-		);
+		recommendations.push('no secondary index; write maintenance on this table outweighs the read gain.');
+	} else if (kind === 'full_scan_optimal') {
+		recommendations.push('keep the scan; no index beats it at this selectivity.');
+	} else if (kind === 'non_sargable_predicate') {
+		recommendations.push('rewrite the predicate to a sargable range, then index the bare column.');
+	} else if (kind === 'none') {
+		recommendations.push('no change; the current access path is already cheapest.');
 	} else if (evaluated.length > 0) {
 		const best = evaluated[0];
 		recommendations.push(
 			`${kind}: no index recommended; best candidate ${nameOf(best)} buys ${Number(best.costReductionPct).toFixed(1)}% for +${Number(best.writeOverheadPct).toFixed(1)}% writes.`
 		);
 	} else {
-		recommendations.push(`${kind}: no index recommended for this statement.`);
+		recommendations.push('no index recommended; the current path is retained.');
 	}
 
 	const dbaHits = evaluated.filter((c) => {
@@ -242,8 +246,13 @@ export function composeSummary(
 		'Emitted EXPLAIN (ANALYZE, BUFFERS) steps so the estimate is confirmed against real statistics.'
 	];
 
+	const current = `${plan.before.root.op} on ${plan.spec.table} (${plan.before.total.toFixed(0)})`;
+	const changed = plan.deltaPercent > 0;
+
 	return {
-		plan_summary: `${plan.before.root.op} on ${plan.spec.table} (${plan.before.total.toFixed(0)}) → ${plan.after.root.op} (${plan.after.total.toFixed(0)}).`,
+		plan_summary: changed
+			? `${current} → ${plan.after.root.op} (${plan.after.total.toFixed(0)}).`
+			: `${current} retained.`,
 		recommendations,
 		export_sql: projected.export_sql ?? plan.exportSql ?? '',
 		executive_diagnosis:

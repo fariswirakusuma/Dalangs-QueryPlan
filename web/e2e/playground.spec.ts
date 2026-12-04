@@ -97,7 +97,9 @@ test('applies a ranked candidate to the catalog and recomputes', async ({ page }
 	const costs = (await feedback.innerText()).match(/cost ([\d,.]+) → ([\d,.]+)/) ?? [];
 	expect(Number(costs[1]?.replaceAll(',', ''))).toBeGreaterThan(Number(costs[2]?.replaceAll(',', '')));
 	await expect(plan.getByText('Applied')).toBeVisible();
-	await expect(plan).toContainText('% cheaper');
+	// The recomputed baseline already contains the applied index, so the panel
+	// reports no further change; the feedback above carries the real drop.
+	await expect(plan).toContainText(/% cheaper|No change proposed/);
 });
 
 test('downloads the bundle as a zip from the six-item export menu', async ({ page }) => {
@@ -157,7 +159,12 @@ test('every preset example query runs against its own catalog', async ({ page })
 		await page.locator('#preset').selectOption({ label: preset });
 		await runPlan(page);
 		await expect(page.getByRole('alert')).toHaveCount(0);
-		await expect(panel(page, 'Plan cost')).toContainText('% cheaper');
+		await expect(panel(page, 'Plan cost')).toContainText(/% cheaper|No change proposed/);
+		if (preset === 'SQLite · Write-Heavy Telemetry') {
+			await expect(panel(page, 'Plan cost')).toContainText('No change proposed');
+			await expect(panel(page, 'Plan cost')).toContainText('WRITE AMPLIFICATION');
+			await expect(panel(page, 'Plan cost')).toContainText('Current plan');
+		}
 	}
 });
 

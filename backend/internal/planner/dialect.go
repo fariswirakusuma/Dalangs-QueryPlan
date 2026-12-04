@@ -221,6 +221,9 @@ type Workload struct {
 	BestReductionPct float64
 	BestWritePct     float64
 	Pages            float64
+	// UsesIndex reports that the current plan already probes an index; a
+	// no-candidate outcome is then "leave it alone", not "scan is optimal".
+	UsesIndex bool
 }
 
 // ClassifyBottleneck maps a scored workload onto the four published outcomes.
@@ -238,6 +241,9 @@ func ClassifyBottleneck(w Workload) (string, string) {
 	}
 	if w.CandidateCount > 0 && w.BestReductionPct > 0 {
 		return BottleneckMissingIndex, missingIndexDetail(w)
+	}
+	if w.UsesIndex {
+		return BottleneckNone, "the current access path already probes an index; no further candidate beats it"
 	}
 	if w.CandidateCount == 0 && w.RowCount > 0 {
 		return BottleneckFullScanOptimal, fullScanDetail(w)
