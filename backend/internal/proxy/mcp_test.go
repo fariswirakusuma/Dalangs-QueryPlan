@@ -585,3 +585,46 @@ func TestMCPNeverEchoesCredentials(t *testing.T) {
 		}
 	}
 }
+
+// The browser client sends MCP-Protocol-Version on every call after initialize
+// and Mcp-Session-Id when the server returns one. Both must survive the strict
+// inbound allowlist, or discovery dies at the second hop with "Failed to fetch".
+func TestMCPProtocolHeadersAreAccepted(t *testing.T) {
+	app := New(testConfig())
+
+	resp, body := call(t, app, http.MethodPost, "/api/mcp",
+		`{"jsonrpc":"2.0","id":2,"method":"tools/list"}`,
+		map[string]string{
+			"Origin":                        testOrigin,
+			"Content-Type":                  "application/json",
+			"MCP-Protocol-Version":          "2025-06-18",
+			"Mcp-Session-Id":                "abc123",
+			"Access-Control-Request-Method": "POST",
+		})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status %d: %s", resp.StatusCode, body)
+	}
+	if !strings.Contains(body, "introspect_catalog") {
+		t.Fatalf("tools/list did not answer: %s", body)
+	}
+}
+
+// A preflight that asks for those headers must be allowed, or the browser never
+// sends the real request.
+func TestMCPPreflightAllowsProtocolHeaders(t *testing.T) {
+	app := New(testConfig())
+	resp, _ := call(t, app, http.MethodOptions, "/api/mcp", "", map[string]string{
+		"Origin":                         testOrigin,
+		"Access-Control-Request-Method":  "POST",
+		"Access-Control-Request-Headers": "content-type,mcp-protocol-version,mcp-session-id",
+	})
+	if resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("preflight status %d", resp.StatusCode)
+	}
+	allow := strings.ToLower(resp.Header.Get("Access-Control-Allow-Headers"))
+	for _, header := range []string{"mcp-protocol-version", "mcp-session-id"} {
+		if !strings.Contains(allow, header) {
+			t.Fatalf("allow-headers %q is missing %s", allow, header)
+		}
+	}
+}
