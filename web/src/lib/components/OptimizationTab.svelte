@@ -34,7 +34,7 @@
 			onMountDatabases={(names) => session.mountDatabases(names)}
 			onSelectPreset={(name) => session.selectPreset(name)}
 			onParse={(format, content) => session.parseCatalog(format, content)}
-			onImport={(files, mode) => session.importCatalog(files, mode).then((result) => result.error)}
+			onImport={(files, mode) => session.importCatalog(files, mode)}
 			onAttachDatabase={(name, dialect) => session.attachDatabase(name, dialect)}
 			onAddSchema={(database, name) => session.addSchema(database, name)}
 			onAddTable={(table, target) => session.addTable(table, target)}
@@ -66,7 +66,6 @@
 			onRun={() => session.runAgentic()}
 			onCancel={() => session.cancel()}
 			onAsk={() => session.askPeer()}
-			onBatch={() => session.analyzeBatch()}
 			{onOpenSettings}
 			onSaveQuery={() => session.saveQuery()}
 			onDeleteQuery={(index) => session.deleteQuery(index)}

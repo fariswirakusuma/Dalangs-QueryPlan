@@ -2,6 +2,8 @@ package catalog
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -176,5 +178,237 @@ func TestColumnTypeIsCapturedForCastDetection(t *testing.T) {
 		if got := col.Type; got != want[col.Name] {
 			t.Fatalf("column %q type: want %q, got %q", col.Name, want[col.Name], got)
 		}
+	}
+}
+
+func TestParseCTASInfersColumns(t *testing.T) {
+	const star = `
+CREATE SCHEMA IF NOT EXISTS mart;
+CREATE OR REPLACE TABLE mart.dim_date AS
+WITH dates AS (
+  SELECT DISTINCT CAST(order_date AS DATE) AS date_key FROM raw.orders
+)
+SELECT
+  date_key,
+  EXTRACT(YEAR FROM date_key)::INTEGER AS year,
+  CAST(unit_price AS DOUBLE) AS unit_price
+FROM dates;
+CREATE OR REPLACE TABLE mart.dim_customer AS
+SELECT customer_id, full_name FROM raw.customers;
+`
+	cat, err := Parse("sql", "", []byte(star))
+	if err != nil {
+		t.Fatalf("parse CTAS: %v", err)
+	}
+	if len(cat.Tables) != 2 {
+		t.Fatalf("want 2 CTAS tables, got %d: %+v", len(cat.Tables), cat.Tables)
+	}
+	date := cat.Tables[0]
+	if date.Name != "dim_date" || len(date.Columns) != 3 {
+		t.Fatalf("dim_date shape: %+v", date)
+	}
+	if date.Columns[1].Name != "year" || date.Columns[1].Type != "integer" {
+		t.Fatalf("EXTRACT alias/type: %+v", date.Columns[1])
+	}
+	if date.Columns[2].Name != "unit_price" || date.Columns[2].Type != "double" {
+		t.Fatalf("CAST alias/type: %+v", date.Columns[2])
+	}
+}
+
+func TestParseCTASInferenceEdgeCases(t *testing.T) {
+	cases := []struct {
+		name      string
+		sql       string
+		wantNames map[string][]string // table -> columns in order, "" type means don't care
+		wantType  map[string]string   // "table.column" -> type
+	}{
+		{
+			name: "cte inner select does not win",
+			sql: `CREATE TABLE cte_out AS
+WITH totals AS (SELECT inner_only, id FROM raw.orders)
+SELECT o.order_id AS order_id, totals.inner_only AS total
+FROM totals JOIN raw.orders o ON o.id = totals.id;`,
+			wantNames: map[string][]string{"cte_out": {"order_id", "total"}},
+		},
+		{
+			name: "quoted alias and cast",
+			sql: `CREATE TABLE expr_out AS
+SELECT a AS "quoted alias", CAST(x AS DOUBLE) AS price FROM raw.t;`,
+			wantNames: map[string][]string{"expr_out": {"quoted alias", "price"}},
+			wantType:  map[string]string{"expr_out.price": "double"},
+		},
+		{
+			name: "union first select wins",
+			sql: `CREATE TABLE union_out AS
+SELECT a AS first_col, b AS second_col FROM raw.t1
+UNION ALL
+SELECT c, d FROM raw.t2;`,
+			wantNames: map[string][]string{"union_out": {"first_col", "second_col"}},
+		},
+		{
+			name: "union first arm without from still wins",
+			sql: `CREATE TABLE union_const AS
+SELECT 1 AS one UNION SELECT x FROM raw.t;`,
+			wantNames: map[string][]string{"union_const": {"one"}},
+		},
+		{
+			name: "distinct and all modifiers",
+			sql: `CREATE TABLE distinct_out AS SELECT DISTINCT a, b FROM raw.t;
+CREATE TABLE all_out AS SELECT ALL c FROM raw.t;`,
+			wantNames: map[string][]string{"distinct_out": {"a", "b"}, "all_out": {"c"}},
+		},
+		{
+			name: "star is skipped not invented",
+			sql: `CREATE TABLE star_out AS SELECT * FROM raw.t;
+CREATE TABLE mixed_out AS SELECT *, id AS real_id FROM raw.t;`,
+			wantNames: map[string][]string{"mixed_out": {"real_id"}},
+		},
+		{
+			name: "normal column list still parses",
+			sql: `CREATE TABLE IF NOT EXISTS plain_a (id INT PRIMARY KEY, name TEXT);
+CREATE OR REPLACE TABLE plain_b (a INT, b DOUBLE);`,
+			wantNames: map[string][]string{"plain_a": {"id", "name"}, "plain_b": {"a", "b"}},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cat, err := Parse("sql", "", []byte(tc.sql))
+			if err != nil {
+				t.Fatalf("parse: %v", err)
+			}
+			if len(cat.Tables) != len(tc.wantNames) {
+				t.Fatalf("want %d tables, got %d: %+v", len(tc.wantNames), len(cat.Tables), cat.Tables)
+			}
+			for table, want := range tc.wantNames {
+				tbl, ok := cat.Table(table)
+				if !ok {
+					t.Fatalf("table %q missing: %+v", table, cat.Tables)
+				}
+				if len(tbl.Columns) != len(want) {
+					t.Fatalf("%s: want columns %v, got %+v", table, want, tbl.Columns)
+				}
+				for i, name := range want {
+					if tbl.Columns[i].Name != name {
+						t.Fatalf("%s column %d: want %q, got %q", table, i, name, tbl.Columns[i].Name)
+					}
+				}
+			}
+			for key, want := range tc.wantType {
+				table, column, _ := strings.Cut(key, ".")
+				tbl, _ := cat.Table(table)
+				col, ok := tbl.Column(column)
+				if !ok || col.Type != want {
+					t.Fatalf("%s type: want %q, got %+v", key, want, col)
+				}
+			}
+		})
+	}
+}
+
+func TestParseMySQLPrimaryKeyDoesNotDuplicateColumns(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("testdata", "mysql_restaurant_schema.sql"))
+	if err != nil {
+		t.Fatalf("read fixture: %v", err)
+	}
+	cat, err := Parse("sql", "", raw)
+	if err != nil {
+		t.Fatalf("parse fixture: %v", err)
+	}
+	for name, want := range map[string]int{"orders": 9, "order_item": 4} {
+		tbl, ok := cat.Table(name)
+		if !ok {
+			t.Fatalf("table %q missing", name)
+		}
+		if len(tbl.Columns) != want {
+			t.Fatalf("%s: want %d columns (PK must not duplicate), got %d: %+v",
+				name, want, len(tbl.Columns), tbl.Columns)
+		}
+		found := false
+		for _, idx := range tbl.Indexes {
+			if idx.Name == "pk_"+name {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("%s: primary-key index missing: %+v", name, tbl.Indexes)
+		}
+	}
+	item, _ := cat.Table("order_item")
+	pkFound := false
+	for _, idx := range item.Indexes {
+		if idx.Name == "pk_order_item" && len(idx.Columns) == 2 && idx.Unique &&
+			idx.Columns[0] == "order_id" && idx.Columns[1] == "menu_item_id" {
+			pkFound = true
+		}
+	}
+	if !pkFound {
+		t.Fatalf("order_item: composite primary-key index missing: %+v", item.Indexes)
+	}
+	orders, _ := cat.Table("orders")
+	if col, ok := orders.Column("order_id"); !ok || !col.Indexed {
+		t.Fatalf("orders.order_id must stay one indexed column: %+v", orders.Columns)
+	}
+	for _, name := range []string{"order_id", "menu_item_id"} {
+		if col, ok := item.Column(name); !ok || !col.Indexed {
+			t.Fatalf("order_item.%s must be indexed: %+v", name, item.Columns)
+		}
+	}
+}
+
+func TestParseRealWorldFixtures(t *testing.T) {
+	cases := []struct {
+		file      string
+		tables    []string
+		exactCols map[string]int
+		colType   map[string]string
+	}{
+		{
+			file: "mysql_restaurant_schema.sql",
+			tables: []string{
+				"customer", "payment", "manager", "waiter", "dining",
+				"chef", "menu_item", "orders", "order_item",
+			},
+		},
+		{
+			file:      "duckdb_star_schema.sql",
+			tables:    []string{"dim_date", "dim_customer", "dim_product"},
+			exactCols: map[string]int{"dim_date": 7, "dim_customer": 6, "dim_product": 6},
+			colType:   map[string]string{"dim_product.unit_price": "double"},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.file, func(t *testing.T) {
+			raw, err := os.ReadFile(filepath.Join("testdata", tc.file))
+			if err != nil {
+				t.Fatalf("read fixture: %v", err)
+			}
+			cat, err := Parse("sql", "", raw)
+			if err != nil {
+				t.Fatalf("parse fixture: %v", err)
+			}
+			if len(cat.Tables) != len(tc.tables) {
+				t.Fatalf("want %d tables, got %d", len(tc.tables), len(cat.Tables))
+			}
+			for _, name := range tc.tables {
+				tbl, ok := cat.Table(name)
+				if !ok {
+					t.Fatalf("table %q missing: %+v", name, cat.Tables)
+				}
+				if len(tbl.Columns) == 0 {
+					t.Fatalf("table %q parsed with no columns", name)
+				}
+				if want, ok := tc.exactCols[name]; ok && len(tbl.Columns) != want {
+					t.Fatalf("%s: want %d columns, got %d (%+v)", name, want, len(tbl.Columns), tbl.Columns)
+				}
+			}
+			for key, want := range tc.colType {
+				table, column, _ := strings.Cut(key, ".")
+				tbl, _ := cat.Table(table)
+				col, ok := tbl.Column(column)
+				if !ok || col.Type != want {
+					t.Fatalf("%s type: want %q, got %+v", key, want, col)
+				}
+			}
+		})
 	}
 }

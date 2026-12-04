@@ -481,8 +481,3 @@ export function longestChain(from: string, edges: Map<string, string[]>, at = 0)
 	}
 	return deepest;
 }
-
-/** Edges of a validated network, for the pre-flight summary in the UI. */
-export function delegationEdges(definition: NetworkDefinition): Map<string, string[]> {
-	return new Map(definition.tools.map((agent) => [agent.name, agent.allow_delegation ?? []]));
-}

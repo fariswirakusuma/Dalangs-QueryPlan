@@ -2,6 +2,7 @@
 	import type { PeerResult } from '#lib/agents/orchestrator';
 	import type { RunError } from '#lib/agents/errors';
 	import type { BatchResult, DialectDetection, SqlDialect } from '#lib/types/plan';
+	import { dialectLabel } from '#lib/catalog/dialects';
 
 	let {
 		value,
@@ -26,7 +27,6 @@
 		onRun,
 		onCancel,
 		onAsk,
-		onBatch,
 		onOpenSettings,
 		onSaveQuery,
 		onDeleteQuery,
@@ -54,7 +54,6 @@
 		onRun: () => void;
 		onCancel: () => void;
 		onAsk: () => void | Promise<void>;
-		onBatch: () => void;
 		onOpenSettings: () => void;
 		onSaveQuery: () => void;
 		onDeleteQuery: (index: number) => void;
@@ -69,20 +68,12 @@
 		{ value: 'sqlite', label: 'SQLite' },
 		{ value: 'tsql', label: 'SQL Server' }
 	];
-	const DIALECT_NAMES: Record<string, string> = {
-		postgres: 'POSTGRESQL',
-		mysql: 'MYSQL (INNODB)',
-		duckdb: 'DUCKDB (COLUMNAR)',
-		sqlite: 'SQLITE',
-		tsql: 'SQL SERVER'
-	};
-	const dialectLabel = (name: string) => DIALECT_NAMES[name] ?? name.toUpperCase();
 	const pill = $derived(
 		dialectOverride !== 'auto'
-			? `OVERRIDE: ${dialectLabel(dialectOverride)}`
+			? `OVERRIDE: ${dialectLabel(dialectOverride).toUpperCase()}`
 			: dialect
-				? `DETECTED: ${dialectLabel(dialect.dialect)}`
-				: `AUTO · ${presetDialect.toUpperCase()} CATALOG`
+				? `DETECTED: ${dialectLabel(dialect.dialect).toUpperCase()}`
+				: `AUTO · ${dialectLabel(presetDialect).toUpperCase()} CATALOG`
 	);
 	// Confidence is a compact percentage; the cues live in the tooltip only.
 	const confidence = $derived(
@@ -98,9 +89,18 @@
 	// and explains what to enter, instead of silently disabling.
 	let peerHint = $state('');
 	let peerBusy = $state(false);
-	// The workbench sends one statement per batch; the module's own count wins
-	// once a batch has run.
-	const statementCount = $derived(batch?.statements.length ?? 1);
+	// Query files replace the editor text; parsing and cost still run in Wasm.
+	let queryFile = $state<HTMLInputElement | null>(null);
+	async function loadQueryFile(event: Event): Promise<void> {
+		const input = event.currentTarget as HTMLInputElement;
+		const file = input.files?.[0];
+		if (!file) return;
+		try {
+			oninput(await file.text());
+		} finally {
+			input.value = '';
+		}
+	}
 
 	async function askPeer() {
 		peerHint = '';
@@ -178,9 +178,17 @@
 	<button class="btn-agentic" onclick={onRun} disabled={running}>
 		Run Agentic Reasoning
 	</button>
-	<button class="btn-batch" onclick={onBatch} disabled={running}>
-		Run Stateful Batch ({statementCount} statement{statementCount === 1 ? '' : 's'})
+	<button class="btn-soft" type="button" onclick={() => queryFile?.click()} disabled={running}>
+		Load query .sql
 	</button>
+	<input
+		id="query-file"
+		bind:this={queryFile}
+		type="file"
+		accept=".sql,text/plain"
+		hidden
+		onchange={loadQueryFile}
+	/>
 	{#if running}
 		<button class="btn-stop" onclick={onCancel}>Stop Run</button>
 	{/if}
@@ -503,16 +511,6 @@
 	}
 
 	.btn-peer:hover:not(:disabled) {
-		background-color: #f1f5f9;
-	}
-
-	.btn-batch {
-		background-color: #ffffff;
-		color: #1e293b;
-		border: 1px solid #cbd5e1;
-	}
-
-	.btn-batch:hover:not(:disabled) {
 		background-color: #f1f5f9;
 	}
 

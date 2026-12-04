@@ -1,6 +1,8 @@
 package planner
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -57,6 +59,28 @@ func TestDetectDialectFromSyntaxCues(t *testing.T) {
 			}
 			if len(got.Cues) == 0 {
 				t.Fatal("detection must name the cues it used")
+			}
+		})
+	}
+}
+
+func TestDetectDialectFromRealWorldFixtures(t *testing.T) {
+	cases := []struct {
+		file string
+		want string
+	}{
+		{"mysql_restaurant_schema.sql", "mysql"},
+		{"duckdb_star_schema.sql", "duckdb"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.file, func(t *testing.T) {
+			raw, err := os.ReadFile(filepath.Join("..", "catalog", "testdata", tc.file))
+			if err != nil {
+				t.Fatalf("read fixture: %v", err)
+			}
+			got := DetectDialect("", string(raw), "")
+			if got.Name != tc.want {
+				t.Fatalf("dialect = %q, want %q (cues %v)", got.Name, tc.want, got.Cues)
 			}
 		})
 	}

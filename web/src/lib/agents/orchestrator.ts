@@ -28,7 +28,7 @@ import {
 	type ToolCall
 } from './inference';
 import { parseJsonLoose } from './jsonRepair';
-import type { McpCallResult } from './mcpClient';
+import type { McpCallResult } from '#lib/mcp/client';
 import type { ConsentGate } from './consentGuard';
 import { SlyData } from './slydataGuard';
 import { composeSummary, detectBottleneck, projectIndexes } from './wasmVerifierTool';

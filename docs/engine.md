@@ -122,6 +122,28 @@ answer to every costed result; the `detectDialect` RPC exposes it directly.
 `sqlite`, `tsql`, `clickhouse`, `bigquery`, or `snowflake`; only the first five
 have dedicated physical profiles.
 
+### Catalog import (`parseCatalog`)
+
+The editor's DDL import turns schema text into catalog statistics; it never
+evaluates a query. `CREATE [OR REPLACE] TABLE ... AS SELECT` is recognised: the
+column list is inferred from the outermost `SELECT` list — an alias, a plain
+identifier, `CAST(... AS <type>)`, or `EXTRACT(...)` (typed `integer`) — and an
+item it cannot name (`*`, `table.*`, an unaliased expression) is skipped. Only
+names and widths are recorded, so a costing shape exists without running the
+`SELECT`.
+
+Statements other than `CREATE TABLE`, `CREATE TABLE ... AS SELECT`, and
+`CREATE INDEX` are ignored, so a `.sql` file that also contains `SELECT`
+statements imports only its schema DDL. If no table is produced the import
+fails with `catalog: no CREATE TABLE or CSV table name found`, and any parse
+error returns no catalog, so the session applies nothing from that file.
+
+The browser importer detects each SQL file's engine with `detectDialect` before
+`parseCatalog` runs. One import is one engine: files that resolve to different
+engines are rejected rather than costed under the wrong physical profile. A
+merge into an active catalog accepts only that catalog's engine; a different
+engine is refused and should be attached as a separate database.
+
 ### Physical profiles
 
 The constants describe engine behaviour, not measurements, so the same catalog

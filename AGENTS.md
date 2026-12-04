@@ -98,15 +98,16 @@ Judges evaluate **technical conformance to the Worldwide Agentic Web MVP (Profil
 
 ## 5. Development Agent Roles (OpenCode)
 
-The development agent is split into five subagents under `.opencode/agents/`. Before starting any task, the main agent MUST read this directory and delegate by the ownership table below (section 4.2). Each subagent edits only its own area, reads `AGENTS.md`, and finishes with the verification appropriate to its scope.
+The development agent is split into six subagents under `.opencode/agents/`. Before starting any task, the main agent MUST read this directory and delegate by the ownership table below (section 4.2). Each subagent edits only its own area, reads `AGENTS.md`, and finishes with the verification appropriate to its scope.
 
 | Subagent | File | Owns |
 | --- | --- | --- |
-| Frontend | `.opencode/agents/frontend.md` | SvelteKit UI, 6-stage MVP 0.3 runtime, Web Worker bridge, peer/consent/runtime tests |
+| Frontend | `.opencode/agents/frontend.md` | SvelteKit UI, 6-stage MVP 0.3 runtime, Web Worker bridge, dialect pill/import flow, Vitest |
 | Backend & Infra | `.opencode/agents/backend-infra.md` | `cmd/server`, `cmd/lambda`, `internal/proxy`, `internal/middleware`, `deploy/`, CORS and origin allowlist |
-| Low-Level, Wasm & Security | `.opencode/agents/wasm-security.md` | `cmd/wasm`, `internal/{batch,planner,cost,catalog,sqlparse,rpc}`, telemetry emission, trust boundaries |
+| Low-Level, Wasm & Security | `.opencode/agents/wasm-security.md` | `cmd/wasm`, `internal/{batch,planner,cost,catalog,sqlparse,rpc}`, dialect detection/cost rules, import parser, telemetry emission, trust boundaries |
 | Documentation | `.opencode/agents/documentation.md` | `web/static/` contracts (manifest, network, links, schemas), `contracts/`, README, `docs/`, diagrams |
 | Telemetry | `.opencode/agents/telemetry.md` | `web/static/telemetry.json`, emission points, WASM Telemetry & Audit panel |
+| Quality & E2E | `.opencode/agents/quality-e2e.md` | `web/e2e/`, `web/tests/e2e/`, `web/playwright.config.ts`, `samples/`, dead-code/redundancy audit |
 
 If a change spans roles, split it by file ownership and run the roles in parallel; the main agent only integrates and executes the final `./scripts/verify.sh`.
 
@@ -133,9 +134,12 @@ web/              SvelteKit app (Vercel Root Directory)
   src/lib/export  migration_up/down + audit_receipt bundle generator (client-side)
   src/lib/telemetry  contract-backed metric recording + MVP check observations
   src/lib/components  catalog/SQL editor, plan view, 3-level catalog tree, telemetry panel, dialogs
+  e2e/            Playwright specs against the built stack
+  tests/e2e/      Playwright specs for file/import workflows (same config)
   static/         served at the origin root: public contracts, presets, schemas,
                   telemetry.json, peers/dba-policy, dalangs_cost.wasm, wasm_exec.js
   vercel.json     CORS for the published contracts + security headers
+samples/          user-facing .sql/.csv fixtures, one per dialect and scenario
 contracts/        static contract shared by both sides (OpenAPI for the proxy)
 deploy/           Dockerfile.backend (dev), Dockerfile.lambda (prod), Dockerfile.frontend
                   (static build + nginx), docker-compose.yml, nginx.conf, template.yaml

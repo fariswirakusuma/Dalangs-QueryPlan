@@ -9,17 +9,23 @@ export class CatalogStore {
 	catalog = $state<Catalog>({ tables: [] });
 	presets = $state<Preset[]>([]);
 	presetName = $state('');
+	/** Engine of the active custom import; presets declare their own. */
+	dialect = $state('');
 
 	/** Loads a preset's tables. Returns false when the name is unknown. */
 	selectPreset(name: string): boolean {
 		if (name === 'empty') {
 			this.presetName = 'empty';
 			this.catalog = { tables: [] };
+			this.dialect = '';
 			return true;
 		}
 		const preset = this.presets.find((candidate) => candidate.name === name);
 		this.presetName = name;
-		if (preset) this.catalog = { tables: preset.tables };
+		if (preset) {
+			this.catalog = { tables: preset.tables };
+			this.dialect = preset.dialect ?? '';
+		}
 		return Boolean(preset);
 	}
 

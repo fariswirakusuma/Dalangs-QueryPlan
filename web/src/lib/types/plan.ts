@@ -10,7 +10,8 @@ export type WasmMethod =
 	| 'compileSql'
 	| 'computePlan'
 	| 'analyzeBatch'
-	| 'detectDialect';
+	| 'detectDialect'
+	| 'classifyScript';
 
 /** The dialect profiles the Go engine knows (backend/internal/cost). */
 export type SqlDialect = 'postgres' | 'mysql' | 'duckdb' | 'sqlite' | 'tsql';
@@ -152,6 +153,22 @@ export interface BatchStatementResult {
 	affected_objects?: string[];
 	bottleneck?: string;
 	error?: string;
+}
+
+/** One classification row of an imported script; never carries the SQL text. */
+export interface ScriptStatement {
+	kind: string;
+	effect_classification: 'read' | 'write' | 'destructive' | '';
+}
+
+/** backend/internal/batch.ScriptSummary: what the DDL-only importer skipped. */
+export interface ScriptSummary {
+	statements: ScriptStatement[];
+	read: number;
+	write: number;
+	destructive: number;
+	/** Statements the DDL-only importer will not mount. */
+	ignored: number;
 }
 
 /** The only batch shape the orchestrator LLM may receive. */

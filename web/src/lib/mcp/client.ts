@@ -11,11 +11,31 @@
 // never retried, because a retry may repeat a side effect.
 
 import type { JsonSchema } from '#lib/types/agent';
-import type { McpCallResult, McpServer, McpTool } from '#lib/agents/mcpClient';
 import { frameData, splitSSE } from '#lib/agents/inference';
 import { validateMcpUrl } from '#lib/agents/peerUrl';
 import { parseIntrospectPayload, parseExplainPayload } from './catalog';
 import type { BatchDatabase } from '#lib/types/plan';
+
+export interface McpTool {
+	name: string;
+	description?: string;
+	inputSchema: JsonSchema;
+}
+
+export interface McpServer {
+	url: string;
+	name?: string;
+	protocolVersion?: string;
+	sessionId?: string;
+	tools: McpTool[];
+}
+
+export interface McpCallResult {
+	outcome: 'answered' | 'unknown_outcome' | 'refused';
+	text?: string;
+	isError?: boolean;
+	detail?: string;
+}
 
 export const MCP_ALLOWED_TOOLS = ['introspect_catalog', 'explain_plan'] as const;
 export type McpAllowedTool = (typeof MCP_ALLOWED_TOOLS)[number];

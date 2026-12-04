@@ -29,7 +29,6 @@
 		onRun,
 		onCancel,
 		onAsk,
-		onBatch,
 		onOpenSettings,
 		onSaveQuery,
 		onDeleteQuery,
@@ -57,7 +56,6 @@
 		onRun: () => void;
 		onCancel: () => void;
 		onAsk: () => void;
-		onBatch: () => void;
 		onOpenSettings: () => void;
 		onSaveQuery: () => void;
 		onDeleteQuery: (index: number) => void;
@@ -89,7 +87,6 @@
 		{onRun}
 		{onCancel}
 		{onAsk}
-		{onBatch}
 		{onOpenSettings}
 		{onSaveQuery}
 		{onDeleteQuery}

@@ -41,7 +41,7 @@ type cue struct {
 
 var bracketIdent = regexp.MustCompile(`\[[A-Za-z_][A-Za-z0-9_ ]*\]`)
 var topN = regexp.MustCompile(`\btop\s+\d+\b`)
-var cteAsSelect = regexp.MustCompile(`(?s)\bcreate\s+table\b[^;]*\bas\s+select\b`)
+var cteAsSelect = regexp.MustCompile(`(?s)\bcreate\s+(?:or\s+replace\s+)?table\b[^;]*\bas\s+(?:with|select)\b`)
 var yearPredicate = regexp.MustCompile(`(?i)\byear\s*\(\s*\[?([a-z_][a-z0-9_]*)\]?\s*\)`)
 
 // dialectCues is the evidence table. Each cue is a substring plus a weight, so
@@ -81,6 +81,7 @@ var dialectCues = map[string][]cue{
 		{"copy ", "COPY", 1.2},
 		{".parquet", "PARQUET", 2},
 		{"read_parquet", "read_parquet", 2.5},
+		{"create or replace table", "CREATE OR REPLACE TABLE", 2},
 	},
 	cost.DialectSQLite: {
 		{"integer primary key autoincrement", "INTEGER PRIMARY KEY AUTOINCREMENT", 3},

@@ -13,6 +13,19 @@ export interface CatalogImportFile {
 
 export type CatalogImportMode = 'replace' | 'merge';
 
+/** What the importer reports back; a non-null error mutates nothing. */
+export interface CatalogImportResult {
+	error: string | null;
+	files: number;
+	databases: number;
+	tables?: number;
+	dialect?: string;
+	/** Statements the DDL-only importer skips; they are never executed. */
+	ignored?: number;
+	/** True when the Go classifier found a destructive statement. */
+	destructive?: boolean;
+}
+
 export type TablePlacement = Partial<CatalogTarget>;
 
 const URI_CREDENTIAL =
@@ -22,7 +35,7 @@ const ATTACH_DB = /\battach\s+(?:database\s+)?'[^']*'\s+as\s+([a-z_][a-z0-9_$]*)
 const ATTACH_TYPE = /\btype\s+([a-z][a-z0-9_]*)\b/i;
 const CREATE_DB = /\bcreate\s+database\s+(?:if\s+not\s+exists\s+)?([a-z_][a-z0-9_$]*)/gi;
 const CREATE_TABLE =
-	/\bcreate\s+table\s+(?:if\s+not\s+exists\s+)?("[^"]+"|`[^`]+`|\[[^\]]+\]|[\w.$]+)/gi;
+	/\bcreate\s+(?:or\s+replace\s+)?table\s+(?:if\s+not\s+exists\s+)?("[^"]+"|`[^`]+`|\[[^\]]+\]|[\w.$]+)/gi;
 
 /** Removes userinfo and credential query params from every ATTACH URI. */
 export function stripAttachCredentials(sql: string): string {

@@ -14,7 +14,8 @@ if (requested.includes('firefox')) projects.push({ name: 'firefox', use: { ...de
 // Runs against the real stack: the nginx-served static build on 3030 and the
 // capped Go proxy on 9090. scripts/e2e.sh starts it (or reuses a running one).
 export default defineConfig({
-	testDir: './e2e',
+	testDir: '.',
+	testMatch: ['e2e/**/*.spec.ts', 'tests/e2e/**/*.spec.ts'],
 	fullyParallel: false,
 	workers: 1,
 	timeout: 45_000,

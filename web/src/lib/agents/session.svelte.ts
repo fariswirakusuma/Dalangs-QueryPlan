@@ -16,6 +16,7 @@ import type {
 	DiscoveredDatabase,
 	PlanCandidate,
 	PlanSummary,
+	ScriptSummary,
 	SqlDialect
 } from '#lib/types/plan';
 import { LongTaskMeter, Telemetry } from '#lib/state/telemetryStore';
@@ -33,8 +34,12 @@ import { toRunError, type RunError } from './errors';
 import { exampleQuery } from './examples';
 import { BatchClient, singleStatementBatch } from './batchClient';
 import { ModelPolicyError, preflightModel, type ModelSlot } from './modelPolicy';
-import type { McpCallResult, McpServer } from './mcpClient';
-import { MetadataMcpClient, MCP_ALLOWED_TOOLS } from '#lib/mcp/client';
+import {
+	MetadataMcpClient,
+	MCP_ALLOWED_TOOLS,
+	type McpCallResult,
+	type McpServer
+} from '#lib/mcp/client';
 import { flattenCatalog, parseExplainPayload, parseIntrospectPayload } from '#lib/mcp/catalog';
 import { classifyStatement, type ApplyRequest } from '#lib/mcp/apply';
 import { SlyCredentialStore } from './slydataGuard';
@@ -47,8 +52,10 @@ import {
 	stripAttachCredentials,
 	type CatalogImportFile,
 	type CatalogImportMode,
+	type CatalogImportResult,
 	type TablePlacement
 } from '#lib/catalog/import';
+import { dialectLabel } from '#lib/catalog/dialects';
 import type { FederatedPreset } from '#lib/catalog/presets';
 import { resolveDeclaredServer } from '#lib/mcp/endpoint';
 import { validateMcpUrl } from './peerUrl';
@@ -205,6 +212,7 @@ export class PlaygroundSession {
 	}
 	/** The active preset's declared engine; a parsed catalog defaults to Postgres. */
 	get presetDialect(): string {
+		if (this.catalogStore.dialect) return this.catalogStore.dialect;
 		const preset = this.catalogStore.presets.find((entry) => entry.name === this.presetName) as
 			| FederatedPreset
 			| undefined;
@@ -608,14 +616,33 @@ export class PlaygroundSession {
 	async importCatalog(
 		files: CatalogImportFile[],
 		mode: CatalogImportMode
-	): Promise<{ error: string | null; files: number; databases: number }> {
-		const outcome = { error: null as string | null, files: files.length, databases: 0 };
+	): Promise<CatalogImportResult> {
+		const outcome: CatalogImportResult = {
+			error: null,
+			files: files.length,
+			databases: 0,
+			tables: 0,
+			dialect: ''
+		};
 		if (files.length === 0) return { ...outcome, error: 'no files were selected' };
 		try {
 			const bridge = this.#getBridge();
+			// classifyScript is a non-batch RPC (512 KiB cap): one call per SQL
+			// file, with the counts summed. Nothing is executed.
+			let ignored = 0;
+			let destructive = 0;
+			for (const file of files) {
+				if (file.name.toLowerCase().endsWith('.csv')) continue;
+				const classified = await bridge.call<ScriptSummary>('classifyScript', { sql: file.content });
+				ignored += classified.result?.ignored ?? 0;
+				destructive += classified.result?.destructive ?? 0;
+			}
+			outcome.ignored = ignored;
+			outcome.destructive = destructive > 0;
 			const tables = new Map<string, CatalogTable>();
 			const declared = new Map<string, DiscoveredDatabase>();
 			const rawPlacements: Record<string, TablePlacement> = {};
+			const engines = new Set<string>();
 
 			for (const file of files) {
 				const format = file.name.toLowerCase().endsWith('.csv') ? 'csv' : 'sql';
@@ -625,6 +652,11 @@ export class PlaygroundSession {
 						if (!declared.has(database.name)) declared.set(database.name, database);
 					}
 					Object.assign(rawPlacements, declaredTableTargets(content));
+					const detected = await bridge.call<DialectDetection>('detectDialect', {
+						sql: content,
+						dialect: ''
+					});
+					if (detected.result?.dialect) engines.add(detected.result.dialect);
 				}
 				const call = await bridge.call<Catalog>('parseCatalog', {
 					format,
@@ -637,6 +669,36 @@ export class PlaygroundSession {
 			}
 
 			if (tables.size === 0) return { ...outcome, error: 'no tables were parsed from that input' };
+
+			// One import is one engine. Mixing MySQL and DuckDB tables in a flat
+			// catalog would cost them with the wrong physical profile.
+			const fileDialect = engines.size === 1 ? [...engines][0] : '';
+			if (engines.size > 1) {
+				return {
+					...outcome,
+					error: `these files mix ${[...engines].map(dialectLabel).join(' and ')}; import one engine per catalog or attach them as separate databases.`
+				};
+			}
+			const activeDialect = this.catalogStore.dialect || this.presetDialect;
+			if (
+				mode === 'merge' &&
+				this.catalog.tables.length > 0 &&
+				fileDialect &&
+				activeDialect &&
+				fileDialect !== activeDialect
+			) {
+				return {
+					...outcome,
+					error: `This file is ${dialectLabel(fileDialect)}; the active catalog is ${dialectLabel(activeDialect)}. Use "Replace catalog" or attach it as a separate database.`
+				};
+			}
+			outcome.tables = tables.size;
+			outcome.dialect = fileDialect;
+			// Set the engine before tables are routed, so the tree badge and the
+			// cost profile match the imported file.
+			if (mode === 'replace' || !this.catalogStore.dialect) {
+				this.catalogStore.dialect = fileDialect;
+			}
 
 			const databases = [...declared.values()];
 			outcome.databases = databases.length;
@@ -947,49 +1009,6 @@ export class PlaygroundSession {
 		this.#computeController?.abort('cancelled by the visitor');
 		this.#computeController = null;
 		this.#runtime?.cancel();
-	}
-
-	/**
-	 * Smallest batch entry point: the current catalog and SQL as one statement.
-	 * BatchClient validates the published schemas and the 5-summary / 12 KiB
-	 * ceiling; a violation is reported, never treated as a plan.
-	 */
-	async analyzeBatch(): Promise<void> {
-		if (!this.#telemetry || this.running) return;
-		this.running = true;
-		this.error = null;
-		this.batch = null;
-		this.discoveredDatabases = [];
-		this.batchError = null;
-		const controller = new AbortController();
-		this.#computeController = controller;
-		try {
-			const client = new BatchClient(this.#getBridge());
-			this.batch = await client.run(
-				singleStatementBatch(
-					$state.snapshot(this.catalog),
-					this.sql,
-					this.presetName || 'dalangs',
-					'public',
-					this.resolvedDialect
-				),
-				controller.signal
-			);
-			if (client.lastMeta) recordBatchMetrics(this.#telemetry, client.lastMeta);
-			this.discoveredDatabases = this.batch.discovered_databases ?? [];
-			this.#telemetry.record('operation_outcome_status', 'success');
-			this.#telemetry.record('tool_call_count', 1);
-		} catch (error) {
-			this.batchError = error instanceof Error ? error.message : String(error);
-			this.#telemetry.record(
-				'operation_outcome_status',
-				error instanceof Error && error.name === 'AbortError' ? 'cancelled' : 'failed'
-			);
-		} finally {
-			if (this.#computeController === controller) this.#computeController = null;
-			this.#refreshMetrics();
-			this.running = false;
-		}
 	}
 
 	async askPeer(): Promise<void> {

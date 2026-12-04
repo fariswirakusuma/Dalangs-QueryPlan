@@ -6,7 +6,7 @@
 	import type { DiscoveredDatabase } from '#lib/types/plan';
 	import type { BatchDatabase } from '#lib/types/plan';
 	import type { FederatedPreset } from '#lib/catalog/presets';
-	import type { CatalogImportFile, CatalogImportMode } from '#lib/catalog/import';
+	import type { CatalogImportFile, CatalogImportMode, CatalogImportResult } from '#lib/catalog/import';
 	import { buildCatalogTree, type CatalogTarget } from '#lib/catalog/tree';
 	import CatalogEditor from './CatalogEditor.svelte';
 	import CatalogTree from './CatalogTree.svelte';
@@ -46,7 +46,7 @@
 		onMountDatabases?: (names: string[]) => void;
 		onSelectPreset: (name: string) => void;
 		onParse?: (format: 'sql' | 'csv', content: string) => Promise<string | null>;
-		onImport?: (files: CatalogImportFile[], mode: CatalogImportMode) => Promise<string | null>;
+		onImport?: (files: CatalogImportFile[], mode: CatalogImportMode) => Promise<CatalogImportResult>;
 		onAttachDatabase?: (name: string, dialect: string) => string | null;
 		onAddSchema?: (database: string, name: string) => string | null;
 		onAddTable: (table: CatalogTable, target?: CatalogTarget) => void;

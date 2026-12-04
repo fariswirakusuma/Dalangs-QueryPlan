@@ -407,6 +407,40 @@ func TestDetectDialectReturnsCues(t *testing.T) {
 	}
 }
 
+func TestClassifyScriptReturnsSummary(t *testing.T) {
+	resp := call(t, map[string]any{
+		"id":     "classify-1",
+		"method": MethodClassifyScript,
+		"params": map[string]any{
+			"sql": "CREATE TABLE t (id INT); INSERT INTO t VALUES (1); SELECT * FROM t; DROP TABLE t;",
+		},
+	})
+	if resp.Error != "" {
+		t.Fatalf("unexpected error: %s", resp.Error)
+	}
+	b, _ := json.Marshal(resp.Result)
+	var out struct {
+		Statements []struct {
+			Kind   string `json:"kind"`
+			Effect string `json:"effect_classification"`
+		} `json:"statements"`
+		Read        int `json:"read"`
+		Write       int `json:"write"`
+		Destructive int `json:"destructive"`
+		Ignored     int `json:"ignored"`
+	}
+	if err := json.Unmarshal(b, &out); err != nil {
+		t.Fatalf("result shape: %v", err)
+	}
+	if out.Read != 1 || out.Write != 2 || out.Destructive != 1 || out.Ignored != 2 {
+		t.Fatalf("counts read=%d write=%d destructive=%d ignored=%d, want 1/2/1/2",
+			out.Read, out.Write, out.Destructive, out.Ignored)
+	}
+	if len(out.Statements) != 4 || out.Statements[3].Kind != "ddl" || out.Statements[3].Effect != "destructive" {
+		t.Fatalf("unexpected statements: %+v", out.Statements)
+	}
+}
+
 func TestComputePlanSurfacesDialectAndBottleneck(t *testing.T) {
 	resp := call(t, map[string]any{
 		"id":     "dialect-2",

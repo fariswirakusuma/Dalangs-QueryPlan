@@ -8,7 +8,7 @@ import {
 	type AgentProgress,
 	type McpAgentTool
 } from './orchestrator';
-import type { McpCallResult } from './mcpClient';
+import type { McpCallResult } from '#lib/mcp/client';
 import { validatePeerUrl } from './peerUrl';
 import { ConsentGate } from './consentGuard';
 import type { MetricValue, MetricsSink } from '#lib/types/telemetry';
