@@ -202,8 +202,11 @@ worker. **Run Stateful Batch (N statements)** calls `analyzeBatch` over a
 `Database -> Schema -> Table` session catalog through `batchClient.ts`, which
 validates both published schemas and enforces the 5-summary / 12 KiB ceiling.
 The same result carries `effect_classification` per statement and a `risk`
-note on a destructive `PlanSummary`. The wasm boundary never receives a
-credential, and it never returns SQL text or an AST.
+note on a destructive `PlanSummary`. Every costed result also carries the
+deterministic dialect answer (`detected_dialect`, `dialect_confidence`,
+`dialect_cues`) and the classified `bottleneck` / `bottleneck_detail`; the
+`detectDialect` RPC exposes the same detector for a SQL/DDL probe. The wasm
+boundary never receives a credential, and it never returns SQL text or an AST.
 
 Catalog imports are the same boundary: pasted DDL/CSV, uploaded `.sql`/`.csv`
 files, and `.sql`/`.csv` entries inside a `.zip` all reach `parseCatalog` in

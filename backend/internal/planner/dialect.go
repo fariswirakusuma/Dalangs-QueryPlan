@@ -1,0 +1,346 @@
+// Package planner: deterministic SQL dialect detection and bottleneck
+// classification. Detection reads SQL text, DDL, and declared column types
+// only; it never guesses from a model, so the same input always reports the
+// same dialect and cues.
+package planner
+
+import (
+	"math"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+
+	"github.com/fariswirakusuma/Dalangs-QueryPlan-Agentic/internal/catalog"
+	"github.com/fariswirakusuma/Dalangs-QueryPlan-Agentic/internal/cost"
+)
+
+// DialectInfo is what PlanSummary carries: the winning profile, how much of the
+// matched evidence agreed with it, and the cues that decided.
+type DialectInfo struct {
+	Name       string   `json:"dialect"`
+	Confidence float64  `json:"confidence"`
+	Cues       []string `json:"cues"`
+}
+
+// Bottleneck kinds the classifier reports. Uppercase because they cross the
+// Wasm boundary as labels, not prose.
+const (
+	BottleneckMissingIndex       = "MISSING_INDEX"
+	BottleneckFullScanOptimal    = "FULL_SCAN_OPTIMAL"
+	BottleneckWriteAmplification = "WRITE_AMPLIFICATION_REJECT"
+	BottleneckNonSargable        = "NON_SARGABLE_PREDICATE"
+	BottleneckNone               = "NONE"
+)
+
+type cue struct {
+	pattern string
+	label   string
+	weight  float64
+}
+
+var bracketIdent = regexp.MustCompile(`\[[A-Za-z_][A-Za-z0-9_ ]*\]`)
+var topN = regexp.MustCompile(`\btop\s+\d+\b`)
+var cteAsSelect = regexp.MustCompile(`(?s)\bcreate\s+table\b[^;]*\bas\s+select\b`)
+var yearPredicate = regexp.MustCompile(`(?i)\byear\s*\(\s*\[?([a-z_][a-z0-9_]*)\]?\s*\)`)
+
+// dialectCues is the evidence table. Each cue is a substring plus a weight, so
+// a schema with several PostgreSQL markers outvotes a single borrowed token.
+var dialectCues = map[string][]cue{
+	cost.DialectPostgres: {
+		{"bigserial", "BIGSERIAL", 2.5},
+		{"serial", "SERIAL", 1.2},
+		{"timestamptz", "TIMESTAMPTZ", 2.5},
+		{"jsonb", "JSONB", 2.5},
+		{"using gin", "USING GIN", 2},
+		{"using gist", "USING GIST", 2},
+		{"using brin", "USING BRIN", 2},
+		{"include (", "INCLUDE", 1.5},
+		{"::", ":: cast", 1.2},
+		{"ilike", "ILIKE", 1.5},
+		{"explain (analyze", "EXPLAIN (ANALYZE", 2},
+	},
+	cost.DialectMySQL: {
+		{"`", "backtick identifiers", 2},
+		{"auto_increment", "AUTO_INCREMENT", 2.5},
+		{"engine=innodb", "ENGINE=InnoDB", 2.5},
+		{"unsigned", "UNSIGNED", 1.5},
+		{"tinyint(1)", "TINYINT(1)", 2},
+		{"datetime", "DATETIME", 1},
+		{"use index", "USE INDEX", 1.5},
+		{"force index", "FORCE INDEX", 1.5},
+		{"fulltext", "FULLTEXT", 1.5},
+	},
+	cost.DialectDuckDB: {
+		{"hugeint", "HUGEINT", 2.5},
+		{"struct(", "STRUCT", 1.5},
+		{"map(", "MAP", 1.2},
+		{"list(", "LIST", 1.2},
+		{"qualify ", "QUALIFY", 2},
+		{"columns(", "COLUMNS(...)", 1.8},
+		{"copy ", "COPY", 1.2},
+		{".parquet", "PARQUET", 2},
+		{"read_parquet", "read_parquet", 2.5},
+	},
+	cost.DialectSQLite: {
+		{"integer primary key autoincrement", "INTEGER PRIMARY KEY AUTOINCREMENT", 3},
+		{"without rowid", "WITHOUT ROWID", 2.5},
+		{"pragma ", "PRAGMA", 2},
+		{" blob", "BLOB affinity", 1},
+		{" real", "REAL affinity", 0.8},
+	},
+	cost.DialectTSQL: {
+		{"identity(1,1)", "IDENTITY(1,1)", 3},
+		{"identity (1,1)", "IDENTITY(1,1)", 3},
+		{"nvarchar", "NVARCHAR", 2.5},
+		{"nolock", "NOLOCK", 1.5},
+		{"clustered", "CLUSTERED", 1.2},
+		{"nonclustered", "NONCLUSTERED", 1.2},
+	},
+}
+
+// DetectDialect scores every profile over SQL + DDL text. An explicit override
+// wins outright, which is what the UI selector sends.
+func DetectDialect(sql, ddl, override string) DialectInfo {
+	if d := NormalizeDialect(override); d != "" && d != "auto" {
+		return DialectInfo{Name: d, Confidence: 1, Cues: []string{"explicit override: " + d}}
+	}
+	text := strings.ToLower(sql + "\n" + ddl)
+	scores := map[string]float64{}
+	cues := map[string][]string{}
+	for dialect, list := range dialectCues {
+		for _, c := range list {
+			if strings.Contains(text, c.pattern) {
+				scores[dialect] += c.weight
+				cues[dialect] = append(cues[dialect], c.label)
+			}
+		}
+	}
+	if bracketIdent.MatchString(sql + ddl) {
+		scores[cost.DialectTSQL] += 1
+		cues[cost.DialectTSQL] = append(cues[cost.DialectTSQL], "bracket identifiers")
+	}
+	if topN.MatchString(text) {
+		scores[cost.DialectTSQL] += 1
+		cues[cost.DialectTSQL] = append(cues[cost.DialectTSQL], "TOP N")
+	}
+	if cteAsSelect.MatchString(text) {
+		scores[cost.DialectDuckDB] += 1.5
+		cues[cost.DialectDuckDB] = append(cues[cost.DialectDuckDB], "CREATE TABLE AS SELECT")
+	}
+	return bestDialect(scores, cues)
+}
+
+// TypeText feeds declared column types into the same cue table, so a preset
+// whose DDL is already JSON (no SQL text) still detects from `jsonb`,
+// `nvarchar`, or `hugeint`.
+func TypeText(cat catalog.Catalog, tables []string) string {
+	wanted := map[string]bool{}
+	for _, name := range tables {
+		wanted[name] = true
+	}
+	var parts []string
+	seen := map[string]bool{}
+	for _, tbl := range cat.Tables {
+		if len(wanted) > 0 && !wanted[tbl.Name] && !wanted[shortName(tbl.Name)] {
+			continue
+		}
+		// The flat catalog registers every spelling of a table; count its
+		// column types once so cues are not duplicated.
+		key := shortName(tbl.Name)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		for _, col := range tbl.Columns {
+			if col.Type != "" {
+				parts = append(parts, strings.ToLower(col.Type))
+			}
+		}
+	}
+	sort.Strings(parts)
+	return strings.Join(parts, " ")
+}
+
+func shortName(name string) string {
+	if i := strings.LastIndex(name, "."); i >= 0 {
+		return name[i+1:]
+	}
+	return name
+}
+
+func bestDialect(scores map[string]float64, cues map[string][]string) DialectInfo {
+	best := ""
+	total := 0.0
+	for dialect, score := range scores {
+		total += score
+		if score > scores[best] || (score == scores[best] && dialect < best) {
+			best = dialect
+		}
+	}
+	if best == "" || scores[best] == 0 {
+		return DialectInfo{Name: cost.DialectPostgres, Confidence: 0, Cues: []string{"default: no dialect cue"}}
+	}
+	confidence := 1.0
+	if total > 0 {
+		confidence = round2(scores[best] / total)
+	}
+	list := cues[best]
+	if len(list) > 5 {
+		list = list[:5]
+	}
+	return DialectInfo{Name: best, Confidence: confidence, Cues: list}
+}
+
+// NormalizeDialect maps the labels a UI or ATTACH option may send onto the cost
+// profiles. Empty and "auto" return "" so detection runs.
+func NormalizeDialect(name string) string {
+	return cost.Normalize(name)
+}
+
+// Declared exposes a catalog/session dialect as an override with the cue that
+// explains where it came from.
+func Declared(name string) (DialectInfo, bool) {
+	d := NormalizeDialect(name)
+	if d == "" {
+		return DialectInfo{}, false
+	}
+	return DialectInfo{Name: d, Confidence: 1, Cues: []string{"declared: " + d}}, true
+}
+
+// Workload is everything the classifier needs; the caller owns the cost run.
+type Workload struct {
+	Dialect          string
+	Sql              string
+	Features         []string
+	Table            string
+	FilterColumn     string
+	RowCount         int
+	WriteRatePerSec  int
+	CandidateCount   int
+	BestReductionPct float64
+	BestWritePct     float64
+	Pages            float64
+}
+
+// ClassifyBottleneck maps a scored workload onto the four published outcomes.
+// It is deliberately a pure function of numbers and features.
+func ClassifyBottleneck(w Workload) (string, string) {
+	if featureHasPrefix(w.Features, "non_sargable:") {
+		return BottleneckNonSargable, nonSargableDetail(w)
+	}
+	writeHeavy := w.WriteRatePerSec >= 500
+	if writeHeavy && (w.CandidateCount == 0 || w.BestReductionPct < 20) {
+		return BottleneckWriteAmplification, writeAmplificationDetail(w)
+	}
+	if cost.ProfileFor(w.Dialect).Columnar {
+		return BottleneckFullScanOptimal, fullScanDetail(w)
+	}
+	if w.CandidateCount > 0 && w.BestReductionPct > 0 {
+		return BottleneckMissingIndex, missingIndexDetail(w)
+	}
+	if w.CandidateCount == 0 && w.RowCount > 0 {
+		return BottleneckFullScanOptimal, fullScanDetail(w)
+	}
+	return BottleneckNone, "the current access path is already the cheapest path scored"
+}
+
+func featureHasPrefix(features []string, prefix string) bool {
+	for _, f := range features {
+		if strings.HasPrefix(f, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+func nonSargableDetail(w Workload) string {
+	col := firstNonSargableColumn(w.Features)
+	if col == "" {
+		col = w.FilterColumn
+	}
+	if yearPredicate.MatchString(w.Sql) && col != "" {
+		return "a function wraps " + col + ", so no B-tree seek can start at the range; rewrite to " +
+			col + " >= '2026-01-01' AND " + col + " < '2027-01-01' and keep a filtered nonclustered index on " + col
+	}
+	return "a function or cast wraps " + col + ", blocking an index seek; rewrite the predicate against the bare column"
+}
+
+func firstNonSargableColumn(features []string) string {
+	for _, f := range features {
+		if !strings.HasPrefix(f, "non_sargable:") {
+			continue
+		}
+		rest := strings.TrimPrefix(f, "non_sargable:")
+		rest = strings.TrimSuffix(rest, "[indexed]")
+		if i := strings.Index(rest, "("); i >= 0 {
+			rest = strings.TrimPrefix(rest[i+1:], "(")
+			rest = strings.TrimSuffix(rest, ")")
+		}
+		if rest != "" {
+			return rest
+		}
+	}
+	return ""
+}
+
+func writeAmplificationDetail(w Workload) string {
+	table := w.Table
+	if table == "" {
+		table = "the table"
+	}
+	col := w.FilterColumn
+	if col == "" {
+		col = "the predicate column"
+	}
+	read := "no measurable read gain"
+	if w.BestReductionPct > 0 {
+		read = ftoa(w.BestReductionPct) + "% read gain"
+	}
+	write := "a new maintenance path"
+	if w.BestWritePct > 0 {
+		write = "+" + ftoa(w.BestWritePct) + "% write maintenance"
+	}
+	return table + " takes " + itoa(w.WriteRatePerSec) + " row changes/s; a secondary index on " + col +
+		" would add " + write + " for " + read + ", so it is rejected"
+}
+
+func fullScanDetail(w Workload) string {
+	table := w.Table
+	if table == "" {
+		table = "the relation"
+	}
+	if cost.ProfileFor(w.Dialect).Columnar {
+		return "DuckDB reads " + table + " as columnar row groups (" + ftoa(w.Pages) +
+			" pages) and prunes with zone maps; an ART index would add ingestion and memory without beating the scan"
+	}
+	return "a sequential scan of " + itoa(w.RowCount) + " rows (" + ftoa(w.Pages) +
+		" pages) is cheaper than every candidate index at this selectivity"
+}
+
+func missingIndexDetail(w Workload) string {
+	col := w.FilterColumn
+	if col == "" {
+		col = "the predicate column"
+	}
+	base := "the predicate on " + col + " has no supporting index"
+	switch NormalizeDialect(w.Dialect) {
+	case cost.DialectMySQL:
+		return base + "; an InnoDB secondary index implicitly carries the primary key, so each match pays one clustered lookup instead of a full scan"
+	case cost.DialectSQLite:
+		return base + "; a covering B-tree index removes the TABLE rowid lookup entirely"
+	case cost.DialectTSQL:
+		return base + "; a nonclustered seek plus a key/RID lookup is replaced by an INCLUDE covering seek"
+	case cost.DialectPostgres:
+		return base + "; the heap fetch avoids a sequential pass, and INCLUDE keeps it index-only with a visibility-map check"
+	}
+	return base
+}
+
+func round2(v float64) float64 { return math.Round(v*100) / 100 }
+
+func itoa(v int) string { return strconv.Itoa(v) }
+
+func ftoa(v float64) string {
+	return strconv.FormatFloat(round2(v), 'f', -1, 64)
+}

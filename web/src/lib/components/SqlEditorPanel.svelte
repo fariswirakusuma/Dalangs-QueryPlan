@@ -2,7 +2,7 @@
 	// Query panel: the SQL editor, the run controls and the peer/consent notes.
 	import type { PeerResult } from '#lib/agents/orchestrator';
 	import type { RunError } from '#lib/agents/errors';
-	import type { BatchResult } from '#lib/types/plan';
+	import type { BatchResult, DialectDetection, SqlDialect } from '#lib/types/plan';
 	import Panel from './Panel.svelte';
 	import SqlWorkbench from './SqlWorkbench.svelte';
 
@@ -21,6 +21,10 @@
 		fallbackReason,
 		batch,
 		batchError,
+		dialect,
+		dialectOverride,
+		onDialectChange,
+		presetDialect,
 		onCompute,
 		onRun,
 		onCancel,
@@ -45,6 +49,10 @@
 		fallbackReason: string;
 		batch: BatchResult | null;
 		batchError: string | null;
+		dialect: DialectDetection | null;
+		dialectOverride: 'auto' | SqlDialect;
+		onDialectChange: (value: 'auto' | SqlDialect) => void;
+		presetDialect: string;
 		onCompute: () => void;
 		onRun: () => void;
 		onCancel: () => void;
@@ -73,6 +81,10 @@
 		{fallbackReason}
 		{batch}
 		{batchError}
+		{dialect}
+		{dialectOverride}
+		{onDialectChange}
+		{presetDialect}
 		{onCompute}
 		{onRun}
 		{onCancel}

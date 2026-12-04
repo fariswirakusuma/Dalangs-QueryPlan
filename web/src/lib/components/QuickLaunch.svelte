@@ -9,8 +9,11 @@
 
 	const presetCopy: Record<string, string> = {
 		ecommerce: '5M orders · multi-table JOIN & filter latency',
-		airlines: 'Flights + bookings · date ranges & aggregations',
-		campus: 'Students + courses · nested loops & index projection',
+		pg_enrollment_oltp: '480M enrollments · selective join & index projection',
+		mysql_inventory_innodb: '750M order lines · InnoDB secondary lookup',
+		duckdb_event_warehouse: '1.9B events · columnar aggregation & zone maps',
+		sqlite_sensor_log: '900M readings · write-heavy telemetry',
+		tsql_orders_year: '1.8B orders · non-SARGable date filter',
 		warehouse: '3-DB federation · Postgres OLTP + DuckDB warehouse + Parquet lake'
 	};
 </script>

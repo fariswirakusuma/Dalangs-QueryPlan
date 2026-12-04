@@ -11,10 +11,16 @@ import type { Catalog } from '#lib/types/catalog';
 export const PRESET_QUERIES: Record<string, string> = {
 	ecommerce:
 		"SELECT o.id, o.total_cents FROM orders o JOIN customers c ON o.customer_id = c.id WHERE c.country = 'US' AND o.total_cents = 4999",
-	airlines:
-		'SELECT b.id, b.fare_class FROM bookings b JOIN flights f ON b.flight_id = f.id WHERE f.aircraft_id = 77 AND b.passenger_id = 123456',
-	campus:
-		'SELECT e.id, e.grade FROM enrollments e JOIN courses c ON e.course_id = c.id WHERE e.course_id = 4242',
+	pg_enrollment_oltp:
+		"SELECT e.id, e.grade, c.code FROM enrollments e JOIN courses c ON e.course_id = c.id JOIN students s ON e.student_id = s.id WHERE e.course_id = 4242 AND e.enrolled_at >= '2026-01-01';",
+	mysql_inventory_innodb:
+		"SELECT `l`.`id`, `l`.`sku_id`, `p`.`sku` FROM `order_lines` `l` JOIN `products` `p` ON `l`.`sku_id` = `p`.`id` WHERE `l`.`sku_id` = 99123 AND `l`.`created_at` >= '2026-01-01';",
+	duckdb_event_warehouse:
+		"SELECT region, channel, COUNT(*) AS events, SUM(amount_cents) AS gross FROM fact_events WHERE status = 'paid' AND event_ts >= '2026-01-01' GROUP BY region, channel;",
+	sqlite_sensor_log:
+		"SELECT id, value, recorded_at FROM sensor_readings WHERE status = 'warning';",
+	tsql_orders_year:
+		"SELECT [id], [customer_id], [total_cents] FROM [orders] WHERE YEAR([order_date]) = 2026 AND [status] = 'OPEN';",
 	warehouse:
 		'SELECT l.id, l.amount_cents FROM sales_order_lines l JOIN products p ON l.product_id = p.id WHERE p.brand_id = 4242 AND l.amount_cents = 4999'
 };

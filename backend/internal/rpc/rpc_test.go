@@ -377,3 +377,116 @@ func TestAnalyzeBatchLimitFailsClosed(t *testing.T) {
 		t.Fatalf("a rejected batch must not report processed metrics: %+v", resp.Meta)
 	}
 }
+
+func TestDetectDialectReturnsCues(t *testing.T) {
+	resp := call(t, map[string]any{
+		"id":     "dialect-1",
+		"method": MethodDetectDialect,
+		"params": map[string]any{
+			"sql": "SELECT `id` FROM `orders` WHERE `status` = 'PAID'",
+			"catalog": map[string]any{"tables": []any{map[string]any{
+				"name": "orders", "rows": 100,
+				"columns": []any{map[string]any{"name": "created_at", "type": "datetime"}},
+			}}},
+		},
+	})
+	if resp.Error != "" {
+		t.Fatalf("unexpected error: %s", resp.Error)
+	}
+	b, _ := json.Marshal(resp.Result)
+	var out struct {
+		Dialect    string   `json:"dialect"`
+		Confidence float64  `json:"confidence"`
+		Cues       []string `json:"cues"`
+	}
+	if err := json.Unmarshal(b, &out); err != nil {
+		t.Fatalf("result: %v", err)
+	}
+	if out.Dialect != "mysql" || out.Confidence <= 0 || len(out.Cues) == 0 {
+		t.Fatalf("want mysql with cues, got %+v", out)
+	}
+}
+
+func TestComputePlanSurfacesDialectAndBottleneck(t *testing.T) {
+	resp := call(t, map[string]any{
+		"id":     "dialect-2",
+		"method": MethodComputePlan,
+		"params": map[string]any{
+			"catalog": map[string]any{"tables": []any{map[string]any{
+				"name": "shield", "rows": 2_000_000, "pageSize": 8192,
+				"columns": []any{
+					map[string]any{"name": "id", "distinct": 2_000_000, "type": "bigint"},
+					map[string]any{"name": "note", "distinct": 2_000_000, "type": "nvarchar"},
+					map[string]any{"name": "opened_at", "distinct": 1_000_000, "type": "date"},
+				},
+			}}},
+			"sql":     "SELECT [id] FROM [shield] WHERE YEAR([opened_at]) = 2026",
+			"dialect": "auto",
+		},
+	})
+	if resp.Error != "" {
+		t.Fatalf("unexpected error: %s", resp.Error)
+	}
+	b, _ := json.Marshal(resp.Result)
+	var out struct {
+		Dialect        string `json:"detected_dialect"`
+		BottleneckKind string `json:"bottleneck_kind"`
+		Detail         string `json:"bottleneck_detail"`
+	}
+	if err := json.Unmarshal(b, &out); err != nil {
+		t.Fatalf("result: %v", err)
+	}
+	if out.Dialect != "tsql" {
+		t.Fatalf("brackets and nvarchar should detect tsql, got %q", out.Dialect)
+	}
+	if out.BottleneckKind != "NON_SARGABLE_PREDICATE" || !strings.Contains(out.Detail, "2026-01-01") {
+		t.Fatalf("non-sargable classification missing: %+v", out)
+	}
+}
+
+func TestComputePlanAcceptsAggregateThroughTheDagPlanner(t *testing.T) {
+	resp := call(t, map[string]any{
+		"id":     "agg-1",
+		"method": MethodComputePlan,
+		"params": map[string]any{
+			"catalog": map[string]any{"tables": []any{map[string]any{
+				"name": "fact_events", "rows": 2_400_000_000, "pageSize": 8192,
+				"columns": []any{
+					map[string]any{"name": "event_id", "distinct": 2_400_000_000, "type": "hugeint"},
+					map[string]any{"name": "region", "distinct": 40, "type": "varchar"},
+					map[string]any{"name": "status", "distinct": 3, "type": "varchar"},
+					map[string]any{"name": "amount_cents", "distinct": 900_000_000, "type": "bigint"},
+				},
+			}}},
+			"sql":     "SELECT region, COUNT(*) AS n, SUM(amount_cents) AS gross FROM fact_events WHERE status = 'paid' GROUP BY region",
+			"dialect": "auto",
+		},
+	})
+	if resp.Error != "" {
+		t.Fatalf("aggregate computePlan failed: %s", resp.Error)
+	}
+	b, _ := json.Marshal(resp.Result)
+	var out struct {
+		Before struct {
+			Total float64 `json:"total"`
+			Root  struct {
+				Op string `json:"op"`
+			} `json:"root"`
+		} `json:"before"`
+		Dialect        string `json:"detected_dialect"`
+		BottleneckKind string `json:"bottleneck_kind"`
+		Candidates     []any  `json:"candidates"`
+	}
+	if err := json.Unmarshal(b, &out); err != nil {
+		t.Fatalf("result: %v", err)
+	}
+	if out.Before.Total <= 0 || out.Before.Root.Op == "" {
+		t.Fatalf("planner plan missing: %+v", out.Before)
+	}
+	if out.Dialect != "duckdb" || out.BottleneckKind != "FULL_SCAN_OPTIMAL" {
+		t.Fatalf("duckdb aggregate classification: %+v", out)
+	}
+	if len(out.Candidates) != 0 {
+		t.Fatalf("DuckDB must not emit index candidates: %+v", out.Candidates)
+	}
+}

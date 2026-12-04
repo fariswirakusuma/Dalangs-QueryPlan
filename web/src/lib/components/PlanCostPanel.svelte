@@ -30,8 +30,14 @@
 	const width = (value: number, max: number) => (max <= 0 ? 0 : Math.max(2, (value / max) * 100));
 
 	// One disclosure holds what the two raw dumps used to show: the module's
-	// PlanSummary payload and the lowered spec.
+	// PlanSummary payload, the detected dialect and the lowered spec.
 	const raw = $derived({
+		detected_dialect: plan.detected_dialect,
+		dialect_confidence: plan.dialect_confidence,
+		dialect_cues: plan.dialect_cues,
+		features: plan.features,
+		bottleneck_kind: plan.bottleneck_kind,
+		bottleneck_detail: plan.bottleneck_detail,
 		plan_summary: planSummaries,
 		plan_spec: plan.spec
 	});

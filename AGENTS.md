@@ -10,7 +10,7 @@ This document is the primary working contract for all AI coding agents (includin
 
 ### Core Product & Workflow
 1. **Primary Domain (Query & Execution Plan Optimizer Playground):**
-   - Users select built-in catalog presets (*E-Commerce*, *Airlines*, *Campus*) or edit/add table statistics (row count, page size, column distinct count, index definitions) and SQL queries to test.
+   - Users select built-in catalog presets (*E-Commerce*, *PostgreSQL Selective OLTP*, *MySQL InnoDB Index Lookup*, *DuckDB Warehouse*, *SQLite Write-Heavy Telemetry*, *SQL Server Non-SARGable*, *Warehouse Mesh*) or edit/add table statistics (row count, page size, column distinct count, index definitions) and SQL queries to test.
    - A deterministic **Go -> WebAssembly** module (executed inside a **Web Worker** and registered as a **Local Site Action**) computes execution plan cost estimates (*Sequential Scan*, *Index Scan*, *Nested Loop Join*, *Hash Join*) and simulates optimization impacts (*what-if analysis* such as adding indexes or changing join order).
 2. **Supporting Core Feature (Browser Runtime & Wasm Telemetry Profiler):**
    - The application measures execution performance inside the **browser itself** as a transparent observability panel:

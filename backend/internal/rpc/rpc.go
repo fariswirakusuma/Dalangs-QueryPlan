@@ -16,14 +16,16 @@ import (
 	"github.com/fariswirakusuma/Dalangs-QueryPlan-Agentic/internal/batch"
 	"github.com/fariswirakusuma/Dalangs-QueryPlan-Agentic/internal/catalog"
 	"github.com/fariswirakusuma/Dalangs-QueryPlan-Agentic/internal/cost"
+	"github.com/fariswirakusuma/Dalangs-QueryPlan-Agentic/internal/planner"
 	"github.com/fariswirakusuma/Dalangs-QueryPlan-Agentic/internal/sqlparse"
 )
 
 const (
-	MethodParseCatalog = "parseCatalog"
-	MethodCompileSQL   = "compileSql"
-	MethodComputePlan  = "computePlan"
-	MethodAnalyzeBatch = "analyzeBatch"
+	MethodParseCatalog  = "parseCatalog"
+	MethodCompileSQL    = "compileSql"
+	MethodComputePlan   = "computePlan"
+	MethodAnalyzeBatch  = "analyzeBatch"
+	MethodDetectDialect = "detectDialect"
 )
 
 // MaxPayloadBytes bounds the whole envelope before it is parsed, so a huge
@@ -90,6 +92,15 @@ type planParams struct {
 	SQL        string          `json:"sql,omitempty"`
 	Query      json.RawMessage `json:"query,omitempty"`
 	Candidates []catalog.Index `json:"candidates,omitempty"`
+	// Dialect is the UI override: "auto"/"" lets the detector decide.
+	Dialect string `json:"dialect,omitempty"`
+}
+
+type detectParams struct {
+	SQL     string          `json:"sql,omitempty"`
+	DDL     string          `json:"ddl,omitempty"`
+	Dialect string          `json:"dialect,omitempty"`
+	Catalog catalog.Catalog `json:"catalog,omitempty"`
 }
 
 // dispatchTiming carries phase durations from dispatch back to readMeta without
@@ -212,6 +223,9 @@ func dispatch(req Request, timing *dispatchTiming) (any, error) {
 			return nil, fmt.Errorf("invalid params: %w", err)
 		}
 		spec := cost.PlanSpec{}
+		var features []string
+		dialectInfo := planner.DetectDialect("", "", p.Dialect)
+		var result *cost.Result
 		trimmedQuery := bytes.TrimSpace(p.Query)
 		if len(trimmedQuery) > 0 && !bytes.Equal(trimmedQuery, []byte("null")) {
 			// A string is raw SQL that still needs compiling; an object is an
@@ -234,20 +248,82 @@ func dispatch(req Request, timing *dispatchTiming) (any, error) {
 		}
 		if strings.TrimSpace(p.SQL) != "" {
 			started := time.Now()
-			lowered, err := sqlparse.Compile(p.SQL, p.Catalog)
+			lowered, compileErr := sqlparse.Compile(p.SQL, p.Catalog)
+			timing.parseLowerMS = float64(time.Since(started).Nanoseconds()) / 1e6
+			analysis, aerr := planner.Analyze(p.SQL, p.Catalog, planner.Options{
+				MaxRelations: 32,
+				MaxDepth:     16,
+				Dialect:      p.Dialect,
+			})
+			switch {
+			case compileErr == nil:
+				spec = lowered
+				if aerr == nil {
+					features = analysis.Features
+					dialectInfo = analysis.Dialect
+				}
+			case aerr != nil || hasSetOp(analysis.Features):
+				// Compile owns the positioned error for statements outside the
+				// single-block subset (UNION, ORDER BY, LIMIT).
+				return nil, compileErr
+			default:
+				// Aggregations and subqueries lower through the DAG planner, whose
+				// plan is authoritative. cost.Project cannot replay operators, so
+				// this result carries no what-if projection.
+				features = analysis.Features
+				dialectInfo = analysis.Dialect
+				timing.costSolveMS = analysis.PlanMS
+				root := analysis.Root
+				result = &cost.Result{
+					Before:   cost.Plan{Root: root, Total: analysis.Total},
+					After:    cost.Plan{Root: root, Total: analysis.Total},
+					Spec:     analysis.Spec,
+					PlanTree: &cost.PlanTreeResult{Baseline: root, Projected: root},
+				}
+			}
+		}
+		if result == nil {
+			if strings.TrimSpace(spec.Table) == "" {
+				return nil, fmt.Errorf("invalid params: query.table or sql is required")
+			}
+			started := time.Now()
+			projected, err := cost.ProjectProfile(p.Catalog, spec, p.Candidates, dialectInfo.Name)
+			timing.costSolveMS += float64(time.Since(started).Nanoseconds()) / 1e6
 			if err != nil {
 				return nil, err
 			}
-			timing.parseLowerMS = float64(time.Since(started).Nanoseconds()) / 1e6
-			spec = lowered
+			result = &projected
 		}
-		if strings.TrimSpace(spec.Table) == "" {
-			return nil, fmt.Errorf("invalid params: query.table or sql is required")
+		result.DetectedDialect = dialectInfo.Name
+		result.DialectConfidence = dialectInfo.Confidence
+		result.DialectCues = dialectInfo.Cues
+		result.Features = features
+		rows, writes := tableStats(p.Catalog, result.Spec.Table)
+		result.WriteRatePerSec = writes
+		result.BottleneckKind, result.BottleneckDetail = planner.ClassifyBottleneck(planner.Workload{
+			Dialect:          dialectInfo.Name,
+			Sql:              p.SQL,
+			Features:         features,
+			Table:            result.Spec.Table,
+			FilterColumn:     result.Spec.FilterColumn,
+			RowCount:         rows,
+			WriteRatePerSec:  writes,
+			CandidateCount:   len(result.Candidates),
+			BestReductionPct: cost.BestReduction(result.Candidates),
+			BestWritePct:     cost.BestWriteOverhead(result.Candidates),
+			Pages:            result.Before.Root.Pages,
+		})
+		return result, nil
+	case MethodDetectDialect:
+		var p detectParams
+		if err := json.Unmarshal(req.Params, &p); err != nil {
+			return nil, fmt.Errorf("invalid params: %w", err)
 		}
-		started := time.Now()
-		result, err := cost.Project(p.Catalog, spec, p.Candidates)
-		timing.costSolveMS = float64(time.Since(started).Nanoseconds()) / 1e6
-		return result, err
+		ddl := p.DDL
+		if types := planner.TypeText(p.Catalog, nil); types != "" {
+			ddl += " " + types
+		}
+		return planner.DetectDialect(p.SQL, ddl, p.Dialect), nil
 	default:
 		return nil, fmt.Errorf("unknown method %q", req.Method)
 	}
@@ -267,4 +343,20 @@ func encode(r Response) string {
 		return `{"error":"encode failed"}`
 	}
 	return string(b)
+}
+
+func tableStats(cat catalog.Catalog, name string) (rows, writeRate int) {
+	if tbl, ok := cat.Table(name); ok {
+		return tbl.Rows, tbl.WriteRatePerSec
+	}
+	return 0, 0
+}
+
+func hasSetOp(features []string) bool {
+	for _, f := range features {
+		if strings.HasPrefix(f, "setop:") {
+			return true
+		}
+	}
+	return false
 }

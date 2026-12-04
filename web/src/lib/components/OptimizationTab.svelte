@@ -21,8 +21,8 @@
 	);
 </script>
 
-<main>
-	<div class="column">
+<main class="grid items-start gap-4 lg:grid-cols-12">
+	<div class="grid min-w-0 gap-4 lg:sticky lg:top-4 lg:col-span-5 lg:self-start">
 		<CatalogPanel
 			catalog={session.catalog}
 			presets={session.presets}
@@ -58,6 +58,10 @@
 			fallbackReason={session.fallbackReason}
 			batch={session.batch}
 			batchError={session.batchError}
+			dialect={session.dialect}
+			dialectOverride={session.dialectOverride}
+			onDialectChange={(value) => session.setDialect(value)}
+			presetDialect={session.presetDialect}
 			onCompute={() => session.computePlan()}
 			onRun={() => session.runAgentic()}
 			onCancel={() => session.cancel()}
@@ -68,7 +72,9 @@
 			onDeleteQuery={(index) => session.deleteQuery(index)}
 			onLoadQuery={(index) => session.loadQuery(index)}
 		/>
+	</div>
 
+	<div class="grid min-w-0 gap-4 lg:col-span-7">
 		<Panel
 			title="Plan cost"
 			tag={planDuration}
@@ -83,9 +89,7 @@
 				planSummaries={session.batch?.top_k_summaries ?? []}
 			/>
 		</Panel>
-	</div>
 
-	<div class="column">
 		{#if session.result && session.result.trace.length > 0}
 			<RationalePanel result={session.result} onAskPeer={() => void session.askPeer()} />
 		{/if}
@@ -106,22 +110,3 @@
 		/>
 	</div>
 </main>
-
-<style>
-	main {
-		display: grid;
-		grid-template-columns: minmax(0, 1.15fr) minmax(340px, 0.85fr);
-		gap: 1rem;
-		align-items: start;
-	}
-	.column {
-		display: grid;
-		gap: 1rem;
-		min-width: 0;
-	}
-	@media (max-width: 1023px) {
-		main {
-			grid-template-columns: 1fr;
-		}
-	}
-</style>

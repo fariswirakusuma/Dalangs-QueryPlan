@@ -1,0 +1,36 @@
+{
+  "name": "duckdb_event_warehouse",
+  "display_name": "DuckDB · Warehouse Aggregation",
+  "dialect": "duckdb",
+  "tables": [
+    {
+      "name": "fact_events",
+      "rows": 1900000000,
+      "pageSize": 8192,
+      "columns": [
+        { "name": "event_id", "distinct": 1900000000, "indexed": false, "type": "hugeint" },
+        { "name": "user_id", "distinct": 50000000, "indexed": false, "type": "bigint" },
+        { "name": "region", "distinct": 40, "indexed": false, "type": "varchar" },
+        { "name": "channel", "distinct": 12, "indexed": false, "type": "varchar" },
+        { "name": "status", "distinct": 2, "indexed": false, "type": "varchar" },
+        { "name": "amount_cents", "distinct": 5000000, "indexed": false, "type": "bigint" },
+        { "name": "event_ts", "distinct": 100000000, "indexed": false, "type": "timestamp" }
+      ],
+      "indexes": [
+      ]
+    },
+    {
+      "name": "dim_region",
+      "rows": 400,
+      "pageSize": 8192,
+      "columns": [
+        { "name": "region_id", "distinct": 400, "indexed": true, "type": "int" },
+        { "name": "region", "distinct": 400, "indexed": false, "type": "varchar" },
+        { "name": "country", "distinct": 12, "indexed": false, "type": "varchar" }
+      ],
+      "indexes": [
+        { "name": "pk_dim_region", "columns": ["region_id"], "unique": true }
+      ]
+    }
+  ]
+}

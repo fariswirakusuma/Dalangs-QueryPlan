@@ -3,11 +3,19 @@ import { PRESET_QUERIES, exampleQuery } from './examples';
 
 describe('example queries', () => {
 	it('has a curated query for every published preset', () => {
-		expect(Object.keys(PRESET_QUERIES).sort()).toEqual(['airlines', 'campus', 'ecommerce', 'warehouse']);
+		expect(Object.keys(PRESET_QUERIES).sort()).toEqual([
+			'duckdb_event_warehouse',
+			'ecommerce',
+			'mysql_inventory_innodb',
+			'pg_enrollment_oltp',
+			'sqlite_sensor_log',
+			'tsql_orders_year',
+			'warehouse'
+		]);
 	});
 
 	it('returns the preset query for a known preset', () => {
-		expect(exampleQuery('airlines', { tables: [] })).toBe(PRESET_QUERIES.airlines);
+		expect(exampleQuery('pg_enrollment_oltp', { tables: [] })).toBe(PRESET_QUERIES.pg_enrollment_oltp);
 	});
 
 	it('scans the first parsed table for an unknown preset', () => {

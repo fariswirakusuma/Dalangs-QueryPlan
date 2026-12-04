@@ -1,0 +1,37 @@
+{
+  "name": "sqlite_sensor_log",
+  "display_name": "SQLite · Write-Heavy Telemetry",
+  "dialect": "sqlite",
+  "tables": [
+    {
+      "name": "sensor_readings",
+      "rows": 900000000,
+      "pageSize": 8192,
+      "writeRatePerSec": 18000,
+      "columns": [
+        { "name": "id", "distinct": 900000000, "indexed": true, "type": "integer" },
+        { "name": "device_id", "distinct": 250000, "indexed": false, "type": "integer" },
+        { "name": "status", "distinct": 5, "indexed": false, "type": "text" },
+        { "name": "value", "distinct": 1000000, "indexed": false, "type": "real" },
+        { "name": "payload", "distinct": 800000000, "indexed": false, "type": "blob" },
+        { "name": "recorded_at", "distinct": 400000000, "indexed": false, "type": "text" }
+      ],
+      "indexes": [
+        { "name": "pk_sensor_readings", "columns": ["id"], "unique": true }
+      ]
+    },
+    {
+      "name": "devices",
+      "rows": 250000,
+      "pageSize": 8192,
+      "columns": [
+        { "name": "id", "distinct": 250000, "indexed": true, "type": "integer" },
+        { "name": "site_id", "distinct": 800, "indexed": false, "type": "integer" },
+        { "name": "model", "distinct": 300, "indexed": false, "type": "text" }
+      ],
+      "indexes": [
+        { "name": "pk_devices", "columns": ["id"], "unique": true }
+      ]
+    }
+  ]
+}

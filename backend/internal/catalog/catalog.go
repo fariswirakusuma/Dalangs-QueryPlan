@@ -18,12 +18,17 @@ type Column struct {
 }
 
 // Index belongs to the table it is nested under. Table is only set when an
-// index is proposed across tables (what-if on a join key).
+// index is proposed across tables (what-if on a join key). Include holds the
+// non-key columns a covering index carries (PostgreSQL / SQL Server INCLUDE).
 type Index struct {
 	Name    string   `json:"name"`
 	Table   string   `json:"table,omitempty"`
 	Columns []string `json:"columns"`
-	Unique  bool     `json:"unique"`
+	Include []string `json:"include,omitempty"`
+	// Covering marks an index that already carries every projected column
+	// (a composite SQLite index, for example) so no table lookup remains.
+	Covering bool `json:"covering,omitempty"`
+	Unique   bool `json:"unique"`
 }
 
 type Table struct {
@@ -35,6 +40,10 @@ type Table struct {
 	// Partitions lists the partition-key columns. A predicate on one of them
 	// prunes the scan to the surviving partitions; omitted means unpartitioned.
 	Partitions []string `json:"partitions,omitempty"`
+	// WriteRatePerSec is the row-change rate a workload declares. A write-heavy
+	// table rejects secondary indexes whose read gain cannot repay their
+	// maintenance cost (WRITE_AMPLIFICATION_REJECT).
+	WriteRatePerSec int `json:"writeRatePerSec,omitempty"`
 	// Dialect is session metadata the batch sets from the owning database. It
 	// never crosses the module boundary, so it has no JSON form.
 	Dialect string `json:"-"`

@@ -9,7 +9,15 @@
 
 import type { AgentManifest, ModelPolicy, NetworkDefinition } from '#lib/types/agent';
 import type { Catalog, CatalogIndex, CatalogTable, Preset } from '#lib/types/catalog';
-import type { BatchResult, BatchDatabase, DiscoveredDatabase, PlanCandidate, PlanSummary } from '#lib/types/plan';
+import type {
+	BatchResult,
+	BatchDatabase,
+	DialectDetection,
+	DiscoveredDatabase,
+	PlanCandidate,
+	PlanSummary,
+	SqlDialect
+} from '#lib/types/plan';
 import { LongTaskMeter, Telemetry } from '#lib/state/telemetryStore';
 import type { MetricDefinition, MetricValue } from '#lib/types/telemetry';
 import { CatalogStore } from '#lib/state/catalogStore.svelte';
@@ -117,6 +125,10 @@ export class PlaygroundSession {
 	appliedIndexes = $state<string[]>([]);
 	/** The applied rows, kept so the table can still show their Applied badge. */
 	appliedCandidates = $state<PlanCandidate[]>([]);
+	/** Visitor-selected dialect; 'auto' lets the Wasm module detect it. */
+	dialectOverride = $state<'auto' | SqlDialect>('auto');
+	/** Last detectDialect answer; null until the worker has seen the query. */
+	dialect = $state<DialectDetection | null>(null);
 
 	/** Per-agent pipeline state for the progress indicator. */
 	agentStatus = $state<Record<string, 'active' | 'done' | 'failed' | 'fallback'>>({});
@@ -157,6 +169,7 @@ export class PlaygroundSession {
 	#mcpCalls = 0;
 	#destructiveBlocked = 0;
 	#mcpOpenedAt = 0;
+	#detectTimer?: ReturnType<typeof setTimeout>;
 
 	// --- state owned by the stores, re-exposed for the page -------------------
 	get catalog(): Catalog {
@@ -174,7 +187,7 @@ export class PlaygroundSession {
 			attached: this.attachedDatabases,
 			placements: this.tablePlacements,
 			fallbackDatabase: this.presetName || 'catalog',
-			fallbackDialect: 'postgres'
+			fallbackDialect: this.presetDialect
 		});
 	}
 	get presets() {
@@ -188,6 +201,53 @@ export class PlaygroundSession {
 	}
 	set sql(value: string) {
 		this.queries.sql = value;
+		this.#scheduleDetect();
+	}
+	/** The active preset's declared engine; a parsed catalog defaults to Postgres. */
+	get presetDialect(): string {
+		const preset = this.catalogStore.presets.find((entry) => entry.name === this.presetName) as
+			| FederatedPreset
+			| undefined;
+		return preset?.databases?.[0]?.dialect ?? preset?.dialect ?? 'postgres';
+	}
+	/** The dialect every Wasm call is parameterised with. */
+	get resolvedDialect(): string {
+		if (this.dialectOverride !== 'auto') return this.dialectOverride;
+		return this.dialect?.dialect || this.presetDialect;
+	}
+
+	/** Selecting a dialect is a visitor decision; detection yields to it. */
+	setDialect(value: 'auto' | SqlDialect): void {
+		this.dialectOverride = value;
+		if (value === 'auto') this.#scheduleDetect();
+	}
+
+	/**
+	 * Debounced detectDialect: typing pauses, then the module names the dialect.
+	 * Advisory only, so a failure leaves the plan path untouched.
+	 */
+	#scheduleDetect(): void {
+		clearTimeout(this.#detectTimer);
+		if (this.dialectOverride !== 'auto' || !this.#bridge || this.#bridge.closed) return;
+		this.#detectTimer = setTimeout(() => void this.detectDialect(), 250);
+	}
+
+	async detectDialect(): Promise<void> {
+		if (this.dialectOverride !== 'auto') return;
+		const bridge = this.#bridge;
+		if (!bridge || bridge.closed) return;
+		// A call() supersedes the in-flight request, so never race a real run.
+		if (this.running) return;
+		try {
+			const call = await bridge.call<DialectDetection>('detectDialect', {
+				sql: this.sql,
+				dialect: this.dialectOverride,
+				catalog: $state.snapshot(this.catalog)
+			});
+			if (this.dialectOverride === 'auto' && call.result) this.dialect = call.result;
+		} catch {
+			// Detection is best-effort; computePlan repeats it with the real result.
+		}
 	}
 	get scenarios() {
 		return this.queries.scenarios;
@@ -311,7 +371,11 @@ export class PlaygroundSession {
 	};
 
 	#warmBridge(): void {
-		const warm = () => void this.#ensureBridge().catch(() => undefined);
+		const warm = () =>
+			void this.#ensureBridge().then(
+				() => this.detectDialect(),
+				() => undefined
+			);
 		// After `load` the first paint is done; a real Compute click still boots
 		// it immediately if the visitor gets there first.
 		const later = () => setTimeout(warm, 1500);
@@ -376,10 +440,13 @@ export class PlaygroundSession {
 	selectPreset(name: string): void {
 		this.catalogStore.selectPreset(name);
 		this.queries.reset(exampleQuery(this.presetName, this.catalog));
+		this.dialectOverride = 'auto';
+		this.dialect = null;
 		this.appliedIndexes = [];
 		this.appliedCandidates = [];
 		this.attachedDatabases = [];
 		this.tablePlacements = {};
+		this.#scheduleDetect();
 	}
 
 	/** Adds a table to the active catalog; the preset becomes a custom draft. */
@@ -452,34 +519,60 @@ export class PlaygroundSession {
 		}
 	}
 
-	addIndex(table: string, index: CatalogIndex): void {
-		this.catalogStore.addIndex(table, index);
+	addIndex(table: string, index: CatalogIndex): boolean {
+		return this.catalogStore.addIndex(table, index);
 	}
 
-	deleteIndex(table: string, name: string): void {
-		this.catalogStore.deleteIndex(table, name);
+	deleteIndex(table: string, name: string): boolean {
+		return this.catalogStore.deleteIndex(table, name);
 	}
 
 	/** Applies a recommended index to the catalog and recomputes the Wasm plan. */
 	async applyRecommendedIndex(index: CatalogIndex): Promise<ApplyIndexResult | null> {
 		if (this.running) return null;
-		const table = index.table ?? this.result?.plan.spec.table ?? this.catalogStore.firstTableName();
-		if (!table) return null;
+		// The engine reports the table exactly as written in SQL (possibly
+		// qualified). Never silently retarget a join-table candidate elsewhere.
+		const table = index.table;
+		if (!table) {
+			this.error = {
+				kind: 'runtime',
+				title: 'Index not applied',
+				detail: 'The index candidate carries no target table, so it cannot be attached.',
+				canComputeLocally: false
+			};
+			return null;
+		}
 		const before = this.result?.plan.before.total;
 		if (before === undefined) return null;
 		if (!this.catalogStore.hasIndex(table, index.name)) {
-			this.catalogStore.addIndex(table, { name: index.name, table, columns: index.columns, unique: index.unique });
+			const attached = this.catalogStore.addIndex(table, {
+				name: index.name,
+				table,
+				columns: index.columns,
+				...(index.unique === undefined ? {} : { unique: index.unique }),
+				...(index.include?.length ? { include: index.include } : {}),
+				...(index.covering ? { covering: index.covering } : {})
+			});
+			if (!attached) {
+				this.error = {
+					kind: 'runtime',
+					title: 'Index not applied',
+					detail: `The candidate targets "${table}", which is not mounted in the active catalog.`,
+					canComputeLocally: false
+				};
+				return null;
+			}
 		}
-		const candidate = this.result?.plan.candidates?.find((entry) => entry.index.name === index.name);
-		if (candidate && !this.appliedCandidates.some((entry) => entry.index.name === index.name)) {
-			this.appliedCandidates = [...this.appliedCandidates, candidate];
-		}
+		const applied = this.result?.plan.candidates?.find((entry) => entry.index.name === index.name);
 		await this.computePlan();
 		// A failed recompute has no cost to claim; report nothing rather than a fake.
 		// The recomputed baseline is the same query against the catalog that now
 		// holds the applied index, so it is the real "after" of this action.
 		const after = this.result?.plan.before.total;
 		if (after === undefined) return null;
+		if (applied && !this.appliedCandidates.some((entry) => entry.index.name === applied.index.name)) {
+			this.appliedCandidates = [...this.appliedCandidates, applied];
+		}
 		if (!this.appliedIndexes.includes(index.name)) {
 			this.appliedIndexes = [...this.appliedIndexes, index.name];
 		}
@@ -570,6 +663,8 @@ export class PlaygroundSession {
 				this.tablePlacements = placements;
 				this.catalogStore.adopt({ tables: [...tables.values()] });
 				this.queries.reset(exampleQuery('custom', this.catalog));
+				this.dialect = null;
+				this.#scheduleDetect();
 			} else {
 				const merged = new Map(this.catalog.tables.map((table) => [table.name, table] as const));
 				for (const table of tables.values()) if (!merged.has(table.name)) merged.set(table.name, table);
@@ -653,42 +748,47 @@ export class PlaygroundSession {
 	}
 
 	/**
-	 * The deterministic baseline: one compile, one cost call, then the same
-	 * query as a one-statement batch. No network. Both paths start here so
-	 * PLAN COST is filled even if a model hangs.
+	 * The deterministic baseline: one computePlan call (compile, dialect and
+	 * cost in one round trip), then the same query as a one-statement batch. No
+	 * network. Both paths start here so PLAN COST is filled even if a model hangs.
 	 */
 	async #computeBaseline(signal: AbortSignal): Promise<RunResult> {
 		const started = performance.now();
 		const bridge = this.#getBridge();
 		// $state.snapshot unwraps Svelte's reactive proxies: a proxy cannot be
-		// structured-cloned into the Web Worker.
-		const spec = await bridge.call<unknown>(
-			'compileSql',
-			{ sql: this.sql, catalog: $state.snapshot(this.catalog) },
-			signal
-		);
+		// structured-cloned into the Web Worker. `sql` lets the module compile and
+		// detect the dialect in the same call; '' means auto.
 		const call = await bridge.call<RunResult['plan']>(
 			'computePlan',
 			{
 				catalog: $state.snapshot(this.catalog),
-				query: spec.result
+				sql: this.sql,
+				dialect: this.dialectOverride === 'auto' ? '' : this.dialectOverride
 			},
 			signal
 		);
+		const plan = call.result;
+		if (this.dialectOverride === 'auto' && plan.detected_dialect) {
+			this.dialect = {
+				dialect: plan.detected_dialect,
+				confidence: plan.dialect_confidence ?? 0,
+				cues: plan.dialect_cues ?? []
+			};
+		}
 
 		this.#telemetry!.record('wasm_exec_duration_ms', call.meta.wasm_exec_duration_ms);
 		this.#telemetry!.record('wasm_linear_memory_pages', call.meta.wasm_linear_memory_pages);
 		this.#telemetry!.record('wasm_heap_alloc_bytes', call.meta.wasm_heap_alloc_bytes);
 		this.#telemetry!.record('wasm_gc_pause_ms', call.meta.wasm_gc_pause_ms);
-		this.#telemetry!.record('wasm_cold_boot_ms', call.meta.wasm_cold_boot_ms || spec.meta.wasm_cold_boot_ms);
-		this.#telemetry!.record('wasm_parse_lower_ms', spec.meta.wasm_parse_lower_ms || call.meta.wasm_parse_lower_ms);
+		this.#telemetry!.record('wasm_cold_boot_ms', call.meta.wasm_cold_boot_ms);
+		this.#telemetry!.record('wasm_parse_lower_ms', call.meta.wasm_parse_lower_ms);
 		this.#telemetry!.record('wasm_cost_solve_ms', call.meta.wasm_cost_solve_ms);
 		this.#telemetry!.record('go_heap_inuse_bytes', call.meta.go_heap_inuse_bytes);
 		this.#telemetry!.record('go_gc_cycles', call.meta.go_gc_cycles);
 		this.#telemetry!.record('go_goroutines', call.meta.go_goroutines);
-		this.#telemetry!.record('js_wasm_bridge_overhead_ms', call.bridgeOverheadMs + spec.bridgeOverheadMs);
-		this.#telemetry!.record('worker_ipc_bytes_in', call.ipcBytesIn + spec.ipcBytesIn);
-		this.#telemetry!.record('worker_ipc_bytes_out', call.ipcBytesOut + spec.ipcBytesOut);
+		this.#telemetry!.record('js_wasm_bridge_overhead_ms', call.bridgeOverheadMs);
+		this.#telemetry!.record('worker_ipc_bytes_in', call.ipcBytesIn);
+		this.#telemetry!.record('worker_ipc_bytes_out', call.ipcBytesOut);
 		this.#telemetry!.record('tool_call_count', 1);
 		this.#telemetry!.record('operation_outcome_status', 'success');
 
@@ -696,8 +796,7 @@ export class PlaygroundSession {
 		// batch counters, and its summaries are the only plan data a model sees.
 		await this.#runBaselineBatch(signal);
 
-		const plan = call.result;
-		const bottleneck = detectBottleneck(plan);
+		const bottleneck = detectBottleneck(plan, this.batch?.top_k_summaries?.[0]);
 		const projection = projectIndexes(plan);
 		return {
 			mode: 'deterministic',
@@ -726,7 +825,13 @@ export class PlaygroundSession {
 		try {
 			const client = new BatchClient(this.#getBridge());
 			this.batch = await client.run(
-				singleStatementBatch($state.snapshot(this.catalog), this.sql, this.presetName || 'dalangs'),
+				singleStatementBatch(
+					$state.snapshot(this.catalog),
+					this.sql,
+					this.presetName || 'dalangs',
+					'public',
+					this.resolvedDialect
+				),
 				signal
 			);
 			if (client.lastMeta) recordBatchMetrics(this.#telemetry!, client.lastMeta);
@@ -861,7 +966,13 @@ export class PlaygroundSession {
 		try {
 			const client = new BatchClient(this.#getBridge());
 			this.batch = await client.run(
-				singleStatementBatch($state.snapshot(this.catalog), this.sql, this.presetName || 'dalangs'),
+				singleStatementBatch(
+					$state.snapshot(this.catalog),
+					this.sql,
+					this.presetName || 'dalangs',
+					'public',
+					this.resolvedDialect
+				),
 				controller.signal
 			);
 			if (client.lastMeta) recordBatchMetrics(this.#telemetry, client.lastMeta);
@@ -1067,6 +1178,8 @@ export class PlaygroundSession {
 		}
 		this.catalogStore.adopt(catalog);
 		this.queries.reset(exampleQuery('custom', this.catalog));
+		this.dialect = null;
+		this.#scheduleDetect();
 		this.mcpNote = `MCP catalog adopted: ${parsed.databases.length} database(s), ${catalog.tables.length} table(s).`;
 	}
 
@@ -1146,7 +1259,7 @@ export class PlaygroundSession {
 			plan: this.result.plan,
 			projection: this.result.projection,
 			summary: this.result.summary,
-			dialect: 'postgres',
+			dialect: this.resolvedDialect,
 			model: {
 				mode: this.result.mode,
 				model: this.resolvedModel,
@@ -1175,7 +1288,7 @@ export class PlaygroundSession {
 				catalog: this.catalog,
 				databases: this.#federatedDatabases(),
 				databaseName: this.presetName || 'dalangs',
-				dialect: 'postgres'
+				dialect: this.resolvedDialect
 			})
 		};
 	}

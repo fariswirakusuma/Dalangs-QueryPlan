@@ -69,6 +69,9 @@
 							{#if isApplied(c.index.name)}
 								<span class="badge">Applied</span>
 							{:else}
+								{#if c.costReductionPct <= 0 && c.writeOverheadPct > 15}
+									<span class="badge rejected">Rejected: write amplification</span>
+								{/if}
 								<button
 									class="apply-btn"
 									class:no-gain={c.costReductionPct <= 0}
@@ -168,6 +171,12 @@
 		font-weight: 700;
 		letter-spacing: 0.04em;
 		text-transform: uppercase;
+	}
+	.badge.rejected {
+		margin-bottom: 0.25rem;
+		border-color: #be123c;
+		background: #fff1f2;
+		color: #be123c;
 	}
 	.empty {
 		margin: 0.3rem 0 0;

@@ -32,7 +32,8 @@
             "parseCatalog",
             "compileSql",
             "computePlan",
-            "analyzeBatch"
+            "analyzeBatch",
+            "detectDialect"
           ]
         },
         "params": {
@@ -183,6 +184,17 @@
         "sql": {
           "type": "string",
           "maxLength": 524288
+        },
+        "dialect": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "postgres",
+            "mysql",
+            "duckdb",
+            "sqlite",
+            "tsql"
+          ]
         }
       },
       "anyOf": [
@@ -197,6 +209,34 @@
           ]
         }
       ]
+    },
+    "detectDialectParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "sql": {
+          "type": "string",
+          "maxLength": 524288
+        },
+        "ddl": {
+          "type": "string",
+          "maxLength": 524288
+        },
+        "dialect": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "postgres",
+            "mysql",
+            "duckdb",
+            "sqlite",
+            "tsql"
+          ]
+        },
+        "catalog": {
+          "type": "object"
+        }
+      }
     }
   }
 }

@@ -56,5 +56,6 @@
       ],
       "indexes": [{ "name": "pk_products", "columns": ["id"], "unique": true }]
     }
-  ]
+  ],
+  "dialect": "postgres"
 }

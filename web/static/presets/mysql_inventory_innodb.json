@@ -1,0 +1,50 @@
+{
+  "name": "mysql_inventory_innodb",
+  "display_name": "MySQL InnoDB · Secondary Index Lookup",
+  "dialect": "mysql",
+  "tables": [
+    {
+      "name": "orders",
+      "rows": 60000000,
+      "pageSize": 16384,
+      "columns": [
+        { "name": "id", "distinct": 60000000, "indexed": true, "type": "bigint unsigned" },
+        { "name": "customer_id", "distinct": 4000000, "indexed": false, "type": "bigint unsigned" },
+        { "name": "status", "distinct": 8, "indexed": false, "type": "varchar(24)" },
+        { "name": "created_at", "distinct": 20000000, "indexed": false, "type": "datetime" }
+      ],
+      "indexes": [
+        { "name": "pk_orders", "columns": ["id"], "unique": true }
+      ]
+    },
+    {
+      "name": "products",
+      "rows": 2000000,
+      "pageSize": 16384,
+      "columns": [
+        { "name": "id", "distinct": 2000000, "indexed": true, "type": "bigint unsigned" },
+        { "name": "sku", "distinct": 2000000, "indexed": false, "type": "varchar(64)" },
+        { "name": "category_id", "distinct": 500, "indexed": false, "type": "int" }
+      ],
+      "indexes": [
+        { "name": "pk_products", "columns": ["id"], "unique": true }
+      ]
+    },
+    {
+      "name": "order_lines",
+      "rows": 750000000,
+      "pageSize": 16384,
+      "columns": [
+        { "name": "id", "distinct": 750000000, "indexed": true, "type": "bigint unsigned" },
+        { "name": "order_id", "distinct": 60000000, "indexed": false, "type": "bigint unsigned" },
+        { "name": "sku_id", "distinct": 2000000, "indexed": false, "type": "bigint unsigned" },
+        { "name": "qty", "distinct": 40, "indexed": false, "type": "int" },
+        { "name": "unit_price_cents", "distinct": 500000, "indexed": false, "type": "bigint" },
+        { "name": "created_at", "distinct": 20000000, "indexed": false, "type": "datetime" }
+      ],
+      "indexes": [
+        { "name": "pk_order_lines", "columns": ["id"], "unique": true }
+      ]
+    }
+  ]
+}
