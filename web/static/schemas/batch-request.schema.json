@@ -64,13 +64,14 @@
         "dialect": {
           "type": "string",
           "enum": [
-            "postgres",
-            "mysql",
-            "sqlite",
-            "clickhouse",
             "bigquery",
+            "clickhouse",
+            "duckdb",
+            "mysql",
+            "postgres",
             "snowflake",
-            "duckdb"
+            "sqlite",
+            "tsql"
           ]
         },
         "schemas": {
@@ -175,6 +176,16 @@
               },
               "unique": {
                 "type": "boolean"
+              },
+              "include": {
+                "type": "array",
+                "maxItems": 16,
+                "items": {
+                  "$ref": "#/$defs/identifier"
+                }
+              },
+              "covering": {
+                "type": "boolean"
               }
             }
           }
@@ -185,6 +196,11 @@
             "$ref": "#/$defs/identifier"
           },
           "maxItems": 32
+        },
+        "writeRatePerSec": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000000
         }
       }
     },
@@ -270,13 +286,14 @@
         "dialect": {
           "type": "string",
           "enum": [
-            "postgres",
-            "mysql",
-            "sqlite",
-            "clickhouse",
             "bigquery",
+            "clickhouse",
+            "duckdb",
+            "mysql",
+            "postgres",
             "snowflake",
-            "duckdb"
+            "sqlite",
+            "tsql"
           ]
         }
       }

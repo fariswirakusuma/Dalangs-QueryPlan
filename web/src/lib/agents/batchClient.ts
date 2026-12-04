@@ -97,13 +97,16 @@ export function singleStatementBatch(
 	catalog: Catalog,
 	sql: string,
 	database = 'dalangs',
-	schema = 'public'
+	schema = 'public',
+	dialect = 'postgres'
 ): BatchRequest {
+	const present = <T>(value: T | undefined, key: string): Record<string, T> =>
+		value === undefined ? {} : { [key]: value };
 	return {
 		databases: [
 			{
 				name: database,
-				dialect: 'postgres',
+				dialect,
 				schemas: [
 					{
 						name: schema,
@@ -111,10 +114,14 @@ export function singleStatementBatch(
 							name: table.name,
 							rows: table.rows,
 							...(table.pageSize === undefined ? {} : { pageSize: table.pageSize }),
+							...(table.writeRatePerSec === undefined
+								? {}
+								: { writeRatePerSec: table.writeRatePerSec }),
 							columns: table.columns.map((column) => ({
 								name: column.name,
 								...(column.distinct === undefined ? {} : { distinct: column.distinct }),
-								...(column.indexed === undefined ? {} : { indexed: column.indexed })
+								...(column.indexed === undefined ? {} : { indexed: column.indexed }),
+								...(column.type === undefined ? {} : { type: column.type })
 							})),
 							...(table.indexes?.length
 								? {
@@ -122,7 +129,9 @@ export function singleStatementBatch(
 											name: index.name,
 											columns: [...index.columns],
 											...(index.table ? { table: index.table } : {}),
-											...(index.unique === undefined ? {} : { unique: index.unique })
+											...(index.include?.length ? { include: [...index.include] } : {}),
+											...present(index.covering, 'covering'),
+											...present(index.unique, 'unique')
 										}))
 									}
 								: {})

@@ -1,7 +1,7 @@
 <script lang="ts">
 	import type { PeerResult } from '#lib/agents/orchestrator';
 	import type { RunError } from '#lib/agents/errors';
-	import type { BatchResult } from '#lib/types/plan';
+	import type { BatchResult, DialectDetection, SqlDialect } from '#lib/types/plan';
 
 	let {
 		value,
@@ -18,6 +18,10 @@
 		fallbackReason = '',
 		batch = null,
 		batchError = null,
+		dialect = null,
+		dialectOverride = 'auto',
+		onDialectChange = () => {},
+		presetDialect = 'postgres',
 		onCompute,
 		onRun,
 		onCancel,
@@ -42,6 +46,10 @@
 		fallbackReason?: string;
 		batch?: BatchResult | null;
 		batchError?: string | null;
+		dialect?: DialectDetection | null;
+		dialectOverride?: 'auto' | SqlDialect;
+		onDialectChange?: (value: 'auto' | SqlDialect) => void;
+		presetDialect?: string;
 		onCompute: () => void;
 		onRun: () => void;
 		onCancel: () => void;
@@ -52,6 +60,39 @@
 		onDeleteQuery: (index: number) => void;
 		onLoadQuery: (index: number) => void;
 	} = $props();
+
+	const DIALECT_OPTIONS: { value: 'auto' | SqlDialect; label: string }[] = [
+		{ value: 'auto', label: 'Auto' },
+		{ value: 'postgres', label: 'PostgreSQL' },
+		{ value: 'mysql', label: 'MySQL' },
+		{ value: 'duckdb', label: 'DuckDB' },
+		{ value: 'sqlite', label: 'SQLite' },
+		{ value: 'tsql', label: 'SQL Server' }
+	];
+	const DIALECT_NAMES: Record<string, string> = {
+		postgres: 'POSTGRESQL',
+		mysql: 'MYSQL (INNODB)',
+		duckdb: 'DUCKDB (COLUMNAR)',
+		sqlite: 'SQLITE',
+		tsql: 'SQL SERVER'
+	};
+	const dialectLabel = (name: string) => DIALECT_NAMES[name] ?? name.toUpperCase();
+	const pill = $derived(
+		dialectOverride !== 'auto'
+			? `OVERRIDE: ${dialectLabel(dialectOverride)}`
+			: dialect
+				? `DETECTED: ${dialectLabel(dialect.dialect)}`
+				: `AUTO · ${presetDialect.toUpperCase()} CATALOG`
+	);
+	// Confidence is a compact percentage; the cues live in the tooltip only.
+	const confidence = $derived(
+		dialectOverride === 'auto' && dialect ? Math.round(dialect.confidence * 100) : null
+	);
+	const cueTitle = $derived(
+		dialectOverride === 'auto' && dialect?.cues?.length
+			? `${confidence}% · ${dialect.cues.slice(0, 2).join(' · ')}`
+			: 'No dialect cue yet'
+	);
 
 	// Ask Peer is never a dead button: without a target it focuses the URL field
 	// and explains what to enter, instead of silently disabling.
@@ -95,6 +136,24 @@
 		</span>
 	{/each}
 	<button class="chip-add" type="button" onclick={onSaveQuery}>+ Save query</button>
+</div>
+
+<div class="sql-toolbar">
+	<label for="dialect-select">Dialect</label>
+	<select
+		id="dialect-select"
+		value={dialectOverride}
+		onchange={(event) => onDialectChange(event.currentTarget.value as 'auto' | SqlDialect)}
+		disabled={running}
+	>
+		{#each DIALECT_OPTIONS as option (option.value)}
+			<option value={option.value}>{option.label}</option>
+		{/each}
+	</select>
+	<span class="dialect-pill" data-testid="dialect-pill" title={cueTitle}>
+		{pill}
+		{#if confidence !== null}<span class="pct">{confidence}%</span>{/if}
+	</span>
 </div>
 
 <label for="sql">SQL -> PLAN SUMMARY (COMPILED IN GO WASM WORKER)</label>
@@ -282,6 +341,52 @@
 	.chip-add:hover {
 		color: var(--text-primary);
 		border-color: var(--text-primary);
+	}
+
+	.sql-toolbar {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 0.45rem;
+		margin-bottom: 0.4rem;
+		padding: 0.3rem 0.45rem;
+		border: 1px solid var(--border-crisp);
+		border-radius: 6px;
+		background: rgb(241 245 249 / 0.8);
+	}
+	.sql-toolbar label {
+		color: var(--text-muted);
+		font-family: var(--mono);
+		font-size: 10px;
+		font-weight: 700;
+		letter-spacing: 0.06em;
+		text-transform: uppercase;
+	}
+	.sql-toolbar select {
+		border: 1px solid var(--border-crisp);
+		border-radius: 5px;
+		background: var(--bg-surface);
+		color: var(--text-primary);
+		font-family: var(--mono);
+		font-size: 11px;
+		padding: 0.15rem 0.3rem;
+	}
+	.dialect-pill {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.3rem;
+		border: 1px solid var(--border-crisp);
+		border-radius: 999px;
+		background: var(--bg-surface);
+		padding: 0.15rem 0.5rem;
+		color: var(--text-muted);
+		font-family: var(--mono);
+		font-size: 10.5px;
+		white-space: nowrap;
+	}
+	.dialect-pill .pct {
+		color: var(--text-primary);
+		font-variant-numeric: tabular-nums;
 	}
 
 	.action-row {

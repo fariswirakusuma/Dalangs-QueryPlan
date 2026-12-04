@@ -99,6 +99,40 @@ describe('batch request schema', () => {
 	});
 });
 
+describe('singleStatementBatch', () => {
+	it('carries the dialect, column type and covering-index fields the engine reads', () => {
+		const shaped = singleStatementBatch(
+			{
+				tables: [
+					{
+						name: 'orders',
+						rows: 1000,
+						pageSize: 16384,
+						writeRatePerSec: 18000,
+						columns: [{ name: 'id', distinct: 1000, indexed: true, type: 'bigint' }],
+						indexes: [
+							{ name: 'idx_orders_status', columns: ['id'], include: ['status'], covering: true, unique: false }
+						]
+					}
+				]
+			},
+			'SELECT 1',
+			'shop',
+			'public',
+			'mysql'
+		);
+		const database = shaped.databases[0];
+		const table = database.schemas[0].tables[0];
+
+		expect(database.dialect).toBe('mysql');
+		expect(table).toMatchObject({
+			writeRatePerSec: 18000,
+			columns: [{ name: 'id', type: 'bigint' }],
+			indexes: [{ include: ['status'], covering: true }]
+		});
+	});
+});
+
 describe('batch result limits', () => {
 	it('accepts one valid summary', () => {
 		expect(validateBatchResult(summarySchema, result())).toEqual([]);

@@ -42,12 +42,14 @@ Response: `{ "id": string, "result": object, "error": string, "meta": object }`
 | --- | --- | --- | --- |
 | `parseCatalog` | `format` (`sql`/`csv`), optional `table`, `content` | A flat `Catalog` of tables | The editor's DDL/CSV import; `catalog.MaxInputBytes` caps the payload at 512 KiB |
 | `compileSql` | `sql`, `catalog` | A numeric `PlanSpec` (no SQL text, no AST) | The editor and `run_cost_model` |
-| `computePlan` | `catalog`, `query` (a `PlanSpec` or SQL string) or `sql`, optional `candidates` | Before/after plans, delta, recommended index, DDL export, plan trees, candidates | The editor and `run_cost_model` |
+| `computePlan` | `catalog`, `query` (a `PlanSpec` or SQL string) or `sql`, optional `candidates`, optional `dialect` | Before/after plans, delta, recommended index, DDL export, plan trees, candidates, plus `detected_dialect` / `dialect_confidence` / `dialect_cues` / `bottleneck` / `bottleneck_detail` | The editor and `run_cost_model` |
+| `detectDialect` | optional `sql`, `ddl`, `dialect`, `catalog` | `{dialect, confidence, cues}` | A dialect probe; `dialect` is an explicit override and `""`/`auto` detects |
 | `analyzeBatch` | A batch request (see below) | Per-statement results plus top-k summaries | The **Run Stateful Batch (N statements)** control via `web/src/lib/agents/batchClient.ts`; the ABI is published by `web/static/schemas/batch-request.schema.json` |
 
-The first three methods share the default `512 KiB` envelope cap. `analyzeBatch`
-is allowed up to `8 MiB`, because a 5 MiB SQL budget plus the session catalog
-travels in one request. Any other method above 512 KiB fails before unmarshalling.
+Every method except `analyzeBatch` shares the default `512 KiB` envelope cap.
+`analyzeBatch` is allowed up to `8 MiB`, because a 5 MiB SQL budget plus the
+session catalog travels in one request. Any other method above 512 KiB fails
+before unmarshalling.
 
 Two call paths exist in the shipped app: the **Compute Plan** control uses
 `compileSql` + `computePlan` for one statement, and the **Run Stateful Batch (N statements)** control calls
@@ -87,8 +89,55 @@ The batch request is:
 
 The hierarchy is `Database -> Schema -> Table`. A database may carry a dialect
 profile (`postgres`, `mysql`, `sqlite`, `clickhouse`, `bigquery`, `snowflake`,
-`duckdb`). Every profile except `duckdb` keeps the row-oriented PostgreSQL
-defaults; `duckdb` selects the columnar constants described below.
+`duckdb`). The row-store profiles share the baseline cost shape and differ in
+page size, heap/rowid fetch charge, and covering-index syntax; `duckdb` selects
+the columnar constants described below.
+
+### Dialect detection
+
+`planner.DetectDialect` is deterministic and reads SQL text, DDL text, declared
+column types, and the catalog only. `computePlan` and `analyzeBatch` attach its
+answer to every costed result; the `detectDialect` RPC exposes it directly.
+
+- An explicit `dialect` (anything except `""`/`auto`) wins with confidence `1`
+  and the cue `explicit override: <dialect>`.
+- Otherwise the detector lowercases `sql + ddl` and sums the weights of the
+  matching cues per profile: PostgreSQL (`jsonb`, `bigserial`, `timestamptz`,
+  `INCLUDE`, `::`, `ILIKE`, GIN/GiST/BRIN), MySQL (`ENGINE=InnoDB`,
+  `AUTO_INCREMENT`, backticks, `UNSIGNED`, `TINYINT(1)`), DuckDB (`HUGEINT`,
+  `STRUCT`, `QUALIFY`, `read_parquet`), SQLite (`INTEGER PRIMARY KEY
+  AUTOINCREMENT`, `WITHOUT ROWID`, `PRAGMA`), and T-SQL (`IDENTITY(1,1)`,
+  `NVARCHAR`, `NOLOCK`, `CLUSTERED`). Bracket identifiers and `TOP n` add a
+  T-SQL cue; `CREATE TABLE ... AS SELECT` adds a DuckDB cue.
+- The highest score wins; a tie is broken by the alphabetically smaller profile
+  name. `dialect_confidence` is the winner's share of all scores, rounded to
+  two decimals. At most five cues are returned.
+- If no cue matches, declared column types are tried next. If those are empty
+  too, a dialect every referenced table agrees on is used with confidence
+  `0.5` and the cue `catalog dialect: <name>`. With no evidence at all the
+  answer is `postgres` with confidence `0` and the cue
+  `default: no dialect cue`.
+
+`detected_dialect` therefore reports one of `postgres`, `mysql`, `duckdb`,
+`sqlite`, `tsql`, `clickhouse`, `bigquery`, or `snowflake`; only the first five
+have dedicated physical profiles.
+
+### Physical profiles
+
+The constants describe engine behaviour, not measurements, so the same catalog
+always produces the same cost.
+
+| Dialect | Page size | Access-path rule |
+| --- | --- | --- |
+| PostgreSQL | 8 KiB | `0.5` heap fetch after an index probe; `0.15` MVCC visibility-map check on an index-only scan; `INCLUDE (...)` covering indexes. |
+| MySQL / InnoDB | 16 KiB | Clustered by primary key: a secondary index implicitly carries the PK, so a match pays a second clustered lookup (`1.0`). No separate covering candidate is proposed because the PK is already in the key. |
+| DuckDB | 8 KiB | Columnar row groups: pages scale by referenced columns, declared partition keys prune via zone maps, a hash join over the 64 MiB build budget pays `1.25` spill, and no index candidate is proposed. |
+| SQLite | 8 KiB | `0.75` rowid lookup after the index probe; a covering candidate appends the projected column to the key because there is no `INCLUDE`. |
+| SQL Server | 8 KiB | `0.9` key/RID lookup after a nonclustered seek; `INCLUDE (...)` covering indexes. |
+
+Unknown profile names (including `clickhouse`, `bigquery`, and `snowflake`)
+keep the PostgreSQL row-store defaults.
+
 
 ### Name resolution
 
@@ -124,8 +173,9 @@ defaults; `duckdb` selects the columnar constants described below.
 
 ### DuckDB profile
 
-`dialect: "duckdb"` is the one profile whose cost constants differ. Federation
-is metadata-only and deterministic: the module never opens a database file, and
+`dialect: "duckdb"` is the only columnar profile; the row-store profiles differ
+in page size and heap-fetch charge (see *Physical profiles*). Federation is
+metadata-only and deterministic: the module never opens a database file, and
 the profile is set from the request or from an `ATTACH ... (TYPE DUCKDB)`
 statement.
 
@@ -233,7 +283,11 @@ it. The published schema is `web/static/schemas/plan-summary.schema.json`.
 | `plan` | string | Compact operator tree, e.g. `HashJoin(SeqScan(orders), IndexScan(customers))`; a destructive summary reads `<OP> (simulated on the ephemeral catalog)` |
 | `cost` | number | Baseline total cost |
 | `rows` | number | Baseline root row estimate |
-| `bottleneck` | string, optional | Highest self-cost node, with index name when present |
+| `bottleneck` | string, optional | One of `MISSING_INDEX`, `FULL_SCAN_OPTIMAL`, `WRITE_AMPLIFICATION_REJECT`, `NON_SARGABLE_PREDICATE`, or `NONE`; absent on a destructive summary |
+| `detected_dialect` | string, optional | Winning detection profile (`postgres`, `mysql`, `duckdb`, `sqlite`, `tsql`, `clickhouse`, `bigquery`, or `snowflake`) |
+| `dialect_confidence` | number, optional | Winner's share of the cue scores, `0..1`; `0` means no evidence |
+| `dialect_cues` | string[], optional | Up to five matched cue labels; `explicit override: ...`, `catalog dialect: ...`, or `default: no dialect cue` when applicable |
+| `bottleneck_detail` | string, optional | One engine-specific sentence behind `bottleneck`, capped at 300 bytes; it never repeats the cost figure |
 | `cross_database` | boolean, optional | Set when the block spans databases |
 | `recommended_ddl` | string[], optional | Up to two `CREATE INDEX` lines |
 | `note` | string, optional | Human-readable caveat, such as the cross-database penalty |

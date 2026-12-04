@@ -64,8 +64,75 @@ func IndexScan(t catalog.Table, idx catalog.Index, sel float64) Node {
 	}
 }
 
-// BestScan returns the cheapest access path for one table. When column is set,
-// only indexes leading with that column are considered.
+// IndexScanProfile is IndexScan with the dialect's physical lookup charge. A
+// covering index (INCLUDE, or a composite SQLite index) skips the heap fetch;
+// PostgreSQL still pays the MVCC visibility-map check on an index-only scan.
+func IndexScanProfile(t catalog.Table, idx catalog.Index, sel float64, p Profile) Node {
+	height := math.Log2(math.Max(t.Pages(), 2)) + 1
+	rows := float64(t.Rows) * sel
+	covering := idx.Covering || len(idx.Include) > 0
+	cost := height + rows*(RandomPageCost+CPUPerRow)
+	if covering {
+		cost += rows * p.MVCCPenalty
+	} else {
+		cost += rows * p.HeapFetch
+	}
+	op := "IndexScan"
+	if covering && p.SupportsInclude {
+		op = "IndexOnlyScan"
+	}
+	return Node{
+		Op:            op,
+		Relation:      t.Name,
+		Table:         t.Name,
+		Index:         idx.Name,
+		IndexName:     idx.Name,
+		Rows:          rows,
+		EstimatedRows: rows,
+		Pages:         height,
+		Cost:          cost,
+	}
+}
+
+// SeqScanProfile is SeqScan with the dialect's page size when the table does
+// not declare one. A columnar profile reads only the projected width.
+func SeqScanProfile(t catalog.Table, sel float64, p Profile) Node {
+	if t.PageSize <= 0 && p.PageSize > 0 {
+		t.PageSize = p.PageSize
+	}
+	if p.Columnar {
+		return SeqScanColumns(t, sel, columnarWidth(t))
+	}
+	return SeqScan(t, sel)
+}
+
+func columnarWidth(t catalog.Table) int {
+	// A projection the caller did not name: assume three columns, which is a
+	// conservative width for a columnar scan.
+	if len(t.Columns) < 3 {
+		return len(t.Columns)
+	}
+	return 3
+}
+
+// BestScanProfile is BestScan under one dialect's physical model. DuckDB never
+// chooses an ART index: its row-group scan wins on analytical predicates.
+func BestScanProfile(t catalog.Table, column string, sel float64, dialect string) Node {
+	p := ProfileFor(dialect)
+	best := SeqScanProfile(t, sel, p)
+	if p.Columnar {
+		return best
+	}
+	for _, idx := range t.Indexes {
+		if column != "" && (len(idx.Columns) == 0 || !strings.EqualFold(idx.Columns[0], column)) {
+			continue
+		}
+		if cand := IndexScanProfile(t, idx, sel, p); cand.Cost < best.Cost {
+			best = cand
+		}
+	}
+	return best
+}
 
 // BestScan returns the cheapest access path for one table. When column is set,
 // only indexes leading with that column are considered.
@@ -96,10 +163,6 @@ func BestScanColumns(t catalog.Table, column string, sel float64, referenced int
 	}
 	return best
 }
-
-// Join picks between a hash join and a tuple nested loop and sizes the output
-// with the caller's join selectivity. The fixed build penalty is what makes the
-// nested loop win on small inputs.
 
 // Join picks between a hash join and a tuple nested loop and sizes the output
 // with the caller's join selectivity. The fixed build penalty is what makes the

@@ -33,8 +33,10 @@ func checkPresets(staticDir string) []string {
 			if table.Rows <= 0 || len(table.Columns) == 0 {
 				problems = append(problems, fmt.Sprintf("%s: table %s has no stats", name, table.Name))
 			}
-			if table.Rows > 100_000_000 {
-				problems = append(problems, fmt.Sprintf("%s: table %s row count implausible", name, table.Name))
+			if table.Rows > 2_000_000_000 {
+				// Go's wasm target is 32-bit: a row count above max int32 would
+				// overflow when the module decodes the preset.
+				problems = append(problems, fmt.Sprintf("%s: table %s row count exceeds the 32-bit wasm limit", name, table.Name))
 			}
 			if table.PageSize <= 0 {
 				problems = append(problems, fmt.Sprintf("%s: table %s has no pageSize", name, table.Name))

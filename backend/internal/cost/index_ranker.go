@@ -72,13 +72,26 @@ func writeOverheadPct(cols int, covering bool) float64 {
 }
 
 func buildCandidates(cat catalog.Catalog, spec PlanSpec, before Plan) []Candidate {
+	return buildCandidatesFor(cat, spec, before, DialectPostgres)
+}
+
+// buildCandidatesFor applies one dialect's index rules. The important ones:
+// DuckDB gets no B-tree candidate at all, InnoDB never duplicates the primary
+// key into a secondary index, and covering indexes use INCLUDE where the
+// engine supports it (PostgreSQL, SQL Server) and a composite key elsewhere.
+func buildCandidatesFor(cat catalog.Catalog, spec PlanSpec, before Plan, dialect string) []Candidate {
+	profile := ProfileFor(dialect)
+	if profile.Columnar {
+		return nil
+	}
 	type cand struct {
 		idx      catalog.Index
 		covering bool
 	}
 	seen := map[string]bool{}
 	add := func(out *[]cand, c cand) {
-		key := c.idx.Table + ":" + strings.ToLower(strings.Join(c.idx.Columns, ","))
+		key := c.idx.Table + ":" + strings.ToLower(strings.Join(c.idx.Columns, ",")) +
+			"|" + strings.ToLower(strings.Join(c.idx.Include, ","))
 		if seen[key] {
 			return
 		}
@@ -89,7 +102,7 @@ func buildCandidates(cat catalog.Catalog, spec PlanSpec, before Plan) []Candidat
 		if !ok {
 			return
 		}
-		for _, col := range c.idx.Columns {
+		for _, col := range append(append([]string{}, c.idx.Columns...), c.idx.Include...) {
 			if _, ok := tbl.Column(col); !ok {
 				return
 			}
@@ -112,56 +125,68 @@ func buildCandidates(cat catalog.Catalog, spec PlanSpec, before Plan) []Candidat
 		*out = append(*out, c)
 	}
 
+	pkColumns := map[string]bool{}
+	if profile.ClusteredPK {
+		if tbl, ok := cat.Table(spec.Table); ok {
+			for _, idx := range tbl.Indexes {
+				if idx.Unique && len(idx.Columns) > 0 {
+					pkColumns[idx.Columns[0]] = true
+				}
+			}
+		}
+	}
+
 	var raw []cand
 	// 1) Single-column filter index.
 	if spec.FilterColumn != "" {
 		add(&raw, cand{idx: catalog.Index{Name: indexName(spec.Table, spec.FilterColumn), Table: spec.Table, Columns: []string{spec.FilterColumn}}})
 	}
-	// 2) Composite join+filter index when join exists.
-	if len(spec.Joins) > 0 && spec.FilterColumn != "" {
-		j := spec.Joins[0]
-		if j.Column != "" {
-			add(&raw, cand{idx: catalog.Index{Name: indexName(spec.Table, spec.FilterColumn, j.Column), Table: spec.Table, Columns: []string{spec.FilterColumn, j.Column}}})
-			add(&raw, cand{idx: catalog.Index{Name: indexName(j.Table, j.Column, spec.FilterColumn), Table: j.Table, Columns: []string{j.Column, spec.FilterColumn}}})
-		}
-		// Single-column join key on joined table.
+	// 2) Single-column join-key index on each joined table. The base table's
+	// own join column is not in PlanSpec (only the joined side is), so a
+	// "composite" cross-table index here would name a column that does not
+	// belong to the table it indexes.
+	for _, j := range spec.Joins {
 		if j.Column != "" {
 			add(&raw, cand{idx: catalog.Index{Name: indexName(j.Table, j.Column), Table: j.Table, Columns: []string{j.Column}}})
 		}
 	}
-	// 3) Covering index: filter + join key (if any) as included-ish leading columns.
+	// 3) Covering index: the filter key plus one projected column.
 	if spec.FilterColumn != "" {
 		cols := []string{spec.FilterColumn}
-		if len(spec.Joins) > 0 && spec.Joins[0].Column != "" {
-			jc := spec.Joins[0].Column
-			exists := false
-			for _, c := range cols {
-				if strings.EqualFold(c, jc) {
-					exists = true
-				}
-			}
-			if !exists {
-				cols = append(cols, jc)
-			}
-		}
-		// Add one more table column as covering if available.
+		var coverCol string
 		if tbl, ok := cat.Table(spec.Table); ok {
 			for _, c := range tbl.Columns {
 				already := false
 				for _, x := range cols {
-					if strings.EqualFold(x, c.Name) {
+					if strings.EqualFold(x, c.Name) || pkColumns[c.Name] {
 						already = true
 						break
 					}
 				}
 				if !already {
-					cols = append(cols, c.Name)
+					coverCol = c.Name
 					break
 				}
 			}
 		}
-		name := indexName(spec.Table, strings.Join(cols, "_"), "cover")
-		add(&raw, cand{idx: catalog.Index{Name: name, Table: spec.Table, Columns: cols}, covering: len(cols) > 2 || (len(cols) > 1 && len(spec.Joins) == 0)})
+		if coverCol != "" {
+			switch profile.Name {
+			case DialectMySQL:
+				// The clustered primary key is implicit in every secondary
+				// index, so appending it would rebuild the same index wider.
+			case DialectSQLite:
+				key := append(append([]string{}, cols...), coverCol)
+				add(&raw, cand{idx: catalog.Index{
+					Name: indexName(spec.Table, "cover", strings.Join(key, "_")), Table: spec.Table,
+					Columns: key, Covering: true,
+				}, covering: true})
+			default:
+				add(&raw, cand{idx: catalog.Index{
+					Name: indexName(spec.Table, strings.Join(cols, "_"), "include", coverCol), Table: spec.Table,
+					Columns: cols, Include: []string{coverCol}, Covering: true,
+				}, covering: true})
+			}
+		}
 	}
 
 	type scored struct {
@@ -173,7 +198,7 @@ func buildCandidates(cat catalog.Catalog, spec PlanSpec, before Plan) []Candidat
 		if !ok {
 			continue
 		}
-		after, err := Compute(cat.WithTable(tbl.EnsureIndex(c.idx)), spec)
+		after, err := ComputeProfile(cat.WithTable(tbl.EnsureIndex(c.idx)), spec, dialect)
 		if err != nil {
 			continue
 		}
@@ -188,11 +213,11 @@ func buildCandidates(cat catalog.Catalog, spec PlanSpec, before Plan) []Candidat
 			continue
 		}
 		scoredOut = append(scoredOut, scored{candidate: Candidate{
-			DDL:              IndexDDL(tbl, c.idx),
+			DDL:              IndexDDLFor(tbl, c.idx, dialect),
 			ProjectedCost:    math.Round(after.Total*100) / 100,
 			CostReductionPct: reduction,
-			EstimatedSizeKb:  estimateIndexSizeKb(tbl, len(c.idx.Columns)),
-			WriteOverheadPct: writeOverheadPct(len(c.idx.Columns), c.covering),
+			EstimatedSizeKb:  estimateIndexSizeKb(tbl, len(c.idx.Columns)+len(c.idx.Include)),
+			WriteOverheadPct: writeOverheadPct(len(c.idx.Columns)+len(c.idx.Include), c.covering),
 			Index:            c.idx,
 		}})
 	}
@@ -221,8 +246,28 @@ func buildCandidates(cat catalog.Catalog, spec PlanSpec, before Plan) []Candidat
 	return out
 }
 
-// Project is the what-if entry point: recompute the plan with each candidate
-// index alone and keep the cheapest result.
+// BestReduction is the strongest read gain among the scored candidates.
+func BestReduction(candidates []Candidate) float64 {
+	best := 0.0
+	for _, c := range candidates {
+		if c.CostReductionPct > best {
+			best = c.CostReductionPct
+		}
+	}
+	return best
+}
+
+// BestWriteOverhead is the highest write penalty among candidates that do lower
+// cost; a candidate that does not improve read cost has no write case.
+func BestWriteOverhead(candidates []Candidate) float64 {
+	best := 0.0
+	for _, c := range candidates {
+		if c.CostReductionPct > 0 && c.WriteOverheadPct > best {
+			best = c.WriteOverheadPct
+		}
+	}
+	return best
+}
 
 // targetTable is the table an index belongs to: its own Table when set, else the
 // queried table.

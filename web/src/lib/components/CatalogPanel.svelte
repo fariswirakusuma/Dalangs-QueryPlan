@@ -13,7 +13,7 @@
 	import Panel from './Panel.svelte';
 
 	const MOUNT_LIMIT = 16;
-	const DIALECTS = ['duckdb', 'postgres', 'mysql', 'clickhouse'];
+	const DIALECTS = ['duckdb', 'postgres', 'mysql', 'sqlite', 'tsql', 'clickhouse'];
 
 	let {
 		catalog,

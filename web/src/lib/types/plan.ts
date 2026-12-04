@@ -5,7 +5,22 @@
 
 import type { CatalogIndex, CatalogTable } from './catalog';
 
-export type WasmMethod = 'parseCatalog' | 'compileSql' | 'computePlan' | 'analyzeBatch';
+export type WasmMethod =
+	| 'parseCatalog'
+	| 'compileSql'
+	| 'computePlan'
+	| 'analyzeBatch'
+	| 'detectDialect';
+
+/** The dialect profiles the Go engine knows (backend/internal/cost). */
+export type SqlDialect = 'postgres' | 'mysql' | 'duckdb' | 'sqlite' | 'tsql';
+
+/** detectDialect answer: planner.DialectInfo travels verbatim. */
+export interface DialectDetection {
+	dialect: string;
+	confidence: number;
+	cues: string[];
+}
 
 export interface WasmRequest {
 	id: string;
@@ -89,6 +104,14 @@ export interface PlanResult {
 	spec: PlanSpec;
 	planTree?: PlanTreeResult;
 	candidates?: PlanCandidate[];
+	/** Detection and classification come from the module; never re-derived here. */
+	detected_dialect?: string;
+	dialect_confidence?: number;
+	dialect_cues?: string[];
+	features?: string[];
+	bottleneck_kind?: string;
+	bottleneck_detail?: string;
+	write_rate_per_sec?: number;
 }
 
 
@@ -140,6 +163,10 @@ export interface PlanSummary {
 	cost: number;
 	rows: number;
 	bottleneck?: string;
+	bottleneck_detail?: string;
+	detected_dialect?: string;
+	dialect_confidence?: number;
+	dialect_cues?: string[];
 	cross_database?: boolean;
 	recommended_ddl?: string[];
 	/** Present only for a destructive statement (drop/truncate/unbounded DML). */

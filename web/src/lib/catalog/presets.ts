@@ -42,7 +42,7 @@ export function presetFacts(preset: FederatedPreset): PresetFacts {
 		: (preset.tables?.length ?? 0);
 
 	const multi = Boolean(databases && databases.length > 1);
-	const dialect = (databases?.[0]?.dialect ?? 'postgres').toUpperCase();
+	const dialect = (databases?.[0]?.dialect ?? preset.dialect ?? 'postgres').toUpperCase();
 	const badge = multi
 		? databases?.some((database) => database.dialect === 'duckdb')
 			? 'MULTI-DB · DUCKDB FEDERATION'

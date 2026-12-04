@@ -40,35 +40,53 @@ export class CatalogStore {
 		this.presetName = 'custom';
 	}
 
-	addIndex(table: string, index: CatalogIndex): void {
-		this.catalog = {
-			tables: this.catalog.tables.map((candidate) =>
-				candidate.name === table
-					? { ...candidate, indexes: [...(candidate.indexes ?? []), index] }
-					: candidate
-			)
-		};
-		this.presetName = 'custom';
-	}
-
-	deleteIndex(table: string, name: string): void {
-		this.catalog = {
-			tables: this.catalog.tables.map((candidate) =>
-				candidate.name === table
-					? { ...candidate, indexes: (candidate.indexes ?? []).filter((idx) => idx.name !== name) }
-					: candidate
-			)
-		};
-		this.presetName = 'custom';
-	}
-
-	hasIndex(table: string, name: string): boolean {
-		return this.catalog.tables.some(
-			(candidate) => candidate.name === table && (candidate.indexes ?? []).some((idx) => idx.name === name)
+	/**
+	 * Resolves a table name as written by SQL or the engine: exact first, then
+	 * the bare last segment of `schema.table` / `db.schema.table`. Returns
+	 * undefined rather than guessing when nothing matches.
+	 */
+	#resolveTable(name: string): CatalogTable | undefined {
+		const bare = name.split('.').pop() ?? name;
+		return (
+			this.catalog.tables.find((table) => table.name === name) ??
+			this.catalog.tables.find((table) => table.name === bare)
 		);
 	}
 
-	firstTableName(): string | undefined {
-		return this.catalog.tables[0]?.name;
+	/** Attaches an index to its table; false means the table is not mounted. */
+	addIndex(table: string, index: CatalogIndex): boolean {
+		const target = this.#resolveTable(table);
+		if (!target) return false;
+		if ((target.indexes ?? []).some((idx) => idx.name === index.name)) return true;
+		this.catalog = {
+			tables: this.catalog.tables.map((candidate) =>
+				candidate === target
+					? { ...candidate, indexes: [...(candidate.indexes ?? []), { ...index, table: candidate.name }] }
+					: candidate
+			)
+		};
+		this.presetName = 'custom';
+		return true;
+	}
+
+	/** Removes an index; false means the table or the index was not found. */
+	deleteIndex(table: string, name: string): boolean {
+		const target = this.#resolveTable(table);
+		if (!target) return false;
+		const indexes = target.indexes ?? [];
+		const next = indexes.filter((idx) => idx.name !== name);
+		if (next.length === indexes.length) return false;
+		this.catalog = {
+			tables: this.catalog.tables.map((candidate) =>
+				candidate === target ? { ...candidate, indexes: next } : candidate
+			)
+		};
+		this.presetName = 'custom';
+		return true;
+	}
+
+	hasIndex(table: string, name: string): boolean {
+		const target = this.#resolveTable(table);
+		return (target?.indexes ?? []).some((idx) => idx.name === name);
 	}
 }

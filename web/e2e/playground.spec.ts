@@ -65,6 +65,41 @@ test('computes the plan in the worker and projects a missing index', async ({ pa
 	await expect(execRow).not.toContainText('—');
 });
 
+test('names the detected dialect and honours an explicit override', async ({ page }) => {
+	await ready(page);
+	await page.locator('#preset').selectOption({ label: 'MySQL InnoDB · Secondary Index Lookup' });
+
+	const pill = page.getByTestId('dialect-pill');
+	await expect(pill).toContainText(/DETECTED: MYSQL \(INNODB\)|AUTO · MYSQL CATALOG/);
+
+	await page.locator('#dialect-select').selectOption('sqlite');
+	await expect(pill).toContainText('OVERRIDE: SQLITE');
+});
+
+test('applies a ranked candidate to the catalog and recomputes', async ({ page }) => {
+	await ready(page);
+	await page.locator('#preset').selectOption({ label: 'MySQL InnoDB · Secondary Index Lookup' });
+	await runPlan(page);
+
+	const plan = panel(page, 'Plan cost');
+	const row = plan.locator('tr').filter({ hasText: 'CREATE INDEX' }).first();
+	await expect(row).toBeVisible();
+	const ddl = await row.locator('code').innerText();
+	const name = ddl.match(/CREATE INDEX (\S+)/)?.[1] ?? '';
+	expect(name).toContain('idx_order_lines');
+
+	await row.getByRole('button', { name: 'Apply to Catalog' }).click();
+
+	// The confirmation reports the recomputed plan's own costs, and the row
+	// keeps the Applied badge instead of offering the same index twice.
+	const feedback = plan.getByRole('status');
+	await expect(feedback).toContainText(`added ${name} to catalog`);
+	const costs = (await feedback.innerText()).match(/cost ([\d,.]+) → ([\d,.]+)/) ?? [];
+	expect(Number(costs[1]?.replaceAll(',', ''))).toBeGreaterThan(Number(costs[2]?.replaceAll(',', '')));
+	await expect(plan.getByText('Applied')).toBeVisible();
+	await expect(plan).toContainText('% cheaper');
+});
+
 test('downloads the bundle as a zip from the six-item export menu', async ({ page }) => {
 	await ready(page);
 	await runPlan(page);
@@ -110,7 +145,15 @@ test('runs the agentic optimizer with 3 agents and shows rationale', async ({ pa
 test('every preset example query runs against its own catalog', async ({ page }) => {
 	await ready(page);
 
-	for (const preset of ['E-Commerce Scale', 'Airlines Scale', 'Campus Scale', 'Warehouse Mesh']) {
+	for (const preset of [
+		'E-Commerce Scale',
+		'PostgreSQL · Selective OLTP Join',
+		'MySQL InnoDB · Secondary Index Lookup',
+		'DuckDB · Warehouse Aggregation',
+		'SQLite · Write-Heavy Telemetry',
+		'SQL Server · Non-SARGable Filter',
+		'Warehouse Mesh'
+	]) {
 		await page.locator('#preset').selectOption({ label: preset });
 		await runPlan(page);
 		await expect(page.getByRole('alert')).toHaveCount(0);

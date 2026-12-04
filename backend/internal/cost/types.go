@@ -102,4 +102,13 @@ type Result struct {
 	Spec         PlanSpec        `json:"spec"`
 	PlanTree     *PlanTreeResult `json:"planTree,omitempty"`
 	Candidates   []Candidate     `json:"candidates,omitempty"`
+	// Detection and classification travel with the answer so the UI never has
+	// to re-derive them in TypeScript.
+	DetectedDialect   string   `json:"detected_dialect,omitempty"`
+	DialectConfidence float64  `json:"dialect_confidence,omitempty"`
+	DialectCues       []string `json:"dialect_cues,omitempty"`
+	Features          []string `json:"features,omitempty"`
+	BottleneckKind    string   `json:"bottleneck_kind,omitempty"`
+	BottleneckDetail  string   `json:"bottleneck_detail,omitempty"`
+	WriteRatePerSec   int      `json:"write_rate_per_sec,omitempty"`
 }

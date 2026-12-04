@@ -165,7 +165,7 @@ docs/                    engine, conformance, and telemetry notes
 | `web/static/agent-manifest.json` | Public identity, read by browsers and external agents | Network id, front agent, declared limits, local site action, `model_policy`, BYOK storage policy, MCP capability (`consent_required: true`, read-only `introspect_catalog`/`explain_plan`, demo server entry `mcp.servers: ["/api/mcp"]`), peer links, published CORS documents |
 | `web/static/dalangs_network.json` | Agent topology and orchestration rules | Resolved Neuro SAN `tools` agent list (`function.description`, instructions, sub-tools), `actions`, `mcp` (`servers`, `tools`, `mode`), schemas, limits, peers, `sly_data` |
 | `web/static/schemas/batch-request.schema.json` | Input contract for `analyzeBatch` | `databases` (`name`, `dialect` including `duckdb`, `schemas`), `statements`, `default_database`, `default_schema`, `search_path`, `commit`; response defs for `effect_classification` and `discovered_databases` |
-| `web/static/schemas/plan-summary.schema.json` | Compact batch result summary | `statement`, `kind`, `tables`, `plan`, `cost`, `rows`, `bottleneck`, `cross_database`, `recommended_ddl`, `note`, `risk` |
+| `web/static/schemas/plan-summary.schema.json` | Compact batch result summary | `statement`, `kind`, `tables`, `plan`, `cost`, `rows`, `bottleneck`, `detected_dialect`, `dialect_confidence`, `dialect_cues`, `bottleneck_detail`, `cross_database`, `recommended_ddl`, `note`, `risk` |
 | `contracts/openapi.yaml` | HTTP surface between the browser and the proxy | `/healthz`, `/api/chat` (SSE framing), `/api/mcp` (JSON-RPC 2.0 demo server), status codes |
 | `web/static/schemas/local-site-action.schema.json` | Local Site Action envelope | `run_cost_model` request (`id`, `method`, `params`), response, and `meta` fields |
 | `web/static/telemetry.json` | Metric vocabulary for the worker and the runtime | Metric names, units, emitter |
@@ -199,13 +199,38 @@ BYOK ships provider presets for **OpenRouter** (the default), **OpenAI**, **Groq
 The wasm module is the only place cost math runs. Its request envelope is `{id, method, params}` and its response is `{id, result, error, meta}`; `meta` carries the `wasm_worker` metrics declared in `web/static/telemetry.json`.
 
 - **Session catalog.** `Database → Schema → Table`, with an optional dialect profile per database (`postgres`, `mysql`, `sqlite`, `clickhouse`, `bigquery`, `snowflake`, `duckdb`). A table may be named as `table`, `schema.table`, or `db.schema.table`; the default database/schema and `search_path` resolve a short name. An ambiguous name fails closed instead of picking the first match.
-- **DuckDB profile.** `duckdb` is the one profile whose constants change: columnar projection width, zonemap pruning on declared partition keys, a vectorized hash-join spill penalty above the 64 MiB build budget, and an extra `1.25` `ATTACH` factor on cross-database joins. See [`docs/engine.md`](docs/engine.md#duckdb-profile).
+- **DuckDB profile.** `duckdb` is the only columnar profile: columnar projection width, zonemap pruning on declared partition keys, a vectorized hash-join spill penalty above the 64 MiB build budget, and an extra `1.25` `ATTACH` factor on cross-database joins. PostgreSQL, MySQL, SQLite, and SQL Server keep row-store costs with their own page size and heap/rowid fetch charge. See [`docs/engine.md`](docs/engine.md#physical-profiles).
 - **DDL import surface.** `ATTACH '<path>' AS <name> [(TYPE <dialect>)]`, `USE`, `CREATE DATABASE`, and `CREATE SCHEMA` mount databases in the session catalog without opening a file. The `ATTACH` target is parsed for its database name only: userinfo and credential-looking query parameters are stripped in the browser before the script is sent and again in Go Wasm before any label is stored, and the target is capped at 512 bytes. Beyond 16 mounted databases, extra declarations are returned in `discovered_databases[]` instead of failing the import.
 - **Stateful and ephemeral.** `analyzeBatch` applies ordered DDL (`CREATE`/`DROP TABLE`, `CREATE`/`DROP INDEX`, `CREATE`/`DROP SCHEMA`, `ALTER TABLE ADD/DROP COLUMN`, `TRUNCATE`) and DML (`INSERT`) to a session copy. A later statement sees the change. Nothing is returned as a catalog unless the request sets `commit: true`.
 - **Effect classification.** Every supported statement result carries `effect_classification` (`read`, `write`, or `destructive`). `DROP`, `TRUNCATE`, `UPDATE`/`DELETE` without `WHERE`, and `ALTER TABLE ... DROP COLUMN` are simulated on the ephemeral catalog, never executed, and carry a `risk` note in their `PlanSummary`.
 - **Cross-database joins.** A query block that touches more than one database is multiplied by `1.5` per extra database and flagged `cross_database` with a note in its `PlanSummary`; a DuckDB block adds the `ATTACH` factor.
 - **Row estimate floor.** A `PlanSummary` never reports `rows: 0` for a non-empty table: an estimate that rounds below one is presented as `1`, while a genuinely empty table or a statement that returns nothing stays `0`. The floor is presentation of the existing estimate; the cost math is unchanged.
 - **Hard limits.** 5 MiB of SQL, 500 statements, nesting depth 16, 16 databases in the request, 32 schemas per database, 250 tables per schema, 32 relations per query block, and a 512-byte `ATTACH` target. Limits are checked before the bounded work and reported with `E_LIMIT_*` codes. Only the top-5 `PlanSummary` items leave the module, at most 2.5 KB each and 12 KB in total.
+
+#### Dialect detection and physical cost rules
+
+`detectDialect`, `computePlan`, and `analyzeBatch` share one deterministic detector. It scores weighted SQL and DDL markers (`jsonb`, `ENGINE=InnoDB`, `read_parquet`, `WITHOUT ROWID`, `IDENTITY(1,1)`, bracket identifiers, `TOP n`), then falls back to declared column types and a catalog-declared dialect (confidence `0.5`); no evidence reports `postgres` with confidence `0`. An explicit `dialect` wins with confidence `1`, always with a cue that says so. The same result carries at most five `dialect_cues`, a `dialect_confidence` in `0..1`, and one engine-specific `bottleneck_detail`.
+
+| Dialect | Physical rule in the cost model |
+| --- | --- |
+| PostgreSQL | 8 KiB heap pages, a `0.5` heap-fetch charge after an index probe, a `0.15` visibility-map check on an index-only scan, and `INCLUDE (...)` covering indexes. |
+| MySQL (InnoDB) | 16 KiB pages; tables are clustered by primary key, so a secondary index carries the PK implicitly. Each match pays one clustered lookup, and no separate covering candidate is proposed because the PK is already in the key. |
+| DuckDB | Columnar row groups on 8 KiB pages: a scan reads only the referenced columns, zone maps prune declared partition keys, a hash join above the 64 MiB build budget pays the `1.25` spill factor, and no B-tree/ART index is recommended. |
+| SQLite | 8 KiB pages and a rowid lookup after the index probe; the covering candidate appends the projected column to the key because SQLite has no `INCLUDE`. |
+| SQL Server | 8 KiB pages with a key/RID lookup after a nonclustered seek, and `INCLUDE (...)` covering indexes. |
+
+`bottleneck` is one of `MISSING_INDEX`, `FULL_SCAN_OPTIMAL`, `WRITE_AMPLIFICATION_REJECT`, `NON_SARGABLE_PREDICATE`, or `NONE`. The classifier is a pure function of the scored workload: a non-sargable feature wins first, then a write-heavy table (`>= 500` row changes/s with no candidate or less than `20%` read gain), then columnar storage (`FULL_SCAN_OPTIMAL`), then any candidate that lowers cost (`MISSING_INDEX`), then a scan with no candidate, and `NONE` otherwise.
+
+| Preset | Expected `bottleneck` |
+| --- | --- |
+| `ecommerce_scale` (default; app boots here) | — |
+| `pg_enrollment_oltp` | `MISSING_INDEX` on a selective PostgreSQL OLTP join |
+| `mysql_inventory_innodb` | `MISSING_INDEX` with the InnoDB clustered-PK lookup detail |
+| `duckdb_event_warehouse` | `FULL_SCAN_OPTIMAL` from columnar zone maps |
+| `sqlite_sensor_log` | `WRITE_AMPLIFICATION_REJECT` on a write-heavy table |
+| `tsql_orders_year` | `NON_SARGABLE_PREDICATE` from `YEAR(date_column) = ...` |
+| `warehouse_mesh` | — |
+
 
 The **Compute Plan** control uses `compileSql` + `computePlan` for one statement; the **Run Stateful Batch (N statements)** control runs `analyzeBatch` through `web/src/lib/agents/batchClient.ts`, which resolves the published schemas, validates the request, and rejects a sixth summary or a payload over 12 KiB instead of truncating it. [`docs/engine.md`](docs/engine.md) lists the SQL subset that is actually shipped, the join-ordering strategy, and the remaining limits (left-deep DP, no `ORDER BY`/`LIMIT`, what-if only for simple blocks).
 

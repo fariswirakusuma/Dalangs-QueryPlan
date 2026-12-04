@@ -15,6 +15,10 @@ export interface CatalogIndex {
 	name: string;
 	table?: string;
 	columns: string[];
+	/** Non-key columns a covering index carries (PostgreSQL / SQL Server INCLUDE). */
+	include?: string[];
+	/** Already carries every projected column, so no table lookup remains. */
+	covering?: boolean;
 	unique?: boolean;
 }
 
@@ -26,6 +30,8 @@ export interface CatalogTable {
 	indexes?: CatalogIndex[];
 	/** Partition-key columns; a predicate on one prunes the scan. */
 	partitions?: string[];
+	/** Declared row-change rate; a write-heavy table rejects secondary indexes. */
+	writeRatePerSec?: number;
 }
 
 export interface Catalog {
@@ -36,5 +42,7 @@ export interface Catalog {
 export interface Preset {
 	name: string;
 	display_name?: string;
+	/** One-database presets declare their engine here; a federation uses databases[]. */
+	dialect?: string;
 	tables: CatalogTable[];
 }

@@ -23,6 +23,10 @@ import (
 type Options struct {
 	MaxRelations int
 	MaxDepth     int
+	// Dialect is an explicit override ("auto"/"" detects). DDL is the session
+	// DDL text used only for dialect cues; it never reaches the cost model.
+	Dialect string
+	DDL     string
 }
 
 func DefaultOptions() Options { return Options{MaxRelations: 32, MaxDepth: 16} }
@@ -36,6 +40,7 @@ type Result struct {
 	Projectable bool
 	Tables      []string
 	Features    []string
+	Dialect     DialectInfo
 	ParseMS     float64
 	PlanMS      float64
 }
@@ -77,17 +82,56 @@ func Analyze(sql string, cat catalog.Catalog, opts Options) (Result, error) {
 		return Result{}, errors.New("planner: empty query")
 	}
 	cost.MarkBottleneck(&root.node)
+	tables := dedupe(root.tables)
+	dialect := DetectDialect(sql, opts.DDL, opts.Dialect)
+	if dialect.Confidence == 0 {
+		types := TypeText(cat, tables)
+		if types != "" {
+			dialect = DetectDialect(sql, opts.DDL+" "+types, "")
+		}
+	}
+	if dialect.Confidence == 0 {
+		if declared := catalogDialect(cat, tables); declared != "" {
+			if info, ok := Declared(declared); ok {
+				info.Confidence = 0.5
+				info.Cues = []string{"catalog dialect: " + info.Name}
+				dialect = info
+			}
+		}
+	}
 	return Result{
 		Root:        root.node,
 		Total:       root.node.Cost,
 		Rows:        root.rows,
 		Spec:        root.spec,
 		Projectable: root.projectable,
-		Tables:      dedupe(root.tables),
+		Tables:      tables,
 		Features:    e.featureList(),
+		Dialect:     dialect,
 		ParseMS:     parseMS,
 		PlanMS:      planMS,
 	}, nil
+}
+
+// catalogDialect returns a dialect every referenced base table agrees on, or ""
+// when the block is mixed. It is the fallback when SQL text carries no cue.
+func catalogDialect(cat catalog.Catalog, tables []string) string {
+	found := ""
+	for _, name := range tables {
+		tbl, ok := cat.Table(name)
+		if !ok {
+			continue
+		}
+		d := NormalizeDialect(tbl.Dialect)
+		if d == "" {
+			continue
+		}
+		if found != "" && found != d {
+			return ""
+		}
+		found = d
+	}
+	return found
 }
 
 type cteState struct {

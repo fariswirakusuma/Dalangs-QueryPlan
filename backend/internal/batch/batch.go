@@ -111,17 +111,23 @@ type StatementResult struct {
 
 // PlanSummary is the only shape the orchestrator LLM is allowed to read.
 type PlanSummary struct {
-	Statement      int      `json:"statement"`
-	Kind           string   `json:"kind"`
-	Tables         []string `json:"tables"`
-	Plan           string   `json:"plan"`
-	Cost           float64  `json:"cost"`
-	Rows           float64  `json:"rows"`
-	Bottleneck     string   `json:"bottleneck,omitempty"`
-	CrossDatabase  bool     `json:"cross_database,omitempty"`
-	RecommendedDDL []string `json:"recommended_ddl,omitempty"`
-	Note           string   `json:"note,omitempty"`
-	Risk           string   `json:"risk,omitempty"`
+	Statement         int      `json:"statement"`
+	Kind              string   `json:"kind"`
+	Tables            []string `json:"tables"`
+	Plan              string   `json:"plan"`
+	Cost              float64  `json:"cost"`
+	Rows              float64  `json:"rows"`
+	Bottleneck        string   `json:"bottleneck,omitempty"`
+	DetectedDialect   string   `json:"detected_dialect,omitempty"`
+	DialectConfidence float64  `json:"dialect_confidence,omitempty"`
+	DialectCues       []string `json:"dialect_cues,omitempty"`
+	// BottleneckDetail is the physical explanation behind Bottleneck: one
+	// engine-specific sentence, never a repeat of the cost figure.
+	BottleneckDetail string   `json:"bottleneck_detail,omitempty"`
+	CrossDatabase    bool     `json:"cross_database,omitempty"`
+	RecommendedDDL   []string `json:"recommended_ddl,omitempty"`
+	Note             string   `json:"note,omitempty"`
+	Risk             string   `json:"risk,omitempty"`
 }
 
 // DiscoveredDatabase is a database a DDL import declared beyond the 16-database
@@ -323,6 +329,18 @@ func Analyze(req Request) (Response, Trace, error) {
 
 	resp := Response{Limits: DefaultLimits(), Statements: make([]StatementResult, 0, len(req.Statements))}
 	var summaries []PlanSummary
+	// Dialect cues come from the whole batch, not only statements seen so far:
+	// a schema declared later is still the schema this session runs on.
+	var ddl strings.Builder
+	for _, stmt := range req.Statements {
+		if ddl.Len() >= 4096 {
+			break
+		}
+		if k, err := classify(stmt.SQL); err == nil && k == "ddl" {
+			ddl.WriteString(stmt.SQL)
+			ddl.WriteByte('\n')
+		}
+	}
 
 	for i, stmt := range req.Statements {
 		kind, err := classify(stmt.SQL)
@@ -337,7 +355,7 @@ func Analyze(req Request) (Response, Trace, error) {
 		}
 		switch kind {
 		case "select":
-			summary, res, features, elapsed, err := s.planQuery(i, stmt.SQL)
+			summary, res, features, elapsed, err := s.planQuery(i, stmt.SQL, ddl.String())
 			trace.ParseMS += elapsed.parse
 			trace.CostMS += elapsed.cost
 			if err != nil {
@@ -452,13 +470,14 @@ type phaseTimes struct{ parse, cost float64 }
 
 type queryCost struct{ CostBefore, CostAfter float64 }
 
-func (s *session) planQuery(index int, sql string) (PlanSummary, queryCost, []string, phaseTimes, error) {
+func (s *session) planQuery(index int, sql, ddl string) (PlanSummary, queryCost, []string, phaseTimes, error) {
 	var times phaseTimes
 	flat := s.flatCatalog()
 
 	result, err := planner.Analyze(sql, flat, planner.Options{
 		MaxRelations: MaxJoinsPerBlock,
 		MaxDepth:     MaxNestingDepth,
+		DDL:          ddl,
 	})
 	times.parse = result.ParseMS
 	times.cost = result.PlanMS
@@ -499,9 +518,10 @@ func (s *session) planQuery(index int, sql string) (PlanSummary, queryCost, []st
 	beforeTotal := result.Total * factor
 	afterTotal := beforeTotal
 	exportSQL := ""
+	var candidates []cost.Candidate
 	if result.Projectable {
 		started := time.Now()
-		projected, perr := cost.Project(flat, result.Spec, nil)
+		projected, perr := cost.ProjectProfile(flat, result.Spec, nil, result.Dialect.Name)
 		times.cost += float64(time.Since(started).Nanoseconds()) / 1e6
 		if perr == nil {
 			afterTotal = projected.After.Total
@@ -510,22 +530,42 @@ func (s *session) planQuery(index int, sql string) (PlanSummary, queryCost, []st
 				afterTotal *= factor
 			}
 			exportSQL = projected.ExportSQL
+			candidates = projected.Candidates
 		}
 	}
 
+	rows, writes := primaryStats(flat, result.Spec.Table)
+	kind, detail := planner.ClassifyBottleneck(planner.Workload{
+		Dialect:          result.Dialect.Name,
+		Sql:              sql,
+		Features:         result.Features,
+		Table:            result.Spec.Table,
+		FilterColumn:     result.Spec.FilterColumn,
+		RowCount:         rows,
+		WriteRatePerSec:  writes,
+		CandidateCount:   len(candidates),
+		BestReductionPct: cost.BestReduction(candidates),
+		BestWritePct:     cost.BestWriteOverhead(candidates),
+		Pages:            root.Pages,
+	})
+
 	summary := PlanSummary{
 		Statement: index, Kind: "select",
-		Tables:        truncateTables(result.Tables),
-		Plan:          planText(root),
-		Cost:          round(beforeTotal),
-		Rows:          estimatedRows(root.Rows),
-		Bottleneck:    bottleneckText(root),
-		CrossDatabase: cross,
+		Tables:            truncateTables(result.Tables),
+		Plan:              planText(root),
+		Cost:              round(beforeTotal),
+		Rows:              estimatedRows(root.Rows),
+		Bottleneck:        kind,
+		BottleneckDetail:  detail,
+		DetectedDialect:   result.Dialect.Name,
+		DialectConfidence: result.Dialect.Confidence,
+		DialectCues:       result.Dialect.Cues,
+		CrossDatabase:     cross,
 	}
 	if note := featureNote(result.Features); note != "" {
 		summary.Note = note
 	}
-	summary.Bottleneck = truncateText(summary.Bottleneck, 256)
+	summary.BottleneckDetail = truncateText(summary.BottleneckDetail, 300)
 	summary.Plan = truncateText(summary.Plan, 512)
 	if cross {
 		crossNote := fmt.Sprintf("cross-database join (%s) penalised x%.2f per extra database", strings.Join(sortedKeys(dbs), ","), CrossDatabasePenalty)
@@ -674,6 +714,12 @@ func fit(summary *PlanSummary) {
 		b, _ := json.Marshal(summary)
 		return len(b)
 	}
+	for trim() > MaxSummaryBytes && summary.BottleneckDetail != "" {
+		summary.BottleneckDetail = ""
+	}
+	for trim() > MaxSummaryBytes && len(summary.DialectCues) > 0 {
+		summary.DialectCues = summary.DialectCues[:len(summary.DialectCues)-1]
+	}
 	for trim() > MaxSummaryBytes && summary.Note != "" {
 		summary.Note = ""
 	}
@@ -689,6 +735,13 @@ func fit(summary *PlanSummary) {
 }
 
 func round(v float64) float64 { return math.Round(v*100) / 100 }
+
+func primaryStats(cat catalog.Catalog, name string) (rows, writeRate int) {
+	if tbl, ok := cat.Table(name); ok {
+		return tbl.Rows, tbl.WriteRatePerSec
+	}
+	return 0, 0
+}
 
 // estimatedRows floors a positive sub-row estimate at 1 so "fewer than one row"
 // never renders as "no rows". A genuine zero (empty table, no result) stays 0.

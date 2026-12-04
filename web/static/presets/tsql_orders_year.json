@@ -1,0 +1,37 @@
+{
+  "name": "tsql_orders_year",
+  "display_name": "SQL Server · Non-SARGable Filter",
+  "dialect": "tsql",
+  "tables": [
+    {
+      "name": "orders",
+      "rows": 1800000000,
+      "pageSize": 8192,
+      "columns": [
+        { "name": "id", "distinct": 1800000000, "indexed": true, "type": "bigint" },
+        { "name": "customer_id", "distinct": 90000000, "indexed": true, "type": "bigint" },
+        { "name": "order_date", "distinct": 3000, "indexed": false, "type": "date" },
+        { "name": "status", "distinct": 6, "indexed": false, "type": "nvarchar(16)" },
+        { "name": "total_cents", "distinct": 20000000, "indexed": false, "type": "bigint" },
+        { "name": "note", "distinct": 500000, "indexed": false, "type": "nvarchar(256)" }
+      ],
+      "indexes": [
+        { "name": "pk_orders", "columns": ["id"], "unique": true },
+        { "name": "idx_orders_customer", "columns": ["customer_id"], "unique": false }
+      ]
+    },
+    {
+      "name": "customers",
+      "rows": 90000000,
+      "pageSize": 8192,
+      "columns": [
+        { "name": "id", "distinct": 90000000, "indexed": true, "type": "bigint" },
+        { "name": "region", "distinct": 20, "indexed": false, "type": "nvarchar(32)" },
+        { "name": "segment", "distinct": 5, "indexed": false, "type": "nvarchar(32)" }
+      ],
+      "indexes": [
+        { "name": "pk_customers", "columns": ["id"], "unique": true }
+      ]
+    }
+  ]
+}

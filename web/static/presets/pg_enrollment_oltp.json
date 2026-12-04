@@ -1,0 +1,51 @@
+{
+  "name": "pg_enrollment_oltp",
+  "display_name": "PostgreSQL · Selective OLTP Join",
+  "dialect": "postgres",
+  "tables": [
+    {
+      "name": "courses",
+      "rows": 120000,
+      "pageSize": 8192,
+      "columns": [
+        { "name": "id", "distinct": 120000, "indexed": true, "type": "int" },
+        { "name": "code", "distinct": 42000, "indexed": false, "type": "text" },
+        { "name": "term", "distinct": 12, "indexed": false, "type": "text" },
+        { "name": "instructor_id", "distinct": 4000, "indexed": false, "type": "int" }
+      ],
+      "indexes": [
+        { "name": "pk_courses", "columns": ["id"], "unique": true }
+      ]
+    },
+    {
+      "name": "students",
+      "rows": 6000000,
+      "pageSize": 8192,
+      "columns": [
+        { "name": "id", "distinct": 6000000, "indexed": true, "type": "bigint" },
+        { "name": "campus_id", "distinct": 400, "indexed": false, "type": "int" },
+        { "name": "cohort_year", "distinct": 12, "indexed": false, "type": "int" }
+      ],
+      "indexes": [
+        { "name": "pk_students", "columns": ["id"], "unique": true }
+      ]
+    },
+    {
+      "name": "enrollments",
+      "rows": 480000000,
+      "pageSize": 8192,
+      "columns": [
+        { "name": "id", "distinct": 480000000, "indexed": true, "type": "bigint" },
+        { "name": "course_id", "distinct": 120000, "indexed": false, "type": "int" },
+        { "name": "student_id", "distinct": 6000000, "indexed": true, "type": "bigint" },
+        { "name": "enrolled_at", "distinct": 2000000, "indexed": false, "type": "timestamptz" },
+        { "name": "grade", "distinct": 13, "indexed": false, "type": "smallint" },
+        { "name": "meta", "distinct": 1000000, "indexed": false, "type": "jsonb" }
+      ],
+      "indexes": [
+        { "name": "pk_enrollments", "columns": ["id"], "unique": true },
+        { "name": "idx_enrollments_student", "columns": ["student_id"], "unique": false }
+      ]
+    }
+  ]
+}

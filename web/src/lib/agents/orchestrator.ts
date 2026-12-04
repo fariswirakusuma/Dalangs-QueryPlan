@@ -544,7 +544,7 @@ export class AgentRuntime {
 			}
 			case 'plan_detector': {
 				if (!ctx.plan) throw new Error('plan_detector needs a computed plan');
-				return detectBottleneck(ctx.plan);
+				return detectBottleneck(ctx.plan, ctx.input.planSummary?.[0]);
 			}
 			case 'index_projector': {
 				if (!ctx.plan) throw new Error('index_projector needs a computed plan');
@@ -751,11 +751,17 @@ export class AgentRuntime {
 		// visitor never had and answered "table is not in the catalog".
 		const raw = (params ?? {}) as Record<string, unknown>;
 		const catalog = ctx.input.catalog;
-		const query = (
-			await this.#actions.call<unknown>('compileSql', { sql: ctx.input.query, catalog }, ctx.signal)
-		).result;
+		// compileSql validates the single-block subset and is kept for that
+		// positioned error. Aggregations/subqueries only lower in the DAG
+		// planner, so a refusal here is not fatal: computePlan compiles the SQL
+		// itself and returns the planner's authoritative plan.
+		try {
+			await this.#actions.call<unknown>('compileSql', { sql: ctx.input.query, catalog }, ctx.signal);
+		} catch (error) {
+			if (isAbort(error)) throw error;
+		}
 
-		const envelopeParams: Record<string, unknown> = { catalog, query };
+		const envelopeParams: Record<string, unknown> = { catalog, sql: ctx.input.query };
 		if (Array.isArray(raw.candidates)) envelopeParams.candidates = raw.candidates;
 
 		const envelope = { id: `call_${ctx.toolCalls + 1}`, method: 'computePlan', params: envelopeParams };

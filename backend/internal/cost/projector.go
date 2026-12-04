@@ -7,7 +7,12 @@ import (
 // Project is the what-if entry point: recompute the plan with each candidate
 // index alone and keep the cheapest result.
 func Project(cat catalog.Catalog, spec PlanSpec, candidates []catalog.Index) (Result, error) {
-	before, err := Compute(cat, spec)
+	return ProjectProfile(cat, spec, candidates, DialectPostgres)
+}
+
+// ProjectProfile is Project under one dialect's physical model and index rules.
+func ProjectProfile(cat catalog.Catalog, spec PlanSpec, candidates []catalog.Index, dialect string) (Result, error) {
+	before, err := ComputeProfile(cat, spec, dialect)
 	if err != nil {
 		return Result{}, err
 	}
@@ -22,7 +27,7 @@ func Project(cat catalog.Catalog, spec PlanSpec, candidates []catalog.Index) (Re
 		if !ok {
 			continue
 		}
-		after, err := Compute(cat.WithTable(tbl.EnsureIndex(cand)), spec)
+		after, err := ComputeProfile(cat.WithTable(tbl.EnsureIndex(cand)), spec, dialect)
 		if err != nil {
 			return Result{}, err
 		}
@@ -37,7 +42,7 @@ func Project(cat catalog.Catalog, spec PlanSpec, candidates []catalog.Index) (Re
 	}
 	for _, idx := range applied {
 		if tbl, ok := cat.Table(targetTable(idx, spec)); ok {
-			res.ExportSQL += IndexDDL(tbl, idx) + "\n"
+			res.ExportSQL += IndexDDLFor(tbl, idx, dialect) + "\n"
 		}
 	}
 
@@ -50,7 +55,7 @@ func Project(cat catalog.Catalog, spec PlanSpec, candidates []catalog.Index) (Re
 		markBottleneck(&projTree)
 	}
 	res.PlanTree = &PlanTreeResult{Baseline: baseTree, Projected: projTree}
-	res.Candidates = buildCandidates(cat, spec, before)
+	res.Candidates = buildCandidatesFor(cat, spec, before, dialect)
 	return res, nil
 }
 

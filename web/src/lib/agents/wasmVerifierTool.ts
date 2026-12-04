@@ -3,10 +3,35 @@
 // is configured. Pure functions over PlanResult, so the same plan always yields
 // the same answer.
 
-import type { PlanResult } from '#lib/types/plan';
+import type { PlanResult, PlanSummary } from '#lib/types/plan';
 import type { BottleneckResult, OrchestratorResult, ProjectionResult } from './orchestrator';
 
-export function detectBottleneck(plan: PlanResult): BottleneckResult {
+const ENGINE: Record<string, string> = {
+	mysql: 'InnoDB',
+	sqlite: 'SQLite',
+	duckdb: 'DuckDB',
+	tsql: 'T-SQL'
+};
+
+export function detectBottleneck(plan: PlanResult, summary?: PlanSummary): BottleneckResult {
+	if (summary?.bottleneck) {
+		// The module classified this plan; its words win over any heuristic here.
+		const kind = summary.bottleneck.toLowerCase();
+		const dialect = summary.detected_dialect ?? plan.detected_dialect ?? '';
+		const engine = ENGINE[dialect] ?? (dialect ? dialect.toUpperCase() : 'the engine');
+		const joins = plan.spec.joins?.length ?? 0;
+		return {
+			bottleneck: kind,
+			detail: summary.bottleneck_detail ?? '',
+			root_cause: `${engine} chose ${plan.before.root.op} on ${plan.spec.table} for this predicate set.`,
+			join_and_filter_analysis: `${engine}${dialect ? ` (${dialect})` : ''}: ${joins ? `${joins} join(s) from ` : 'single table '}${plan.spec.table}${plan.spec.filterColumn ? `, filtered by ${plan.spec.filterColumn}` : ''}.`,
+			anti_patterns: [],
+			steps: [
+				`Read the Wasm plan: ${plan.before.root.op} on ${plan.spec.table}, total cost ${plan.before.total.toFixed(0)}.`,
+				`Module verdict: ${kind}${dialect ? ` (${dialect})` : ''}.`
+			]
+		};
+	}
 	const joins = plan.spec.joins?.length ?? 0;
 	const antiPatterns: string[] = [];
 	if (plan.before.root.op === 'SeqScan') antiPatterns.push('full table scan risk');
@@ -73,15 +98,38 @@ export function detectBottleneck(plan: PlanResult): BottleneckResult {
 
 export function projectIndexes(plan: PlanResult): ProjectionResult {
 	const candidates = plan.candidates ?? [];
+	const dialect = plan.detected_dialect || 'postgres';
+	const rejectionReason = (c: (typeof candidates)[number]): string | null => {
+		if (c.costReductionPct < 5 && c.writeOverheadPct > 15) {
+			return `${ENGINE[dialect] ?? 'engine'} write amplification: +${c.writeOverheadPct.toFixed(1)}% maintenance for ${c.costReductionPct.toFixed(1)}% read gain.`;
+		}
+		if (c.writeOverheadPct > 15) {
+			const maintenance: Record<string, string> = {
+				mysql: 'InnoDB must update the secondary index and its PK entry on every row change.',
+				sqlite: 'SQLite rewrites the index b-tree and rowid entry on every write.',
+				duckdb: 'DuckDB zone maps already prune this scan; a columnar index adds write cost only.',
+				tsql: 'T-SQL key lookup plus INCLUDE maintenance outweighs the read saving.'
+			};
+			return `${maintenance[dialect] ?? `${ENGINE[dialect] ?? 'engine'} write penalty`} +${c.writeOverheadPct.toFixed(1)}% write.`;
+		}
+		if (c.costReductionPct < 5) {
+			const lookup: Record<string, string> = {
+				mysql: 'InnoDB secondary lookup still needs the PK read-back.',
+				sqlite: 'SQLite covering rowid lookup reads the same pages.',
+				duckdb: 'DuckDB zone maps already skip the pruned pages.',
+				tsql: 'T-SQL key lookup covers the same rows.'
+			};
+			return `${lookup[dialect] ?? 'Minimal read gain'} (${c.costReductionPct.toFixed(1)}%).`;
+		}
+		return null;
+	};
 	const evaluated = candidates.map((c) => {
 		const rejected = c.costReductionPct < 5 || c.writeOverheadPct > 15;
 		return {
 			ddl: c.ddl,
 			status: rejected ? 'Rejected' : 'Accepted',
 			reason: rejected
-				? (c.writeOverheadPct > 15
-					? `High write penalty (+${c.writeOverheadPct.toFixed(1)}%) outweighs benefit.`
-					: `Minimal read gain (${c.costReductionPct.toFixed(1)}%); not worth index maintenance.`)
+				? rejectionReason(c)!
 				: `Read gain ${c.costReductionPct.toFixed(1)}% with acceptable write penalty (+${c.writeOverheadPct.toFixed(1)}%).`,
 			projectedCost: c.projectedCost,
 			costReductionPct: c.costReductionPct,
@@ -142,20 +190,36 @@ export function composeSummary(
 	const evaluated = (projected.candidates_evaluated ?? []) as Array<Record<string, unknown>>;
 	const accepted = evaluated.filter((c) => c.status === 'Accepted');
 	const rejected = evaluated.filter((c) => c.status === 'Rejected');
+	const kind = detected.bottleneck ?? 'none';
+	const fmtKb = (kb: number) => (kb >= 1024 ? `${(kb / 1024).toFixed(1)} MB` : `${kb.toFixed(1)} KB`);
+	const nameOf = (c: Record<string, unknown>) =>
+		String((c.index as { name?: string } | undefined)?.name ?? 'index');
+
+	// One line per fact: the header, the bullets and the diagnosis never repeat
+	// the same cost-reduction sentence.
 	const recommendations: string[] = [];
-	if (detected.detail) recommendations.push(`Bottleneck (${detected.bottleneck ?? 'unknown'}): ${detected.detail}`);
 	if (accepted.length > 0) {
-		recommendations.push(`Accepted ${accepted.length} candidate(s) after Wasm cost verification.`);
-	}
-	if (rejected.length > 0) {
-		recommendations.push(`Rejected ${rejected.length} candidate(s) due to write penalty/minimal gain.`);
-	}
-	if ((projected.recommended_indexes?.length ?? 0) > 0 && accepted.length === 0) {
+		accepted.forEach((c, index) => {
+			const label = index === 0 ? `${kind}: ` : '';
+			recommendations.push(
+				`${label}add ${nameOf(c)} (${Number(c.costReductionPct).toFixed(1)}% cheaper, ${fmtKb(Number(c.estimatedSizeKb))}, +${Number(c.writeOverheadPct).toFixed(1)}% writes)`
+			);
+		});
+	} else if (evaluated.length === 0 && (projected.recommended_indexes?.length ?? 0) > 0) {
+		const names = projected.recommended_indexes!.map((idx) => String(idx.name ?? 'index'));
+		recommendations.push(`${kind}: apply ${names.join(', ')}.`);
+	} else if (kind === 'write_amplification_reject') {
 		recommendations.push(
-			`Apply ${projected.recommended_indexes!.length} index candidate(s) for a ${(projected.delta_percent ?? 0).toFixed(1)}% estimated cost reduction.`
+			`${kind}: no index recommended; ${detected.detail || 'write maintenance outweighs the read gain'}.`
 		);
+	} else if (evaluated.length > 0) {
+		const best = evaluated[0];
+		recommendations.push(
+			`${kind}: no index recommended; best candidate ${nameOf(best)} buys ${Number(best.costReductionPct).toFixed(1)}% for +${Number(best.writeOverheadPct).toFixed(1)}% writes.`
+		);
+	} else {
+		recommendations.push(`${kind}: no index recommended for this statement.`);
 	}
-	if (projected.write_overhead_tradeoff) recommendations.push(`Write trade-off: ${projected.write_overhead_tradeoff}`);
 
 	const dbaHits = evaluated.filter((c) => {
 		const sizeKb = Number(c.estimatedSizeKb ?? 0);
@@ -164,14 +228,14 @@ export function composeSummary(
 	});
 	const dba_audit_required = dbaHits.length > 0;
 	const dba_audit_reason = dba_audit_required
-		? `Accepted candidate exceeds DBA threshold: ${dbaHits.map((c) => `${String((c.index as any)?.name ?? 'index')} (${(Number(c.estimatedSizeKb ?? 0) / 1024).toFixed(1)} MB, +${Number(c.writeOverheadPct ?? 0).toFixed(1)}% write)`).join('; ')}.`
+		? `Accepted candidate exceeds DBA threshold: ${dbaHits.map((c) => `${nameOf(c)} (${(Number(c.estimatedSizeKb ?? 0) / 1024).toFixed(1)} MB, +${Number(c.writeOverheadPct ?? 0).toFixed(1)}% write)`).join('; ')}.`
 		: undefined;
 
 	const maxWrite = evaluated.reduce((max, c) => Math.max(max, Number(c.writeOverheadPct ?? 0)), 0);
 	const steps = [
-		`Started from the plan_detector verdict: ${detected.bottleneck ?? 'unknown'} — ${detected.detail ?? 'no detail recorded'}.`,
+		`Started from the plan_detector verdict: ${kind} — ${detected.detail ?? 'no detail recorded'}.`,
 		`Checked the index_projector result: ${evaluated.length} candidate(s) scored by Wasm, ${accepted.length} accepted and ${rejected.length} rejected.`,
-		`Compared trade-offs: cost ${plan.before.total.toFixed(0)} → ${plan.after.total.toFixed(0)} (${plan.deltaPercent.toFixed(1)}% cheaper) against a worst-case write penalty of +${maxWrite.toFixed(1)}%.`,
+		`Compared trade-offs: cost ${plan.before.total.toFixed(0)} → ${plan.after.total.toFixed(0)} against a worst-case write penalty of +${maxWrite.toFixed(1)}%.`,
 		dba_audit_required
 			? `Escalation required: ${dba_audit_reason}`
 			: 'No escalation: every accepted candidate stays under 200 MB and a 15% write penalty.',
@@ -183,8 +247,8 @@ export function composeSummary(
 		recommendations,
 		export_sql: projected.export_sql ?? plan.exportSql ?? '',
 		executive_diagnosis:
-			(detected.root_cause ? `${detected.root_cause} ` : '') +
-			`Deterministic Wasm scoring estimates ${plan.before.total.toFixed(0)} → ${plan.after.total.toFixed(0)} (${plan.deltaPercent.toFixed(1)}% change).`,
+			detected.root_cause ||
+			`Deterministic Wasm scoring keeps ${plan.before.root.op} on ${plan.spec.table} at ${plan.before.total.toFixed(0)}.`,
 		tradeoffs: projected.write_overhead_tradeoff ? [projected.write_overhead_tradeoff] : ['No structural trade-off; existing plan retained.'],
 		verification_steps: [
 			`Run EXPLAIN (ANALYZE, BUFFERS) on the target query before and after applying DDL.`,
