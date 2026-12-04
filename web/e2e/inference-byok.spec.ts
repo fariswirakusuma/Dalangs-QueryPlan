@@ -102,7 +102,7 @@ test('runs all three agents against a mocked BYOK SSE stream', async ({ page }) 
 	await dialog.getByRole('button', { name: 'Save' }).click();
 	await expect(page.getByText('inference · byok')).toBeVisible();
 
-	await page.getByRole('button', { name: 'Run Agent Optimization' }).click();
+	await page.getByRole('button', { name: 'Run Agentic Reasoning' }).click();
 
 	const trace = panel(page, 'Agent loop');
 	// The loop must finish with every agent, not stall at "2 of 3 started".
@@ -122,7 +122,7 @@ test('runs all three agents against a mocked BYOK SSE stream', async ({ page }) 
 
 	// The SSE frames were counted, so the telemetry proves the stream was read.
 	await openTab(page, 'Telemetry & Audit');
-	const row = panel(page, 'Wasm telemetry').getByRole('row', { name: /proxy_sse_chunks/ });
+	const row = panel(page, 'Wasm & Batch telemetry').getByRole('row', { name: /proxy_sse_chunks/ });
 	await expect(row).not.toContainText('n/a');
 	await expect(row).toContainText(/[1-9]/);
 });

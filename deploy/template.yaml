@@ -49,6 +49,14 @@ Parameters:
     Type: Number
     Default: 30
     MinValue: 0
+  MaxTokensCap:
+    Type: Number
+    Default: 1024
+    MinValue: 1
+    Description: >
+      Server-side completion cap on the default router. The proxy injects it
+      when max_tokens is omitted and clamps a larger value down to it; a
+      smaller visitor value is kept unchanged.
 
 Globals:
   Function:
@@ -79,6 +87,7 @@ Resources:
           UPSTREAM_KEY: !Ref UpstreamKey
           RATE_LIMIT_RPM: !Sub "${RateLimitRpm}"
           MAX_BODY_BYTES: "1048576"
+          MAX_TOKENS_CAP: !Sub "${MaxTokensCap}"
       # No Cors block on purpose: the Fiber origin guard is the single authority
       # and fails closed. Two CORS layers would duplicate headers and could
       # answer a preflight the proxy would have refused.

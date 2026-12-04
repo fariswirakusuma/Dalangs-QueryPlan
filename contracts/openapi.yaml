@@ -110,6 +110,12 @@ paths:
                   type: integer
                   minimum: 1
                   maximum: 8192
+                  description: |
+                    Optional completion bound. The server is the authority: when
+                    omitted, the proxy injects MAX_TOKENS_CAP (default 1024); a
+                    value above that cap is clamped down to it before the
+                    upstream request, and a smaller value is kept unchanged.
+                    Values above 8192 are rejected with 400.
       responses:
         "200":
           description: Server-sent event stream (`data:` frames, `[DONE]` terminator)

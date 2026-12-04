@@ -53,7 +53,7 @@ test('computes the plan in the worker and projects a missing index', async ({ pa
 
 	// The panel is contract-driven: a wasm_worker metric with a real value.
 	await openTab(page, 'Telemetry & Audit');
-	const execRow = panel(page, 'Wasm telemetry').getByRole('row', { name: /wasm_exec_duration_ms/ });
+	const execRow = panel(page, 'Wasm & Batch telemetry').getByRole('row', { name: /wasm_exec_duration_ms/ });
 	await expect(execRow).toBeVisible();
 	await expect(execRow).not.toContainText('—');
 });
@@ -64,9 +64,9 @@ test('runs the agentic optimizer with 3 agents and shows rationale', async ({ pa
 	// model can spend a full 120s turn cap and still finish the run.
 	test.setTimeout(360_000);
 	await ready(page);
-	await page.getByRole('button', { name: 'Run Agent Optimization' }).click();
+	await page.getByRole('button', { name: 'Run Agentic Reasoning' }).click();
 	await expect(page.getByRole('button', { name: 'Stop' })).toHaveCount(0, { timeout: 300_000 });
-	await expect(page.getByRole('button', { name: 'Run Agent Optimization' })).toBeEnabled();
+	await expect(page.getByRole('button', { name: 'Run Agentic Reasoning' })).toBeEnabled();
 
 	await expect(panel(page, 'Agent loop')).toContainText('3 invocations');
 	// Each agent reports its ordered trail, not just a verdict.
@@ -134,7 +134,7 @@ test('refuses the cross-site peer call when consent is denied', async ({ page })
 	await expect(panel(page, 'Query')).toContainText('peer · refused');
 
 	await openTab(page, 'Telemetry & Audit');
-	const consentRow = panel(page, 'Wasm telemetry').getByRole('row', { name: /consent_decision/ });
+	const consentRow = panel(page, 'Wasm & Batch telemetry').getByRole('row', { name: /consent_decision/ });
 	await expect(consentRow).toContainText('denied');
 });
 

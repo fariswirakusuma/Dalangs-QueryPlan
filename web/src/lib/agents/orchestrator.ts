@@ -13,7 +13,7 @@
 
 import type { NetworkDefinition } from '#lib/types/agent';
 import type { Catalog } from '#lib/types/catalog';
-import type { PlanResult } from '#lib/types/plan';
+import type { PlanResult, PlanSummary } from '#lib/types/plan';
 import type { MetricsSink } from '#lib/types/telemetry';
 import type { WasmCall } from '../wasm/workerClient';
 import {
@@ -83,6 +83,8 @@ export interface RunInput {
 	catalog: Catalog;
 	preset?: string;
 	candidates?: unknown[];
+	/** analyzeBatch top_k_summaries: the only plan data the front agent sees. */
+	planSummary?: PlanSummary[];
 }
 
 /** Mode of a single agent invocation. */
@@ -327,7 +329,12 @@ export class AgentRuntime {
 		};
 
 		try {
-			await this.#runAgent(ctx, front, JSON.stringify({ query: input.query }));
+			// The front agent reasons over the batch summaries, never the raw
+			// query or catalog; without a batch it gets the query back.
+			const frontPayload = input.planSummary?.length
+				? { plan_summary: input.planSummary }
+				: { query: input.query };
+			await this.#runAgent(ctx, front, JSON.stringify(frontPayload));
 			if (!ctx.plan) {
 				// A model that answered without asking for the tool still gets a
 				// plan: the host computes it, so the specialists can run and the

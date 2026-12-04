@@ -23,7 +23,7 @@
 	const tradeoffs = $derived(uniq(result.summary.tradeoffs).filter((t) => t !== result.projection.write_overhead_tradeoff));
 	const verifySteps = $derived(uniq(result.summary.verification_steps));
 	const modeLabel = $derived(
-		result.mode === 'deterministic' ? 'Deterministic' : result.mode === 'mixed' ? 'Mixed' : 'LLM'
+		result.mode === 'deterministic' ? 'Deterministic' : result.mode === 'mixed' ? 'Mixed' : 'Agentic Network · LLM'
 	);
 </script>
 

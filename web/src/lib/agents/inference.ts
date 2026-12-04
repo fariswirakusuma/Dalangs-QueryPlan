@@ -189,6 +189,12 @@ interface StreamDelta {
  */
 const MAX_TURN_MS = 115_000;
 
+/**
+ * Every default-router turn is capped: a reasoning model left unbounded can
+ * stream for the whole turn budget. The proxy clamps this server-side too.
+ */
+export const ROUTER_MAX_TOKENS = 700;
+
 export async function streamChat(
 	config: InferenceConfig,
 	messages: ChatMessage[],
@@ -200,6 +206,8 @@ export async function streamChat(
 		ttftTimeoutMs?: number;
 		/** Time allowed between bytes once the stream has started. */
 		idleTimeoutMs?: number;
+		/** Router only: a caller's own cap wins over the default. */
+		maxTokens?: number;
 	} = {}
 ): Promise<StreamResult> {
 	const ttftMs = options.ttftTimeoutMs ?? 0;
@@ -275,6 +283,7 @@ async function streamChatOnce(
 		signal?: AbortSignal;
 		onDelta?: (text: string) => void;
 		onActivity?: () => void;
+		maxTokens?: number;
 	} = {}
 ): Promise<StreamResult> {
 	validateInferenceEndpoint(config.endpoint);
@@ -285,16 +294,17 @@ async function streamChatOnce(
 	}
 
 	// The router owns the credential, so the payload stays inside the published
-	// contract (contracts/openapi.yaml): messages/tools plus an optional model id
-	// that the proxy checks against the free tier. BYOK talks to the provider
-	// directly, so there the visitor's model and stream flag are required.
+	// contract (contracts/openapi.yaml): model, messages, tools and a max_tokens
+	// cap. BYOK talks to the provider directly, so there the visitor's model and
+	// stream flag are required and its shape is unchanged.
 	const payload =
 		config.mode === 'byok'
 			? { model: config.model, stream: true, messages, ...(tools.length > 0 ? { tools } : {}) }
 			: {
 					...(config.model ? { model: config.model } : {}),
 					messages,
-					...(tools.length > 0 ? { tools } : {})
+					...(tools.length > 0 ? { tools } : {}),
+					max_tokens: options.maxTokens ?? ROUTER_MAX_TOKENS
 				};
 
 	const started = performance.now();

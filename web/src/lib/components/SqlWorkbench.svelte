@@ -57,6 +57,9 @@
 	// and explains what to enter, instead of silently disabling.
 	let peerHint = $state('');
 	let peerBusy = $state(false);
+	// The workbench sends one statement per batch; the module's own count wins
+	// once a batch has run.
+	const statementCount = $derived(batch?.statements.length ?? 1);
 
 	async function askPeer() {
 		peerHint = '';
@@ -94,7 +97,7 @@
 	<button class="chip-add" type="button" onclick={onSaveQuery}>+ Save query</button>
 </div>
 
-<label for="sql">SQL → plan spec (compiled in the Web Worker)</label>
+<label for="sql">SQL -> PLAN SUMMARY (compiled in Go Wasm)</label>
 <textarea
 	id="sql"
 	value={value}
@@ -114,10 +117,10 @@
 		Compute Plan
 	</button>
 	<button class="btn-agentic" onclick={onRun} disabled={running}>
-		Run Agent Optimization
+		Run Agentic Reasoning
 	</button>
 	<button class="btn-batch" onclick={onBatch} disabled={running}>
-		Analyze Batch (1 statement)
+		Analyze Batch ({statementCount} statement{statementCount === 1 ? '' : 's'})
 	</button>
 	{#if running}
 		<button class="btn-stop" onclick={onCancel}>Stop Run</button>
@@ -128,7 +131,7 @@
 	<span class="shortcut-hint">Ctrl + Enter runs Compute Plan</span>
 </div>
 <p class="run-hint">
-	<strong>Compute Plan</strong> runs the deterministic Go Wasm engine locally. <strong>Run Agent Optimization</strong>
+	<strong>Compute Plan</strong> runs the deterministic Go Wasm engine locally. <strong>Run Agentic Reasoning</strong>
 	streams the same plan through the three-agent LLM loop.
 </p>
 {#if running}
@@ -157,7 +160,7 @@
 		<p class="fallback-detail">
 			{fallbackReason
 				? 'The configured endpoint failed, so this run came from the local Wasm plan and heuristics. The provider message above is shown verbatim.'
-				: 'Run Agent Optimization ran without an active inference key/endpoint, so results came from local deterministic heuristics. Configure an inference provider for LLM reasoning.'}
+				: 'Run Agentic Reasoning ran without an active inference key/endpoint, so results came from local deterministic heuristics. Configure an inference provider for LLM reasoning.'}
 		</p>
 		<div class="fallback-actions">
 			<button class="secondary" onclick={onOpenSettings}>Configure OpenRouter (:free models) in Inference</button>

@@ -44,6 +44,9 @@ services:
       UPSTREAM_KEY: ${UPSTREAM_KEY:-}
       RATE_LIMIT_RPM: ${RATE_LIMIT_RPM:-30}
       MAX_BODY_BYTES: ${MAX_BODY_BYTES:-1048576}
+      # Server-side completion cap: injected when max_tokens is omitted and
+      # clamped down when the browser asks for more. A smaller value is kept.
+      MAX_TOKENS_CAP: ${MAX_TOKENS_CAP:-1024}
     # Lets a local stub (scripts/mock_sse.cjs) stand in for the provider.
     extra_hosts:
       - "host.docker.internal:host-gateway"

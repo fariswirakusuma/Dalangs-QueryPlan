@@ -18,6 +18,7 @@ const (
 	defaultMaxBodyBytes   = 1 << 20
 	defaultRateLimitRPM   = 30
 	defaultPort           = 8080
+	defaultMaxTokensCap   = 1024
 	// defaultFreeModel is OpenRouter's own free router: the one id that is free
 	// without naming a specific catalogue entry.
 	defaultFreeModel = "openrouter/free"
@@ -33,6 +34,11 @@ type Config struct {
 	MaxBodyBytes   int
 	RateLimitRPM   int
 	Port           int
+	// MaxTokensCap is the server-side completion bound on the default router.
+	// The proxy is the authority: an omitted max_tokens gets the cap injected
+	// and a larger value is clamped down before the upstream request, while a
+	// smaller visitor value is never raised. Default 1024 (MAX_TOKENS_CAP).
+	MaxTokensCap int
 	// FreeOnly refuses any model that could bill the server key. It is scoped
 	// to OpenRouter: a self-hosted or mock provider keeps its own model rules.
 	FreeOnly bool
@@ -68,6 +74,7 @@ func FromEnv() (Config, error) {
 		MaxBodyBytes:  envInt("MAX_BODY_BYTES", defaultMaxBodyBytes),
 		RateLimitRPM:  envInt("RATE_LIMIT_RPM", defaultRateLimitRPM),
 		Port:          envInt("PORT", defaultPort),
+		MaxTokensCap:  envInt("MAX_TOKENS_CAP", defaultMaxTokensCap),
 		FreeOnly:      freeOnly,
 	}
 
@@ -172,6 +179,9 @@ func (c Config) validate() error {
 	}
 	if c.Port <= 0 || c.Port > 65535 {
 		return fmt.Errorf("PORT must be within 1..65535")
+	}
+	if c.MaxTokensCap <= 0 {
+		return fmt.Errorf("MAX_TOKENS_CAP must be positive")
 	}
 	return nil
 }

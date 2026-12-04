@@ -33,7 +33,7 @@
 
 	const tabs: { id: Tab; label: string }[] = [
 		{ id: 'overview', label: 'Overview' },
-		{ id: 'optimization', label: 'Query Optimization' },
+		{ id: 'optimization', label: 'Query & Batch Workbench' },
 		{ id: 'telemetry', label: 'Telemetry & Audit' }
 	];
 

@@ -9,7 +9,7 @@
 
 import type { AgentManifest, ModelPolicy, NetworkDefinition } from '#lib/types/agent';
 import type { Catalog, CatalogIndex, CatalogTable, Preset } from '#lib/types/catalog';
-import type { BatchResult } from '#lib/types/plan';
+import type { BatchResult, PlanSummary } from '#lib/types/plan';
 import { LongTaskMeter, Telemetry } from '#lib/state/telemetryStore';
 import type { MetricDefinition, MetricValue } from '#lib/types/telemetry';
 import { CatalogStore } from '#lib/state/catalogStore.svelte';
@@ -404,6 +404,7 @@ export class PlaygroundSession {
 
 		const meter = new LongTaskMeter();
 		meter.start();
+		const started = performance.now();
 		const controller = new AbortController();
 		this.#computeController = controller;
 		try {
@@ -418,6 +419,7 @@ export class PlaygroundSession {
 		} finally {
 			if (this.#computeController === controller) this.#computeController = null;
 			meter.stop(this.#telemetry);
+			this.#telemetry.record('agent_loop_total_ms', performance.now() - started);
 			this.#recordOrchestrationOverhead();
 			this.#stage('outcome audit', 'done');
 			this.#refreshMetrics();
@@ -426,8 +428,9 @@ export class PlaygroundSession {
 	}
 
 	/**
-	 * The deterministic baseline: one compile and one cost call, no network.
-	 * Both paths start here so PLAN COST is filled even if a model hangs.
+	 * The deterministic baseline: one compile, one cost call, then the same
+	 * query as a one-statement batch. No network. Both paths start here so
+	 * PLAN COST is filled even if a model hangs.
 	 */
 	async #computeBaseline(signal: AbortSignal): Promise<RunResult> {
 		const started = performance.now();
@@ -464,6 +467,10 @@ export class PlaygroundSession {
 		this.#telemetry!.record('tool_call_count', 1);
 		this.#telemetry!.record('operation_outcome_status', 'success');
 
+		// The same query as a one-statement batch: the module then reports the
+		// batch counters, and its summaries are the only plan data a model sees.
+		await this.#runBaselineBatch(signal);
+
 		const plan = call.result;
 		const bottleneck = detectBottleneck(plan);
 		const projection = projectIndexes(plan);
@@ -479,6 +486,33 @@ export class PlaygroundSession {
 	}
 
 	/**
+	 * The batch summaries the front agent may see; undefined until a batch has
+	 * run. A method, not an inline read, because the run nulls the field first.
+	 */
+	#batchSummaries(): PlanSummary[] | undefined {
+		return this.batch?.top_k_summaries ?? undefined;
+	}
+
+	/**
+	 * A batch failure is reported on the batch note and never fails the plan:
+	 * Compute Plan keeps the deterministic result the visitor asked for.
+	 */
+	async #runBaselineBatch(signal: AbortSignal): Promise<void> {
+		try {
+			const client = new BatchClient(this.#getBridge());
+			this.batch = await client.run(
+				singleStatementBatch($state.snapshot(this.catalog), this.sql, this.presetName || 'dalangs'),
+				signal
+			);
+			if (client.lastMeta) recordBatchMetrics(this.#telemetry!, client.lastMeta);
+		} catch (error) {
+			// A cancelled plan already reports itself; do not add a batch note.
+			if (signal.aborted) return;
+			this.batchError = error instanceof Error ? error.message : String(error);
+		}
+	}
+
+	/**
 	 * Agentic path: the bounded loop through the runtime, which calls the router
 	 * or a BYOK endpoint. It never silently falls back to the local computation;
 	 * a missing credential is reported so the visitor can pick a path.
@@ -488,7 +522,7 @@ export class PlaygroundSession {
 
 		// Without a credential the loop still runs deterministically: every agent
 		// computes locally (Wasm + heuristics) instead of calling an LLM. That
-		// keeps "Run Agent Optimization" usable on a fresh visit with no key, as
+		// keeps "Run Agentic Reasoning" usable on a fresh visit with no key, as
 		// the spec's default-router check requires.
 		this.running = true;
 		this.error = null;
@@ -517,33 +551,26 @@ export class PlaygroundSession {
 			this.#stage('preflight', 'done');
 			this.#stage('consent', 'done');
 
-			// The Wasm baseline and the model run are independent: the first
-			// turn gets the query, not the plan. Start both now and publish the
-			// baseline the moment it lands, so PLAN COST renders while the
-			// model is still streaming.
+			// Local Wasm grounding runs before the first model turn: the batch
+			// summaries are the plan data the front agent is allowed to see.
 			this.#stage('wasm grounding', 'active');
-			let finished = false;
-			const baseline = this.#computeBaseline(controller.signal)
-				.then(
-					(value) => {
-						if (value && !finished) this.result = value;
-						this.#finishStage('wasm grounding');
-						return value;
-					},
-					() => {
-						// a bad query is reported by the run itself
-						this.#stage('wasm grounding', 'failed');
-						return null;
-					}
-				);
+			try {
+				this.result = await this.#computeBaseline(controller.signal);
+				this.#finishStage('wasm grounding');
+			} catch {
+				// a bad query is reported by the run itself
+				this.#stage('wasm grounding', 'failed');
+			}
+			if (controller.signal.aborted) return;
 
 			this.#stage('orchestration', 'active');
 			const result = await this.#runtime.run({
 				query: this.sql,
 				catalog: $state.snapshot(this.catalog),
-				preset: this.presetName
+				preset: this.presetName,
+				// A failed batch leaves the run with the query alone.
+				planSummary: this.#batchSummaries()
 			});
-			finished = true;
 			this.result = result;
 			this.#stage('orchestration', 'done');
 			// A provider that answered with an error is a fallback too, and the
@@ -553,7 +580,6 @@ export class PlaygroundSession {
 			if (result.fallbackReason && /HTTP (404|429)\b/.test(result.fallbackReason)) {
 				this.inference.markModelFailed(this.inference.settings.routerModel, result.fallbackReason);
 			}
-			await baseline;
 		} catch (error) {
 			this.error = toRunError(error);
 			if (error instanceof ModelPolicyError) {

@@ -908,6 +908,58 @@ describe('catalog authority and inference fallback', () => {
 	});
 });
 
+describe('front agent payload', () => {
+	const summary = {
+		statement: 0,
+		kind: 'select',
+		tables: ['orders'],
+		plan: 'SeqScan(orders)',
+		cost: 150,
+		rows: 5_000_000
+	};
+	const answer = `data: ${JSON.stringify({
+		choices: [
+			{
+				delta: {
+					content: JSON.stringify({
+						plan_summary: 'seq scan',
+						recommendations: [],
+						export_sql: '',
+						executive_diagnosis: 'hot table',
+						tradeoffs: [],
+						verification_steps: []
+					})
+				}
+			}
+		]
+	})}\n\ndata: [DONE]\n\n`;
+
+	async function firstFrontContent(planSummary?: (typeof summary)[]): Promise<unknown> {
+		const spy = vi.fn(
+			async (_input: RequestInfo | URL, _init?: RequestInit) =>
+				new Response(answer, { status: 200, headers: { 'Content-Type': 'text/event-stream' } })
+		);
+		vi.stubGlobal('fetch', spy);
+		const { runtime } = harness({ inference: { mode: 'router', endpoint: '/api/chat' } });
+		await runtime.run({ ...input, planSummary });
+		const body = JSON.parse(String(spy.mock.calls[0][1]?.body)) as {
+			messages: { role: string; content: string }[];
+		};
+		return JSON.parse(body.messages[1].content);
+	}
+
+	it('sends the batch summaries instead of the raw query', async () => {
+		const content = (await firstFrontContent([summary])) as Record<string, unknown>;
+		expect(content).toEqual({ plan_summary: [summary] });
+		expect(content.query).toBeUndefined();
+	});
+
+	it('falls back to the query when the batch produced nothing', async () => {
+		expect(await firstFrontContent(undefined)).toEqual({ query: input.query });
+		expect(await firstFrontContent([])).toEqual({ query: input.query });
+	});
+});
+
 describe('metric names', () => {
 	it('every emitted metric is declared in web/static/telemetry.json', () => {
 		const declared = new Set(telemetryJson.metrics.map((metric) => metric.name));

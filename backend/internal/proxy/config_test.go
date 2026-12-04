@@ -13,6 +13,7 @@ func TestFromEnvDefaultsAreUsable(t *testing.T) {
 	t.Setenv("MAX_BODY_BYTES", "")
 	t.Setenv("RATE_LIMIT_RPM", "")
 	t.Setenv("PORT", "")
+	t.Setenv("MAX_TOKENS_CAP", "")
 
 	cfg, err := FromEnv()
 	if err != nil {
@@ -23,6 +24,20 @@ func TestFromEnvDefaultsAreUsable(t *testing.T) {
 	// opened localhost:3030 or 127.0.0.1:3030.
 	if len(cfg.AllowedOrigins) != 2 || cfg.AllowedOrigins[0] != testOrigin || cfg.UpstreamKey != "" {
 		t.Fatalf("unexpected defaults: %+v", cfg)
+	}
+	if cfg.MaxTokensCap != 1024 {
+		t.Fatalf("default MAX_TOKENS_CAP = %d, want 1024", cfg.MaxTokensCap)
+	}
+}
+
+func TestMaxTokensCapFromEnv(t *testing.T) {
+	t.Setenv("MAX_TOKENS_CAP", "512")
+	cfg, err := FromEnv()
+	if err != nil {
+		t.Fatalf("from env: %v", err)
+	}
+	if cfg.MaxTokensCap != 512 {
+		t.Fatalf("MAX_TOKENS_CAP = %d, want 512", cfg.MaxTokensCap)
 	}
 }
 
@@ -39,6 +54,8 @@ func TestFromEnvFailsFast(t *testing.T) {
 		"zero body limit":               {"MAX_BODY_BYTES": "0"},
 		"negative rpm":                  {"RATE_LIMIT_RPM": "-1"},
 		"port out of range":             {"PORT": "70000"},
+		"zero token cap":                {"MAX_TOKENS_CAP": "0"},
+		"negative token cap":            {"MAX_TOKENS_CAP": "-5"},
 	}
 	for name, env := range cases {
 		t.Run(name, func(t *testing.T) {

@@ -1,0 +1,26 @@
+import { describe, expect, it } from 'vitest';
+import { render } from 'svelte/server';
+import TelemetryPanel from './TelemetryPanel.svelte';
+
+const row = (name: string, value: number) => ({
+	definition: { name, unit: 'ms', emitted_by: 'runtime' as const, phase: 'agent_loop' },
+	value
+});
+
+describe('TelemetryPanel', () => {
+	it('renders the latency total and TTFT through formatDuration', () => {
+		const { body } = render(TelemetryPanel, {
+			props: { rows: [row('agent_loop_total_ms', 107_333.1), row('llm_ttft_ms', 1500)] }
+		});
+		// Header total is a human duration, never the raw millisecond figure.
+		expect(body).toContain('title="agent_loop_total_ms">1m 47s</span>');
+		expect(body).toContain('LLM TTFT');
+		expect(body).toContain('1.5 s');
+	});
+
+	it('falls back to n/a when no total was emitted', () => {
+		const { body } = render(TelemetryPanel, { props: { rows: [] } });
+		expect(body).not.toContain('LLM TTFT');
+		expect(body).toContain('title="agent_loop_total_ms">n/a</span>');
+	});
+});

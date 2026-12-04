@@ -46,6 +46,11 @@ import { formatDuration } from '#lib/format';
 	const fmtMs = (n: number) => formatDuration(n);
 	const fmtMb = (n: number) => `${(n / (1024 * 1024)).toFixed(1)} MB`;
 
+	// The card header is a duration like every legend row, so it uses the same
+	// helper instead of printing the raw millisecond number.
+	const total = $derived(measured('agent_loop_total_ms'));
+	const ttft = $derived(measured('llm_ttft_ms'));
+
 	// Only emitted parts take a segment. Summing them is bar geometry; every
 	// number a reader sees is the emitted value, and nothing is subtracted from
 	// a total. orchestration_overhead_ms is declared but not yet emitted.
@@ -108,7 +113,7 @@ import { formatDuration } from '#lib/format';
 	<section class="viz-card">
 		<div class="viz-head">
 			<h3>Execution Latency Breakdown</h3>
-			<span class="viz-total num" title="agent_loop_total_ms">{show(valueOf('agent_loop_total_ms'))}</span>
+			<span class="viz-total num" title="agent_loop_total_ms">{total === undefined ? 'n/a' : fmtMs(total)}</span>
 		</div>
 		<div class="bar-track" role="img" aria-label="Execution latency breakdown">
 			{#each latency.parts as p}
@@ -119,8 +124,11 @@ import { formatDuration } from '#lib/format';
 		</div>
 		<div class="legend">
 			{#each latency.parts as p}
-				<span class="legend-item"><i style="background:{p.color}"></i>{p.label} <span class="num">{fmtMs(p.ms)}</span></span>
+				<span class="legend-item"><i style="background:{p.color}"></i><span class="legend-label">{p.label}</span> <span class="num">{fmtMs(p.ms)}</span></span>
 			{/each}
+			{#if ttft !== undefined}
+				<span class="legend-item"><i style="background:#A78BFA"></i><span class="legend-label">LLM TTFT</span> <span class="num">{fmtMs(ttft)}</span></span>
+			{/if}
 		</div>
 	</section>
 
@@ -149,7 +157,7 @@ import { formatDuration } from '#lib/format';
 		</div>
 		<div class="legend">
 			{#each memory.parts as p}
-				<span class="legend-item"><i style="background:{p.color}"></i>{p.label} <span class="num">{p.detail}</span></span>
+				<span class="legend-item"><i style="background:{p.color}"></i><span class="legend-label">{p.label}</span> <span class="num">{p.detail}</span></span>
 			{/each}
 		</div>
 	</section>
@@ -211,10 +219,11 @@ import { formatDuration } from '#lib/format';
 	.viz-total { font-size: 11px; color: var(--text-muted); }
 	.bar-track { display: flex; width: 100%; height: 12px; border-radius: 6px; overflow: hidden; background: #E2E8F0; }
 	.seg { height: 100%; min-width: 0; transition: width 200ms ease; }
-	.legend { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 0.4rem; margin-top: 0.55rem; color: #334155; font-size: 12.5px; }
-	.legend-item { display: inline-flex; align-items: center; justify-content: space-between; gap: 0.35rem; border: 1px solid var(--border-crisp); border-radius: 6px; background: var(--bg-surface); padding: 0.3rem 0.45rem; min-width: 0; min-height: 2rem; }
+	.legend { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 0.4rem; margin-top: 0.55rem; color: #334155; font-size: 12.5px; overflow-x: auto; }
+	.legend-item { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 0.45rem; border: 1px solid var(--border-crisp); border-radius: 6px; background: var(--bg-surface); padding: 0.3rem 0.45rem; min-width: 0; min-height: 2rem; }
 	.legend-item i { width: 9px; height: 9px; border-radius: 2px; display: inline-block; flex: none; }
-	.legend-item .num { margin-left: auto; white-space: nowrap; }
+	.legend-label { white-space: nowrap; }
+	.legend-item .num { white-space: nowrap; text-align: right; }
 	.facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 0.4rem; margin: 0; }
 	.facts div { border: 1px solid var(--border-crisp); border-radius: 6px; background: var(--bg-surface); padding: 0.35rem 0.45rem; }
 	.facts dt { color: var(--text-muted); font-size: 10.5px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; }

@@ -25,6 +25,7 @@ type upstream struct {
 	model     string
 	freeOnly  bool
 	allowed   []string
+	maxTokens int
 	heartbeat time.Duration
 	client    *http.Client
 }
@@ -49,12 +50,17 @@ func newUpstream(cfg Config) *upstream {
 	if heartbeat <= 0 {
 		heartbeat = defaultHeartbeat
 	}
+	maxTokens := cfg.MaxTokensCap
+	if maxTokens <= 0 {
+		maxTokens = defaultMaxTokensCap
+	}
 	return &upstream{
 		endpoint:  cfg.UpstreamURL,
 		key:       cfg.UpstreamKey,
 		model:     cfg.UpstreamModel,
 		freeOnly:  cfg.FreeOnly,
 		allowed:   cfg.AllowedModels,
+		maxTokens: maxTokens,
 		heartbeat: heartbeat,
 		client:    client,
 	}
@@ -106,6 +112,17 @@ func (u *upstream) modelFor(in chatRequest) (string, *policyError) {
 		}
 	}
 	return model, nil
+}
+
+// clampMaxTokens enforces the server-side completion cap. The browser may ask
+// for less, never more: an omitted value gets the cap and a larger value is
+// clamped down. The resulting value is never logged.
+func (u *upstream) clampMaxTokens(in *chatRequest) {
+	if in.MaxTokens != nil && *in.MaxTokens <= u.maxTokens {
+		return
+	}
+	tokens := u.maxTokens
+	in.MaxTokens = &tokens
 }
 
 // allows is the model_policy gate. An explicit ALLOWED_MODELS is exact. Without

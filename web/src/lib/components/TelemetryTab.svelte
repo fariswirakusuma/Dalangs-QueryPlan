@@ -64,7 +64,7 @@
 </Panel>
 
 <Panel
-	title="Wasm telemetry"
+	title="Wasm &amp; Batch telemetry"
 	tag="declared by telemetry.json · values as emitted"
 	info="Metrics emitted by the Go Wasm worker and the browser runtime for this run. LLM Inference includes a turn that ended in a timeout. n/a means the contract declares it but this run did not measure it."
 >

@@ -23,3 +23,11 @@ Rules:
 - `js_wasm_bridge_overhead_ms` measures the `postMessage` round trip only.
 - `operation_outcome_status` must be able to report `unknown_outcome`; never collapse it into `error`.
 - Run `./scripts/verify.sh`; it validates the telemetry contract, then run the Vitest suite.
+
+Panel rendering checklist (regression-prone, check on every panel change):
+
+- Every duration goes through the `#lib/format` `formatDuration` helper, including card headers: never print a raw number such as `107333.10` with no unit.
+- Every count/byte figure the module reports reaches the panel: `batch_statements_count` and `plan_summary_bytes` must show the emitted value after any run, never a permanent `n/a`.
+- Show `llm_ttft_ms` next to the stream duration so the first-token latency is visible.
+- Legend rows stay aligned: a detail string such as `47 pages · 2.9 MB` never wraps mid-figure (`white-space: nowrap`) and never crowds the colour dot.
+- A card title names what it covers; the tab reads `WASM & BATCH TELEMETRY` once batch metrics are on the panel.

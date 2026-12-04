@@ -5,6 +5,7 @@ import {
 	frameData,
 	InferenceError,
 	parseJsonAnswer,
+	ROUTER_MAX_TOKENS,
 	splitSSE,
 	streamChat,
 	validateInferenceEndpoint,
@@ -151,9 +152,34 @@ describe('streamChat', () => {
 		const body = JSON.parse(String(spy.mock.calls[0][1]?.body)) as Record<string, unknown>;
 		// The proxy sets stream itself and rejects unknown fields. A model id is
 		// accepted but validated against the free tier, so `stream` must not leak.
-		expect(Object.keys(body).sort()).toEqual(['messages', 'model']);
+		expect(Object.keys(body).sort()).toEqual(['max_tokens', 'messages', 'model']);
 		expect(body.model).toBe('m');
 		expect(body.stream).toBeUndefined();
+	});
+
+	it('caps every router turn so a reasoning model cannot run unbounded', async () => {
+		const spy = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => sseResponse(['data: [DONE]\n\n']));
+		vi.stubGlobal('fetch', spy);
+
+		await streamChat({ mode: 'router', endpoint: '/api/chat' }, messages, []);
+		expect(JSON.parse(String(spy.mock.calls[0][1]?.body)).max_tokens).toBe(ROUTER_MAX_TOKENS);
+	});
+
+	it("keeps a caller's own token cap", async () => {
+		const spy = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => sseResponse(['data: [DONE]\n\n']));
+		vi.stubGlobal('fetch', spy);
+
+		await streamChat({ mode: 'router', endpoint: '/api/chat' }, messages, [], { maxTokens: 256 });
+		expect(JSON.parse(String(spy.mock.calls[0][1]?.body)).max_tokens).toBe(256);
+	});
+
+	it('leaves the BYOK payload shape unchanged', async () => {
+		const spy = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => sseResponse(['data: [DONE]\n\n']));
+		vi.stubGlobal('fetch', spy);
+
+		await streamChat({ mode: 'byok', endpoint: 'https://example.test/v1', model: 'm', key: 'k' }, messages, []);
+		const body = JSON.parse(String(spy.mock.calls[0][1]?.body)) as Record<string, unknown>;
+		expect(Object.keys(body).sort()).toEqual(['messages', 'model', 'stream']);
 	});
 
 	it('sends the BYOK key only to the visitor endpoint', async () => {

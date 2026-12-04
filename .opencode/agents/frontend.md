@@ -22,4 +22,7 @@ Rules:
 - Local Site Actions use strict JSON Schema input/output validation and show target + arguments before any write. No undeclared external code; verify SRI when a digest is declared.
 - Static contracts and Wasm assets stay at the SvelteKit static root (`web/static/`), served at the origin root with CORS.
 - No cost math and no orchestration inside components; keep presentation separate from runtime.
+- The deterministic Compute Plan path and the batch path both emit batch telemetry: a single-query run is an `analyzeBatch` call with one statement, so `batch_statements_count` and `plan_summary_bytes` are real module values, never `n/a` and never recomputed in the UI.
+- Payload to `query_orchestrator` carries `top_k_summaries`, not the raw catalog or full plan tree, and every default-router request sets `max_tokens` (the proxy clamps it server-side too). Reasoning models must not be allowed to run unbounded.
+- UI vocabulary stays aligned with the engine: `Compute Plan`, `Run Agentic Reasoning`, `Analyze Batch (N statements)`, `Query & Batch Workbench`, `WASM & BATCH TELEMETRY`. Labels change, ids and handlers do not.
 - Run `npm run check`, `npx vitest run`, and `npm run build` before reporting back; zero new errors.

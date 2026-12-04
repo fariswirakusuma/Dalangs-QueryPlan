@@ -115,6 +115,10 @@ func chat(client *upstream) fiber.Handler {
 			})
 		}
 
+		// The server, not the browser, owns completion length: inject the cap
+		// when omitted and clamp a larger request before any upstream call.
+		client.clampMaxTokens(&in)
+
 		// The browser must see which concrete model the server key spent, even
 		// when the request left UPSTREAM_MODEL to decide. CORS must expose it.
 		c.Set("X-Resolved-Model", model)
