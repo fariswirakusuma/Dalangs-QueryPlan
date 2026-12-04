@@ -20,6 +20,7 @@
 			presets={session.presets}
 			presetName={session.presetName}
 			busy={session.running}
+			discoveredDatabases={session.discoveredDatabases}
 			onSelectPreset={(name) => session.selectPreset(name)}
 			onParse={(format, content) => session.parseCatalog(format, content)}
 			onAddTable={(table) => session.addTable(table)}

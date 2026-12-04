@@ -69,7 +69,8 @@
             "sqlite",
             "clickhouse",
             "bigquery",
-            "snowflake"
+            "snowflake",
+            "duckdb"
           ]
         },
         "schemas": {
@@ -199,6 +200,91 @@
           "minLength": 1,
           "maxLength": 5242880
         }
+      }
+    },
+    "effectClassification": {
+      "type": "string",
+      "enum": [
+        "read",
+        "write",
+        "destructive"
+      ]
+    },
+    "statementResult": {
+      "type": "object",
+      "required": [
+        "index",
+        "kind"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "index": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 499
+        },
+        "kind": {
+          "type": "string"
+        },
+        "effect_classification": {
+          "$ref": "#/$defs/effectClassification"
+        },
+        "cost_before": {
+          "type": "number",
+          "minimum": 0
+        },
+        "cost_after": {
+          "type": "number",
+          "minimum": 0
+        },
+        "affected_objects": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "bottleneck": {
+          "type": "string"
+        },
+        "features": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "error": {
+          "type": "string"
+        }
+      }
+    },
+    "discoveredDatabase": {
+      "type": "object",
+      "required": [
+        "name"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/identifier"
+        },
+        "dialect": {
+          "type": "string",
+          "enum": [
+            "postgres",
+            "mysql",
+            "sqlite",
+            "clickhouse",
+            "bigquery",
+            "snowflake",
+            "duckdb"
+          ]
+        }
+      }
+    },
+    "discovered_databases": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/discoveredDatabase"
       }
     }
   }

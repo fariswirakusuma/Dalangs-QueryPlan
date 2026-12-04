@@ -2,8 +2,8 @@
 
 `web/static/telemetry.json` is the metric vocabulary. The Wasm module emits the
 `wasm_worker` subset in its response `meta`; the runtime and UI emit the rest.
-The Telemetry & Audit panel renders the declared rows and flags any metric that
-was emitted without a declaration.
+The **WASM & BATCH TELEMETRY** panel renders the declared rows and flags any
+metric that was emitted without a declaration.
 
 ## Rules
 
@@ -40,7 +40,7 @@ deterministic path makes no LLM call, so `llm_ttft_ms` and
 1. Open the app and pick the **E-Commerce Scale** preset.
 2. Press **Compute Plan** (or Ctrl+Enter). This runs the local Wasm path with no
    inference request.
-3. Open the **Telemetry & Audit** tab.
+3. Open the **WASM & BATCH TELEMETRY** panel (the *Telemetry & Audit* tab in the current build).
 4. Read **Execution Latency Breakdown**: *Wasm Compute* is
    `wasm_exec_duration_ms`, *JS-Wasm Bridge* is `js_wasm_bridge_overhead_ms`.
    Their sum is the local execution figure.
@@ -102,6 +102,8 @@ All entries are from `web/static/telemetry.json` (version 1.0, sampled per run).
 | `consent_decision` | enum | runtime | `granted` / `denied`, or `not_required` |
 | `sly_data_filtered_fields_count` | count | runtime | Private fields withheld from a peer |
 | `operation_outcome_status` | enum | runtime | `success` / `failed` / `cancelled` / `refused` / `unknown_outcome` |
+| `mcp_calls_count` | count | runtime | JSON-RPC requests dispatched by the metadata-only MCP bridge |
+| `destructive_statements_blocked_count` | count | runtime | MCP apply attempts refused by the metadata-only bridge (no write tool) |
 
 ### Environment, IPC, and network
 

@@ -65,3 +65,55 @@ function looksLikeSecret(value: unknown): boolean {
 	// A raw provider key pasted into a private field would otherwise travel.
 	return /^(sk|pk|ghp|xox[baprs])[-_]/i.test(value.trim());
 }
+
+/**
+ * Destination-scoped credential channel for MCP endpoints.
+ *
+ * `SlyData` deliberately refuses credential-shaped fields, and BYOK keys live in
+ * origin-scoped localStorage. An MCP token is different: the profile allows it
+ * in sly_data only when it is keyed to the exact destination endpoint. There is
+ * no `exportForPeer`, no iteration over values, and `toJSON` yields `{}`, so the
+ * secret cannot reach a peer payload, the LLM router, telemetry, or a log.
+ */
+export class SlyCredentialStore {
+	#secrets = new Map<string, string>();
+
+	/** Stores a token under the exact validated endpoint, never its origin. */
+	set(endpoint: string, secret: string): void {
+		const key = exactEndpoint(endpoint);
+		const value = secret.trim();
+		if (value === '') this.#secrets.delete(key);
+		else this.#secrets.set(key, value);
+	}
+
+	get(endpoint: string): string | undefined {
+		try {
+			return this.#secrets.get(exactEndpoint(endpoint));
+		} catch {
+			return undefined;
+		}
+	}
+
+	delete(endpoint: string): void {
+		try {
+			this.#secrets.delete(exactEndpoint(endpoint));
+		} catch {
+			// An invalid endpoint was never stored.
+		}
+	}
+
+	clear(): void {
+		this.#secrets.clear();
+	}
+
+	/** Never let JSON.stringify serialise a token. */
+	toJSON(): Record<string, never> {
+		return {};
+	}
+}
+
+function exactEndpoint(raw: string): string {
+	const url = new URL(raw.trim());
+	if (url.username !== '' || url.password !== '') throw new Error('destination must not embed credentials');
+	return url.toString();
+}

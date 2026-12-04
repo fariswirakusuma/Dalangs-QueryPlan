@@ -120,42 +120,45 @@
 	</select>
 </div>
 
-<div class="table-scroll">
-	<table>
-		<thead>
-			<tr>
-				<th>Table</th>
-				<th class="num">Rows</th>
-				<th class="num">Cols</th>
-				<th class="num">Idx</th>
-				<th class="actions-col"><span class="sr-only">Delete</span></th>
-			</tr>
-		</thead>
-		<tbody>
-			{#each catalog.tables as table (table.name)}
+<details class="flat-tables">
+	<summary>Table list ({catalog.tables.length})</summary>
+	<div class="table-scroll">
+		<table>
+			<thead>
 				<tr>
-					<td class="name">{table.name}</td>
-					<td class="num font-mono tabular-nums">{table.rows.toLocaleString('en-US')}</td>
-					<td class="num font-mono tabular-nums">{table.columns.length}</td>
-					<td class="num font-mono tabular-nums">{table.indexes?.length ?? 0}</td>
-					<td class="actions-col">
-						<button
-							class="row-del"
-							type="button"
-							onclick={() => onDeleteTable(table.name)}
-							aria-label={`Delete table ${table.name}`}
-							title="Delete table"
-						>
-							×
-						</button>
-					</td>
+					<th>Table</th>
+					<th class="num">Rows</th>
+					<th class="num">Cols</th>
+					<th class="num">Idx</th>
+					<th class="actions-col"><span class="sr-only">Delete</span></th>
 				</tr>
-			{:else}
-				<tr><td colspan="5" class="muted">No tables. Add one below or pick a template.</td></tr>
-			{/each}
-		</tbody>
-	</table>
-</div>
+			</thead>
+			<tbody>
+				{#each catalog.tables as table (table.name)}
+					<tr>
+						<td class="name">{table.name}</td>
+						<td class="num font-mono tabular-nums">{table.rows.toLocaleString('en-US')}</td>
+						<td class="num font-mono tabular-nums">{table.columns.length}</td>
+						<td class="num font-mono tabular-nums">{table.indexes?.length ?? 0}</td>
+						<td class="actions-col">
+							<button
+								class="row-del"
+								type="button"
+								onclick={() => onDeleteTable(table.name)}
+								aria-label={`Delete table ${table.name}`}
+								title="Delete table"
+							>
+								×
+							</button>
+						</td>
+					</tr>
+				{:else}
+					<tr><td colspan="5" class="muted">No tables. Add one below or pick a template.</td></tr>
+				{/each}
+			</tbody>
+		</table>
+	</div>
+</details>
 
 <div class="action-row">
 	<button class="btn-soft" type="button" onclick={() => (addingTable = !addingTable)} aria-expanded={addingTable}>
@@ -544,6 +547,13 @@
 		padding-top: 0.5rem;
 	}
 
+	/* The tree above is the primary catalog view; this flat list stays for
+	   per-table delete and statistics scanning, collapsed by default. */
+	.flat-tables {
+		margin-top: 0.75rem;
+	}
+
+	.flat-tables summary,
 	.import summary {
 		cursor: pointer;
 		padding: 0.35rem 0;
@@ -559,20 +569,24 @@
 		transition: color 120ms ease;
 	}
 
+	.flat-tables summary:hover,
 	.import summary:hover {
 		color: var(--text-primary);
 	}
 
+	.flat-tables summary::before,
 	.import summary::before {
 		content: "▸";
 		font-size: 10px;
 		transition: transform 120ms ease;
 	}
 
+	.flat-tables[open] summary::before,
 	.import[open] summary::before {
 		transform: rotate(90deg);
 	}
 
+	.flat-tables summary::-webkit-details-marker,
 	.import summary::-webkit-details-marker {
 		display: none;
 	}

@@ -9,7 +9,7 @@
 
 import type { AgentManifest, ModelPolicy, NetworkDefinition } from '#lib/types/agent';
 import type { Catalog, CatalogIndex, CatalogTable, Preset } from '#lib/types/catalog';
-import type { BatchResult, PlanSummary } from '#lib/types/plan';
+import type { BatchResult, BatchDatabase, DiscoveredDatabase, PlanSummary } from '#lib/types/plan';
 import { LongTaskMeter, Telemetry } from '#lib/state/telemetryStore';
 import type { MetricDefinition, MetricValue } from '#lib/types/telemetry';
 import { CatalogStore } from '#lib/state/catalogStore.svelte';
@@ -25,7 +25,12 @@ import { toRunError, type RunError } from './errors';
 import { exampleQuery } from './examples';
 import { BatchClient, singleStatementBatch } from './batchClient';
 import { ModelPolicyError, preflightModel, type ModelSlot } from './modelPolicy';
-import { McpClient, type McpCallResult, type McpServer } from './mcpClient';
+import type { McpCallResult, McpServer } from './mcpClient';
+import { MetadataMcpClient, MCP_ALLOWED_TOOLS } from '#lib/mcp/client';
+import { flattenCatalog, parseExplainPayload, parseIntrospectPayload } from '#lib/mcp/catalog';
+import { classifyStatement, type ApplyRequest } from '#lib/mcp/apply';
+import { SlyCredentialStore } from './slydataGuard';
+import { buildExportBundle, bundleFiles, type ExportFile } from '#lib/export/bundle';
 import { validateMcpUrl } from './peerUrl';
 import { validateAgainst, validateContractSet } from './validator';
 
@@ -83,6 +88,12 @@ export class PlaygroundSession {
 		isError?: boolean;
 		detail?: string;
 	} | null>(null);
+	/** Metadata-only catalog returned by introspect_catalog (3-level batch shape). */
+	mcpCatalog = $state<BatchDatabase[] | null>(null);
+	/** Last explain_plan metadata, shown instead of any row data. */
+	mcpPlan = $state<Record<string, unknown> | null>(null);
+	/** Pending write/destructive confirmation; null when the dialog is closed. */
+	mcpApply = $state<ApplyRequest | null>(null);
 
 	/** Per-agent pipeline state for the progress indicator. */
 	agentStatus = $state<Record<string, 'active' | 'done' | 'failed'>>({});
@@ -91,6 +102,8 @@ export class PlaygroundSession {
 	agentNames = $derived(this.network?.tools.map((agent) => agent.name) ?? []);
 	/** Last single-statement batch result; null until the visitor runs one. */
 	batch = $state<BatchResult | null>(null);
+	/** Databases an imported script declared beyond the 16-mount cap. */
+	discoveredDatabases = $state<DiscoveredDatabase[]>([]);
 	batchError = $state<string | null>(null);
 	/** Locked six-stage lifecycle for the latest run. */
 	stages = $state<Record<string, StageState>>({});
@@ -112,7 +125,10 @@ export class PlaygroundSession {
 	#runtime?: AgentRuntime;
 	#modelPolicy: ModelPolicy | null = null;
 	#computeController: AbortController | null = null;
-	#mcp = new McpClient();
+	#credentials = new SlyCredentialStore();
+	#mcp = new MetadataMcpClient({ tokenFor: (endpoint) => this.#credentials.get(endpoint) });
+	#mcpCalls = 0;
+	#destructiveBlocked = 0;
 	#mcpOpenedAt = 0;
 
 	// --- state owned by the stores, re-exposed for the page -------------------
@@ -393,6 +409,7 @@ export class PlaygroundSession {
 		this.agentStatus = {};
 		this.agentStartedAt = {};
 		this.batch = null;
+		this.discoveredDatabases = [];
 		this.batchError = null;
 		this.#resetStages();
 		// The local path calls no model, so preflight has nothing to reject.
@@ -505,6 +522,7 @@ export class PlaygroundSession {
 				signal
 			);
 			if (client.lastMeta) recordBatchMetrics(this.#telemetry!, client.lastMeta);
+			this.discoveredDatabases = this.batch.discovered_databases ?? [];
 		} catch (error) {
 			// A cancelled plan already reports itself; do not add a batch note.
 			if (signal.aborted) return;
@@ -532,6 +550,7 @@ export class PlaygroundSession {
 		this.agentStartedAt = {};
 		this.result = null;
 		this.batch = null;
+		this.discoveredDatabases = [];
 		this.batchError = null;
 		this.#resetStages();
 		this.#stage('discovery', 'done');
@@ -627,6 +646,7 @@ export class PlaygroundSession {
 		this.running = true;
 		this.error = null;
 		this.batch = null;
+		this.discoveredDatabases = [];
 		this.batchError = null;
 		const controller = new AbortController();
 		this.#computeController = controller;
@@ -637,6 +657,7 @@ export class PlaygroundSession {
 				controller.signal
 			);
 			if (client.lastMeta) recordBatchMetrics(this.#telemetry, client.lastMeta);
+			this.discoveredDatabases = this.batch.discovered_databases ?? [];
 			this.#telemetry.record('operation_outcome_status', 'success');
 			this.#telemetry.record('tool_call_count', 1);
 		} catch (error) {
@@ -684,7 +705,7 @@ export class PlaygroundSession {
 		return Array.isArray(mcp?.servers) ? mcp.servers.filter((s): s is string => typeof s === 'string') : [];
 	}
 
-	async approveMcpDiscovery(rawUrl: string): Promise<void> {
+	async approveMcpDiscovery(rawUrl: string, token?: string): Promise<void> {
 		let target: string;
 		try {
 			target = validateMcpUrl(rawUrl);
@@ -697,17 +718,50 @@ export class PlaygroundSession {
 			return;
 		}
 
-		this.#recordConsent('mcp_discovery', target, 'granted');
+		if (!this.#consent) {
+			this.mcpNote = 'Fail-closed: consent gate unavailable.';
+			return;
+		}
+		// One consent flow, before any network contact: the dialog names the
+		// destination origin and the closed tool allowlist.
+		const origin = new URL(target).origin;
+		let decision: ConsentDecision;
+		try {
+			decision = await this.#consent.request({
+				kind: 'mcp_discovery',
+				title: `Discover MCP server at ${origin}?`,
+				detail: `This contacts ${origin} with JSON-RPC initialize + tools/list. Only ${MCP_ALLOWED_TOOLS.join(', ')} are allowed; no raw row data is requested.`,
+				target: origin,
+				arguments: { endpoint: target, allowed_tools: [...MCP_ALLOWED_TOOLS] }
+			});
+		} catch (error) {
+			this.mcpNote = `Fail-closed: ${error instanceof Error ? error.message : String(error)}`;
+			return;
+		}
+		if (decision === 'denied') {
+			this.mcpNote = `Fail-closed: MCP discovery denied for ${origin}.`;
+			this.#refreshMetrics();
+			return;
+		}
+
+		// Destination-scoped: keyed by the exact endpoint, stored only after consent.
+		if (token?.trim()) this.#credentials.set(target, token.trim());
 		this.mcpNote = 'Discovering tools…';
+		const before = this.#mcp.requests;
 		try {
 			const server = await this.#mcp.discover(target);
+			this.#recordMcpCalls(before);
 			this.mcpServers = [...this.mcpServers.filter((entry) => entry.url !== server.url), server];
 			this.mcpResult = null;
 			const count = server.tools.length;
-			this.mcpNote = `MCP ${server.name ?? target}: ${count} tool${count === 1 ? '' : 's'} discovered.`;
-			// Rebuild so the model can call the newly discovered tools.
+			this.mcpNote =
+				count === 0
+					? `MCP ${server.name ?? origin} connected, but it exposes neither ${MCP_ALLOWED_TOOLS.join(' nor ')}.`
+					: `MCP ${server.name ?? target}: ${count} metadata tool${count === 1 ? '' : 's'} discovered.`;
+			// Rebuild so the model can call the newly discovered read tools.
 			if (!this.running) await this.#rebuildRuntime();
 		} catch (error) {
+			this.#recordMcpCalls(before);
 			this.mcpNote = `Fail-closed: ${error instanceof Error ? error.message : String(error)}`;
 		} finally {
 			this.#refreshMetrics();
@@ -715,9 +769,9 @@ export class PlaygroundSession {
 	}
 
 	/**
-	 * Executes one MCP tool after validating its schema and asking the visitor.
-	 * The consent dialog shows the destination and the exact arguments; a
-	 * denied call never reaches the network.
+	 * Executes one MCP read tool after validating its schema and asking the
+	 * visitor. The consent dialog shows the destination and the exact arguments;
+	 * a denied call never reaches the network.
 	 */
 	async callMcpTool(serverUrl: string, toolName: string, args: unknown): Promise<void> {
 		await this.executeMcpTool(serverUrl, toolName, args);
@@ -735,27 +789,160 @@ export class PlaygroundSession {
 			return result;
 		};
 		if (!server || !tool) return refuse('server or tool is no longer available');
+		// Closed allowlist, checked before consent and before the request.
+		if (!(MCP_ALLOWED_TOOLS as readonly string[]).includes(toolName)) {
+			return refuse(`tool "${toolName}" is outside the metadata allowlist`);
+		}
 		const problems = validateAgainst(tool.inputSchema, args);
 		if (problems.length > 0) return refuse(`arguments rejected: ${problems.join('; ')}`);
 		if (!this.#consent) return refuse('consent gate unavailable');
-		const decision = await this.#consent.request({
-			kind: 'mcp_tool_call',
-			title: `Call MCP tool "${tool.name}"?`,
-			detail:
-				'This sends the arguments below to the third-party MCP server. The response is returned to this tab; no credentials or sly_data are attached.',
-			target: server.url,
-			arguments: args
-		});
+		let decision: ConsentDecision;
+		try {
+			decision = await this.#consent.request({
+				kind: 'mcp_tool_call',
+				title: `Call MCP tool "${tool.name}"?`,
+				detail:
+					'This sends the arguments below to the third-party MCP server at this exact endpoint. A token stored for that destination is attached only to this request; no peer or LLM payload and no sly_data are attached.',
+				target: server.url,
+				arguments: args
+			});
+		} catch (error) {
+			return refuse(error instanceof Error ? error.message : String(error));
+		}
 		if (decision === 'denied') return refuse('visitor declined');
 		this.mcpNote = `Calling ${tool.name}…`;
+		const before = this.#mcp.requests;
 		const result = await this.#mcp.call(server, tool.name, args);
+		this.#recordMcpCalls(before);
 		this.mcpResult = { server: server.url, tool: tool.name, ...result };
-		this.mcpNote =
-			result.outcome === 'answered'
-				? `MCP ${tool.name}: ${result.isError ? 'tool reported an error' : 'answered'}.`
-				: `Fail-closed: ${result.detail ?? result.outcome}.`;
+		if (result.outcome === 'unknown_outcome') {
+			// A dispatched call that timed out may have run: never report success.
+			this.#telemetry?.record('operation_outcome_status', 'unknown_outcome');
+		}
+		if (result.outcome === 'answered' && !result.isError && result.text) {
+			if (tool.name === 'introspect_catalog') this.#adoptMcpCatalog(result.text);
+			if (tool.name === 'explain_plan') {
+				const parsed = parseExplainPayload(result.text);
+				if ('error' in parsed) this.mcpNote = `Fail-closed: ${parsed.error}`;
+				else {
+					this.mcpPlan = parsed.plan;
+					this.mcpNote = 'MCP explain_plan returned plan metadata.';
+				}
+			}
+		}
+		if (result.outcome !== 'answered') this.mcpNote = `Fail-closed: ${result.detail ?? result.outcome}.`;
+		else if (result.isError) this.mcpNote = `MCP ${tool.name}: tool reported an error.`;
 		this.#refreshMetrics();
 		return result;
+	}
+
+	/** introspect_catalog is metadata-only, so the result is safe to adopt. */
+	#adoptMcpCatalog(text: string): void {
+		const parsed = parseIntrospectPayload(text);
+		if ('error' in parsed) {
+			this.mcpNote = `Fail-closed: ${parsed.error}`;
+			return;
+		}
+		this.mcpCatalog = parsed.databases;
+		const catalog = flattenCatalog(parsed.databases);
+		if (catalog.tables.length === 0) {
+			this.mcpNote = 'Fail-closed: introspect_catalog returned no usable tables.';
+			return;
+		}
+		this.catalogStore.adopt(catalog);
+		this.queries.reset(exampleQuery('custom', this.catalog));
+		this.mcpNote = `MCP catalog adopted: ${parsed.databases.length} database(s), ${catalog.tables.length} table(s).`;
+	}
+
+	/** Opens the write/destructive confirmation with the exact DDL and origin. */
+	requestMcpApply(): void {
+		const ddl = (this.result?.summary.export_sql ?? this.result?.plan.exportSql ?? '').trim();
+		if (!ddl) {
+			this.mcpNote = 'Compute a plan first; there is no DDL to apply.';
+			return;
+		}
+		const server = this.mcpServers.find((entry) =>
+			entry.tools.some((tool) => tool.name === 'explain_plan')
+		);
+		if (!server) {
+			this.mcpNote = 'Connect an MCP server that exposes explain_plan before applying.';
+			return;
+		}
+		this.mcpApply = {
+			server: server.url,
+			origin: new URL(server.url).origin,
+			ddl,
+			classification: classifyStatement(ddl)
+		};
+		// Start the consent-wait clock for the write/destructive decision.
+		this.#mcpOpenedAt = performance.now();
+	}
+
+	async confirmMcpApply(mode: 'dry-run' | 'write'): Promise<void> {
+		const request = this.mcpApply;
+		if (!request) return;
+		this.mcpApply = null;
+		this.#recordConsent('write_local_site_action', request.server, 'granted');
+		if (mode === 'dry-run') {
+			// Read-only: explain_plan returns metadata and executes nothing.
+			await this.executeMcpTool(request.server, 'explain_plan', { sql: request.ddl, dry_run: true });
+			return;
+		}
+		if (request.classification === 'read') {
+			this.mcpNote = 'This statement is a read; use DRY-RUN EXPLAIN instead.';
+			return;
+		}
+		this.#blockWrite(request);
+	}
+
+	cancelMcpApply(): void {
+		const request = this.mcpApply;
+		this.mcpApply = null;
+		if (request) this.#recordConsent('write_local_site_action', request.server, 'denied');
+		if (request && request.classification !== 'read') this.#blockWrite(request);
+	}
+
+	/**
+	 * The metadata-only bridge has no allowlisted write tool, so a confirmed
+	 * write is counted and refused: nothing is dispatched and no retry exists.
+	 */
+	#blockWrite(request: ApplyRequest): void {
+		this.#destructiveBlocked++;
+		this.#telemetry?.record('destructive_statements_blocked_count', this.#destructiveBlocked);
+		this.mcpNote = `Fail-closed: ${request.classification} statement blocked. The metadata-only bridge exposes no write tool; nothing was executed and no retry was attempted.`;
+		this.#refreshMetrics();
+	}
+
+	#recordMcpCalls(before: number): void {
+		const made = this.#mcp.requests - before;
+		if (made <= 0) return;
+		this.#mcpCalls += made;
+		this.#telemetry?.record('mcp_calls_count', this.#mcpCalls);
+	}
+
+	/** Client-side export: no server round trip and no credential read. */
+	exportFiles(): ExportFile[] | null {
+		if (!this.result) return null;
+		const bundle = buildExportBundle({
+			plan: this.result.plan,
+			projection: this.result.projection,
+			summary: this.result.summary,
+			dialect: 'postgres',
+			model: {
+				mode: this.result.mode,
+				model: this.resolvedModel,
+				router: this.inferenceTarget
+			},
+			audit: {
+				consent_decisions: this.consentLog,
+				mcp_calls_count: this.#mcpCalls,
+				destructive_statements_blocked_count: this.#destructiveBlocked,
+				operation_outcome_status: this.metric('operation_outcome_status') ?? null,
+				resolved_model: this.resolvedModel,
+				lifecycle: this.stages
+			}
+		});
+		return bundleFiles(bundle);
 	}
 
 	denyMcpDiscovery(rawUrl: string): void {

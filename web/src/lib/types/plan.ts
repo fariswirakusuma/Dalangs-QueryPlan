@@ -122,6 +122,8 @@ export interface BatchRequest {
 export interface BatchStatementResult {
 	index: number;
 	kind: string;
+	/** Classified by Go Wasm; absent only for an unsupported statement. */
+	effect_classification?: 'read' | 'write' | 'destructive';
 	cost_before?: number;
 	cost_after?: number;
 	affected_objects?: string[];
@@ -140,7 +142,15 @@ export interface PlanSummary {
 	bottleneck?: string;
 	cross_database?: boolean;
 	recommended_ddl?: string[];
+	/** Present only for a destructive statement (drop/truncate/unbounded DML). */
+	risk?: string;
 	note?: string;
+}
+
+/** A database declared by an imported script but beyond the 16-mount cap. */
+export interface DiscoveredDatabase {
+	name: string;
+	dialect?: string;
 }
 
 export interface BatchLimits {
@@ -164,4 +174,5 @@ export interface BatchResult {
 	limits: BatchLimits;
 	committed: boolean;
 	catalog?: BatchDatabase[];
+	discovered_databases?: DiscoveredDatabase[];
 }

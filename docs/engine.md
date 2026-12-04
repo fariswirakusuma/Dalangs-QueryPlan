@@ -43,14 +43,14 @@ Response: `{ "id": string, "result": object, "error": string, "meta": object }`
 | `parseCatalog` | `format` (`sql`/`csv`), optional `table`, `content` | A flat `Catalog` of tables | The editor's DDL/CSV import; `catalog.MaxInputBytes` caps the payload at 512 KiB |
 | `compileSql` | `sql`, `catalog` | A numeric `PlanSpec` (no SQL text, no AST) | The editor and `run_cost_model` |
 | `computePlan` | `catalog`, `query` (a `PlanSpec` or SQL string) or `sql`, optional `candidates` | Before/after plans, delta, recommended index, DDL export, plan trees, candidates | The editor and `run_cost_model` |
-| `analyzeBatch` | A batch request (see below) | Per-statement results plus top-k summaries | The batch control via `web/src/lib/agents/batchClient.ts`; the ABI is published by `web/static/schemas/batch-request.schema.json` |
+| `analyzeBatch` | A batch request (see below) | Per-statement results plus top-k summaries | The **Run Stateful Batch (N statements)** control via `web/src/lib/agents/batchClient.ts`; the ABI is published by `web/static/schemas/batch-request.schema.json` |
 
 The first three methods share the default `512 KiB` envelope cap. `analyzeBatch`
 is allowed up to `8 MiB`, because a 5 MiB SQL budget plus the session catalog
 travels in one request. Any other method above 512 KiB fails before unmarshalling.
 
 Two call paths exist in the shipped app: the **Compute Plan** control uses
-`compileSql` + `computePlan` for one statement, and the batch control calls
+`compileSql` + `computePlan` for one statement, and the **Run Stateful Batch (N statements)** control calls
 `analyzeBatch` through `batchClient.ts`. The batch client loads both published
 schemas before the module runs, validates the request, and rejects a result with
 more than five summaries or a serialized payload over 12 KiB instead of
@@ -86,9 +86,9 @@ The batch request is:
 ```
 
 The hierarchy is `Database -> Schema -> Table`. A database may carry a dialect
-profile (`postgres`, `mysql`, `sqlite`, `clickhouse`, `bigquery`, `snowflake`);
-the dialect is metadata for the caller and does not change the deterministic
-cost constants.
+profile (`postgres`, `mysql`, `sqlite`, `clickhouse`, `bigquery`, `snowflake`,
+`duckdb`). Every profile except `duckdb` keeps the row-oriented PostgreSQL
+defaults; `duckdb` selects the columnar constants described below.
 
 ### Name resolution
 
@@ -109,7 +109,9 @@ cost constants.
 - `SELECT` is compiled and costed against the catalog as it exists at that
   point in the batch.
 - DDL: `CREATE TABLE`, `DROP TABLE`, `CREATE INDEX`, `DROP INDEX`,
-  `CREATE SCHEMA`, `DROP SCHEMA`, `ALTER TABLE ... ADD COLUMN`.
+  `CREATE SCHEMA`, `DROP SCHEMA`, `ALTER TABLE ... ADD COLUMN`/`DROP COLUMN`,
+  `TRUNCATE`, and the database-import statements listed under *DDL import
+  surface*.
 - DML: `INSERT` adds the number of top-level `VALUES` tuples to the table's row
   estimate. `UPDATE` and `DELETE` validate and report the target object but do
   not estimate a row delta or a `WHERE` selectivity yet.
@@ -120,12 +122,76 @@ cost constants.
   uncommitted batch is discarded, so analysis never mutates the visitor's
   catalog store.
 
-### Cross-database joins
+### DuckDB profile
 
-A query block that reads tables from more than one database is multiplied by
-`1.5` per extra database. The factor is applied to the before and after totals
-and to both plan trees. The affected `PlanSummary` sets `cross_database: true`
-and carries a note naming the databases and the factor.
+`dialect: "duckdb"` is the one profile whose cost constants differ. Federation
+is metadata-only and deterministic: the module never opens a database file, and
+the profile is set from the request or from an `ATTACH ... (TYPE DUCKDB)`
+statement.
+
+- **Columnar projection width.** A sequential scan reads only the columns the
+  block projects, filters, groups, aggregates, windows, or joins on. Pages are
+  scaled by `referenced_columns / table_columns` (`cost.ColumnarPages`); a row
+  store still reads the full row width.
+- **Zonemap pruning.** A predicate on a declared partition/zonemap key prunes
+  the pages read to the surviving zones and adds
+  `partition_pruning:<table>` to the statement features. Rows keep the normal
+  filter selectivity; only the page count changes. The DuckDB tests exercise
+  this path with a declared zonemap key.
+- **Vectorized hash join and spill.** A hash join keeps its build side in a
+  64 MiB vector budget (64 bytes per build row). Above the budget the join
+  pays the `1.25` spill multiplier (`cost.JoinDialect`). A nested loop is
+  unaffected because it already streams its inner side.
+- **Cross-database `ATTACH`.** A query block that spans databases already pays
+  `1.5` per extra database. When any participating database is DuckDB, the
+  block pays another `1.25` for a failed `ATTACH` pushdown and the summary note
+  names it (`cost.DuckDBAttachPenalty`).
+- **No what-if replay.** Projection width and vectorized spill are not
+  reproducible by `cost.Compute`, so a DuckDB block reports
+  `cost_after == cost_before` instead of an unverified projection. The
+  statement carries `dialect:duckdb` in its features.
+
+### DDL import surface
+
+`analyzeBatch` mounts catalog objects from SQL; the path in `ATTACH` is
+metadata and is never read.
+
+| Statement | Effect on the session catalog |
+| --- | --- |
+| `ATTACH '...' AS <name> [(TYPE <dialect>)]` | Mounts an empty database. The dialect defaults to `duckdb`; `TYPE` accepts the profiles above. The file path is ignored. |
+| `USE <database>` | Sets the default database. A declared-but-not-mounted database fails with `declared but not mounted`. |
+| `CREATE DATABASE <name>` | Mounts an empty database using the session's dialect. |
+| `CREATE SCHEMA <name>` | Adds an empty schema (bounded by 32 per database). |
+| `CREATE TABLE`, `DROP TABLE`, `CREATE`/`DROP INDEX`, `ALTER TABLE ... ADD COLUMN` | The table-level DDL listed under *Stateful, ordered, ephemeral*. |
+
+The request may carry at most 16 databases. A DDL import mounts each new
+database while the catalog has room (16 total); every declaration beyond that
+is returned in `discovered_databases[]` as `{name, dialect}` instead of failing
+the import. A `SELECT` that references an unmounted database fails, and the UI
+offers a selective mount from the discovered list. The response field is
+omitted when nothing was discovered.
+
+### Effect classification
+
+Every supported statement result carries `effect_classification`, computed in
+Go Wasm from the statement text (`classifyEffect`). Nothing is executed on a
+real database; the classification describes the statement, and every DDL/DML
+statement is simulated on the ephemeral catalog.
+
+| Class | Rules |
+| --- | --- |
+| `read` | `SELECT` / `WITH` |
+| `write` | `INSERT`; `UPDATE`/`DELETE` with a `WHERE`; `CREATE`/`ALTER ... ADD COLUMN`; `ATTACH`, `USE`, `CREATE DATABASE`, `CREATE SCHEMA` |
+| `destructive` | `DROP ...`, `TRUNCATE`, `UPDATE`/`DELETE` without `WHERE`, `ALTER TABLE ... DROP COLUMN` |
+
+A destructive statement also produces a `PlanSummary` with `cost: 0`,
+`rows: 0`, `plan: "<OP> (simulated on the ephemeral catalog)"`, and a
+non-empty `risk` note (for example `destructive: full table lock +
+irreversible row deletion`). Because its cost is zero, a destructive summary
+competes with costlier selects for the top-5 slots; the per-statement
+`effect_classification` is still returned regardless. The batch analysis only
+simulates it; the MCP apply path additionally requires the confirmation modal
+and the metadata-only bridge refuses to dispatch a write.
 
 ## Hard limits
 
@@ -137,7 +203,8 @@ rejected before it allocates inside the tab.
 | SQL text per batch | 5 MiB (5,242,880 bytes) | `E_LIMIT_SQL_BYTES` |
 | Statements per batch | 500 | `E_LIMIT_STATEMENTS` |
 | Nesting depth | 16 | `E_LIMIT_NESTING` |
-| Databases per batch | 16 | `E_LIMIT_DATABASES` |
+| Databases in the request | 16 | `E_LIMIT_DATABASES` |
+| DDL import declarations beyond 16 mounted | — | Reported in `discovered_databases[]`, not fatal |
 | Schemas per database | 32 | `E_LIMIT_SCHEMAS` |
 | Tables per schema | 250 | `E_LIMIT_TABLES` |
 | Relations per query block | 32 | `E_LIMIT_JOINS` |
@@ -160,15 +227,16 @@ it. The published schema is `web/static/schemas/plan-summary.schema.json`.
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `statement` | integer | Zero-based index in the request |
-| `kind` | string | Statement kind (`select` for a costed query) |
-| `tables` | string[] | The `FROM` table followed by join tables |
-| `plan` | string | Compact operator tree, e.g. `HashJoin(SeqScan(orders), IndexScan(customers))` |
+| `kind` | string | Statement kind (`select` for a costed query; `ddl`/`insert`/`update`/`delete` for a destructive summary) |
+| `tables` | string[] | The `FROM` table followed by join tables, or the affected target of a destructive statement |
+| `plan` | string | Compact operator tree, e.g. `HashJoin(SeqScan(orders), IndexScan(customers))`; a destructive summary reads `<OP> (simulated on the ephemeral catalog)` |
 | `cost` | number | Baseline total cost |
 | `rows` | number | Baseline root row estimate |
 | `bottleneck` | string, optional | Highest self-cost node, with index name when present |
 | `cross_database` | boolean, optional | Set when the block spans databases |
 | `recommended_ddl` | string[], optional | Up to two `CREATE INDEX` lines |
 | `note` | string, optional | Human-readable caveat, such as the cross-database penalty |
+| `risk` | string, optional | Destructive-statement warning; set only when the statement is classified `destructive` |
 
 Pruning is deterministic:
 
@@ -180,9 +248,10 @@ Pruning is deterministic:
    would, skip that item.
 
 The response also carries `statements` (per-slot `index`, `kind`,
-`cost_before`, `cost_after`, `affected_objects`, `bottleneck`, `error`),
-`plan_summary_bytes`, `cross_database_joins`, `limits`, `committed`, and — only
-when committed — `catalog`.
+`effect_classification`, `cost_before`, `cost_after`, `affected_objects`,
+`bottleneck`, `features`, `error`), `plan_summary_bytes`,
+`cross_database_joins`, `discovered_databases` (optional),
+`limits`, `committed`, and — only when committed — `catalog`.
 
 ## Planner coverage
 

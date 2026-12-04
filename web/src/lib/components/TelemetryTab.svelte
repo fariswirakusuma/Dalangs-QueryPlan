@@ -36,6 +36,10 @@
 			delegationDepth: session.metric('delegation_depth')
 		})
 	);
+
+	// The 7 checks do not include MCP, so the fact is shown beside them instead
+	// of promoting an unrelated check to pass. Unknown until a decision exists.
+	const mcpConsent = $derived(session.consentLog.find((entry) => entry.kind.startsWith('mcp_')));
 </script>
 
 <Panel
@@ -94,6 +98,12 @@
 			{/each}
 		</tbody>
 	</table>
+	{#if mcpConsent}
+		<p class="facts-line">
+			MCP consent <code>{mcpConsent.kind}</code> · <code>{mcpConsent.decision}</code> for
+			<span class="target">{mcpConsent.target}</span>
+		</p>
+	{/if}
 </Panel>
 
 <div class="audit">

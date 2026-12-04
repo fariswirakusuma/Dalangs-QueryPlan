@@ -1,0 +1,116 @@
+import { describe, expect, it } from 'vitest';
+import type { PlanResult } from '#lib/types/plan';
+import { buildExportBundle, bundleFiles } from './bundle';
+
+const plan: PlanResult = {
+	before: {
+		root: { op: 'SeqScan', relation: 'orders', rows: 1_000, pages: 100, cost: 1_000 },
+		total: 1_000
+	},
+	after: {
+		root: { op: 'IndexScan', relation: 'orders', index: 'idx_orders_customer', rows: 10, pages: 5, cost: 50 },
+		total: 50
+	},
+	deltaPercent: 95,
+	recommended: [{ name: 'idx_orders_customer', table: 'orders', columns: ['customer_id'] }],
+	exportSql: 'CREATE INDEX idx_orders_customer ON orders (customer_id);',
+	spec: { table: 'orders' }
+};
+
+const projection = {
+	delta_percent: 95,
+	candidates_evaluated: [
+		{
+			ddl: 'CREATE INDEX idx_orders_customer ON orders (customer_id)',
+			status: 'Accepted',
+			index: { name: 'idx_orders_customer', table: 'orders', columns: ['customer_id'] }
+		},
+		{
+			ddl: 'CREATE INDEX idx_orders_created ON orders (created_at)',
+			status: 'Rejected',
+			reason: 'Minimal read gain',
+			index: { name: 'idx_orders_created', table: 'orders', columns: ['created_at'] }
+		}
+	]
+};
+
+describe('buildExportBundle', () => {
+	it('emits up/down SQL for accepted candidates only, in rollback order', () => {
+		const bundle = buildExportBundle({
+			plan,
+			projection,
+			summary: { plan_summary: 'SeqScan → IndexScan' },
+			model: { mode: 'deterministic', router: 'none' },
+			dialect: 'postgres',
+			generatedAt: '2026-01-01T00:00:00.000Z'
+		});
+		expect(bundle['migration_up.sql']).toContain('CREATE INDEX idx_orders_customer ON orders (customer_id);');
+		expect(bundle['migration_up.sql']).not.toContain('idx_orders_created');
+		expect(bundle['migration_down.sql']).toContain('DROP INDEX IF EXISTS idx_orders_customer;');
+	});
+
+	it('builds a receipt with the required keys and no credentials', () => {
+		const bundle = buildExportBundle({
+			plan,
+			projection,
+			summary: { plan_summary: 'SeqScan → IndexScan' },
+			model: { mode: 'mixed', model: 'openai/gpt-4o-mini', router: 'router' },
+			dialect: 'postgres',
+			generatedAt: '2026-01-01T00:00:00.000Z',
+			audit: {
+				consent_decision: 'granted',
+				api_key: 'sk-live-must-not-export',
+				nested: { token: 'mcp-token' },
+				note: 'sk-live-in-a-value'
+			}
+		});
+		const receipt = JSON.parse(bundle['audit_receipt.json']) as Record<string, any>;
+		expect(receipt).toMatchObject({
+			bundle_version: '1.0',
+			profile: 'Worldwide Agentic Web MVP 0.3',
+			generated_at: '2026-01-01T00:00:00.000Z',
+			dialect: 'postgres',
+			plan_summary: 'SeqScan → IndexScan',
+			plan: { before_cost: 1_000, after_cost: 50, delta_percent: 95 },
+			migration: { up: 'migration_up.sql', down: 'migration_down.sql' },
+			model: { mode: 'mixed', model: 'openai/gpt-4o-mini', router: 'router' },
+			credentials_included: false
+		});
+		expect(receipt.candidates.accepted).toHaveLength(1);
+		expect(receipt.candidates.rejected[0]).toMatchObject({ name: 'idx_orders_created', reason: 'Minimal read gain' });
+		expect(receipt.audit_trail).toEqual({ consent_decision: 'granted', nested: {}, note: '[redacted]' });
+		expect(bundle['audit_receipt.json']).not.toContain('sk-live');
+		expect(bundle['audit_receipt.json']).not.toContain('mcp-token');
+	});
+
+	it('uses the dialect-specific rollback and falls back to generated DDL', () => {
+		const bundle = buildExportBundle({
+			plan,
+			model: { mode: 'deterministic' },
+			dialect: 'mysql',
+			generatedAt: '2026-01-01T00:00:00.000Z'
+		});
+		expect(bundle['migration_up.sql']).toContain('CREATE INDEX idx_orders_customer ON orders (customer_id);');
+		expect(bundle['migration_down.sql']).toContain('DROP INDEX idx_orders_customer ON orders;');
+	});
+
+	it('scrubs a token hidden in an audit URL query', () => {
+		const bundle = buildExportBundle({
+			plan,
+			model: { mode: 'deterministic' },
+			generatedAt: '2026-01-01T00:00:00.000Z',
+			audit: { endpoints: ['https://mcp.test/mcp?token=mcp-secret-in-query'] }
+		});
+		expect(bundle['audit_receipt.json']).not.toContain('mcp-secret-in-query');
+		expect(bundle['audit_receipt.json']).toContain('redacted');
+	});
+
+	it('returns the three named files in download order', () => {
+		const files = bundleFiles(buildExportBundle({ plan, generatedAt: '2026-01-01T00:00:00.000Z' }));
+		expect(files.map((file) => file.name)).toEqual([
+			'migration_up.sql',
+			'migration_down.sql',
+			'audit_receipt.json'
+		]);
+	});
+});

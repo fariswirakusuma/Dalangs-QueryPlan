@@ -1,29 +1,34 @@
 <script lang="ts">
-	// Quick launch: one button per published preset, jumping to the workbench.
+	// Quick launch: one pill per published preset. A federated preset shows its
+	// real database/schema/table counts from the batch-shape metadata.
 	import type { Preset } from '#lib/types/catalog';
+	import { presetFacts, type FederatedPreset } from '#lib/catalog/presets';
 	import Panel from './Panel.svelte';
 
 	let { presets, onLaunchPreset }: { presets: Preset[]; onLaunchPreset: (name: string) => void } = $props();
 
-	const presetCopy: Record<string, { blurb: string; meta: string }> = {
-		ecommerce: { blurb: '5M orders · multi-table JOIN & filter latency', meta: '4 tables' },
-		airlines: { blurb: 'Flights + bookings · date ranges & aggregations', meta: '3 tables' },
-		campus: { blurb: 'Students + courses · nested loops & index projection', meta: '3 tables' },
-		warehouse: { blurb: 'star schema · 99M-row facts & deep joins', meta: '67 tables' }
+	const presetCopy: Record<string, string> = {
+		ecommerce: '5M orders · multi-table JOIN & filter latency',
+		airlines: 'Flights + bookings · date ranges & aggregations',
+		campus: 'Students + courses · nested loops & index projection',
+		warehouse: '3-DB federation · Postgres OLTP + DuckDB warehouse + Parquet lake'
 	};
 </script>
 
-<Panel as="article" title="Quick launch" tag="preset → query workspace">
+<Panel as="article" title="Quick launch" tag="load catalog preset -> workbench">
 	<div class="preset-buttons">
 		{#each presets as preset (preset.name)}
-			{@const copy = presetCopy[preset.name] ?? {
-				blurb: `${preset.tables.length} tables`,
-				meta: `${preset.tables.length} tables`
-			}}
+			{@const facts = presetFacts(preset as FederatedPreset)}
 			<button class="preset" onclick={() => onLaunchPreset(preset.name)}>
-				<span class="preset-name">{preset.display_name ?? preset.name}</span>
-				<span class="preset-blurb">{copy.blurb}</span>
-				<span class="preset-meta">{copy.meta} · Click to load →</span>
+				<span class="preset-top">
+					<span class="preset-name">{preset.display_name ?? preset.name}</span>
+					<span class="badge">[{facts.badge}]</span>
+				</span>
+				<span class="preset-blurb">
+					{presetCopy[preset.name] ?? `${facts.tableCount} tables · ${facts.databaseNames.join(', ')}`}
+				</span>
+				<span class="preset-facts">{facts.summary}</span>
+				<span class="preset-cta">load catalog preset -&gt; workbench</span>
 			</button>
 		{/each}
 	</div>
@@ -31,16 +36,15 @@
 
 <style>
 	.preset-buttons {
-		display: flex;
+		display: grid;
+		grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));
 		gap: 0.5rem;
-		flex-wrap: wrap;
 	}
 	.preset {
 		display: grid;
-		gap: 0.15rem;
+		gap: 0.2rem;
 		text-align: left;
 		padding: 0.6rem 0.8rem;
-		min-width: 12rem;
 		transition:
 			border-color 120ms ease,
 			box-shadow 120ms ease;
@@ -49,18 +53,43 @@
 		border-color: #0d9488;
 		box-shadow: var(--shadow-panel);
 	}
+	.preset-top {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: baseline;
+		justify-content: space-between;
+		gap: 0.35rem;
+	}
 	.preset-name {
 		font-weight: 600;
 		font-size: 13px;
+	}
+	.badge {
+		color: #0f766e;
+		font-family: var(--mono);
+		font-size: 9.5px;
+		letter-spacing: 0.03em;
+		white-space: nowrap;
 	}
 	.preset-blurb {
 		color: var(--text-muted);
 		font-size: 11.5px;
 		line-height: 1.3;
 	}
-	.preset-meta {
-		color: var(--text-muted);
+	.preset-facts {
+		color: var(--text-primary);
 		font-family: var(--mono);
 		font-size: 10.5px;
+		overflow-wrap: anywhere;
+	}
+	.preset-cta {
+		color: var(--text-muted);
+		font-family: var(--mono);
+		font-size: 10px;
+	}
+	@media (max-width: 768px) {
+		.preset {
+			min-height: 44px;
+		}
 	}
 </style>

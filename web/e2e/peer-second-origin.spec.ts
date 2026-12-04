@@ -23,7 +23,7 @@ test('loads a peer from a second origin, runs its graph, and never sends the key
 	// Profile 0.3 form: the final path component is the network name and the
 	// runtime derives http://localhost:3031/agent-manifest.json from the base.
 	await page.locator('#peer-url').fill('http://localhost:3031/dba_policy');
-	await page.getByRole('button', { name: 'Ask Peer Network' }).click();
+	await page.getByRole('button', { name: 'Consult Peer Agent' }).click();
 
 	const consent = page.getByRole('alertdialog');
 	await expect(consent).toBeVisible();

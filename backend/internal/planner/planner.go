@@ -386,6 +386,14 @@ func (e *env) evalBlock(stmt *sqlparse.SelectStmt, depth int, outer func(sqlpars
 		// would not reproduce this total; keep the plan authoritative.
 		projectable = false
 	}
+	for _, s := range sources {
+		if s.table.Dialect == cost.DialectDuckDB {
+			// Projection width and vectorized spill are not in cost.Compute's
+			// replay, so do not let the what-if path overwrite this plan.
+			projectable = false
+			e.addFeature("dialect:duckdb")
+		}
+	}
 
 	b := &block{
 		node: node, rows: node.Rows, spec: outSpec,

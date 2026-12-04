@@ -64,7 +64,7 @@
 	async function askPeer() {
 		peerHint = '';
 		if (!canAsk) {
-			peerHint = 'Enter a peer network URL first, then click Ask Peer Network.';
+			peerHint = 'Enter a peer network URL first, then click Consult Peer Agent.';
 			document.getElementById('peer-url')?.focus();
 			return;
 		}
@@ -97,7 +97,7 @@
 	<button class="chip-add" type="button" onclick={onSaveQuery}>+ Save query</button>
 </div>
 
-<label for="sql">SQL -> PLAN SUMMARY (compiled in Go Wasm)</label>
+<label for="sql">SQL -> PLAN SUMMARY (COMPILED IN GO WASM WORKER)</label>
 <textarea
 	id="sql"
 	value={value}
@@ -120,13 +120,13 @@
 		Run Agentic Reasoning
 	</button>
 	<button class="btn-batch" onclick={onBatch} disabled={running}>
-		Analyze Batch ({statementCount} statement{statementCount === 1 ? '' : 's'})
+		Run Stateful Batch ({statementCount} statement{statementCount === 1 ? '' : 's'})
 	</button>
 	{#if running}
 		<button class="btn-stop" onclick={onCancel}>Stop Run</button>
 	{/if}
 	<button class="btn-peer" onclick={askPeer} disabled={running || peerBusy}>
-		{peerBusy ? 'Asking Peer…' : 'Ask Peer Network'}
+		{peerBusy ? 'Consulting Peer…' : 'Consult Peer Agent'}
 	</button>
 	<span class="shortcut-hint">Ctrl + Enter runs Compute Plan</span>
 </div>

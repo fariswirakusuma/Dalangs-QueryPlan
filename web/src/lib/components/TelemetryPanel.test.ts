@@ -23,4 +23,18 @@ describe('TelemetryPanel', () => {
 		expect(body).not.toContain('LLM TTFT');
 		expect(body).toContain('title="agent_loop_total_ms">n/a</span>');
 	});
+
+	it('shows n/a for unmeasured MCP counts and 0 only when emitted', () => {
+		const empty = render(TelemetryPanel, { props: { rows: [] } });
+		expect(empty.body).toMatch(/MCP calls<\/dt><dd class="num[^"]*">n\/a<\/dd>/);
+		expect(empty.body).toMatch(/Destructive blocked<\/dt><dd class="num[^"]*">n\/a<\/dd>/);
+
+		const measured = render(TelemetryPanel, {
+			props: {
+				rows: [row('mcp_calls_count', 0), row('destructive_statements_blocked_count', 0)]
+			}
+		});
+		expect(measured.body).toMatch(/MCP calls<\/dt><dd class="num[^"]*">0<\/dd>/);
+		expect(measured.body).toMatch(/Destructive blocked<\/dt><dd class="num[^"]*">0<\/dd>/);
+	});
 });

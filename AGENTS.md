@@ -18,6 +18,13 @@ This document is the primary working contract for all AI coding agents (includin
      - **Agent Loop & Trust Boundary Metrics:** `agent_loop_total_ms`, `llm_ttft_ms`, `llm_stream_duration_ms`, `delegation_depth`, `total_agent_invocations`, `tool_call_count`, `tool_validation_duration_ms`, `user_consent_wait_ms`, `consent_decision`, `sly_data_filtered_fields_count`, and `operation_outcome_status`.
 3. **Browser Multi-Agent Graph:**
    - At least three internal agents inside a portable agent network (`query_orchestrator` as the *front agent*, `plan_detector` to detect execution plan bottlenecks, and `index_projector` to project catalog/index optimizations), plus cross-origin *peer agent network* support to demonstrate cross-site composition and `sly_data` isolation.
+4. **MCP Database Connector (metadata-only bridge):**
+   - Consent-gated JSON-RPC client to a local or remote MCP server, limited to `introspect_catalog` and `explain_plan`. Discovery and every call need explicit user consent; credentials are destination-scoped in `sly_data` and never reach the LLM router or a peer.
+   - Read-only by default. `Apply via MCP (Requires Confirmation)` shows the exact DDL and the destination origin, defaults to `DRY-RUN EXPLAIN`, and reports `unknown_outcome` when a timeout or disconnect follows the start of execution. No automatic retry.
+5. **Safe Migration & Audit Export Bundle:**
+   - Client-side download of `migration_up.sql`, `migration_down.sql`, and `audit_receipt.json` (PlanSummary, before/after cost, model/router metadata, MVP audit trail). No server round trip and no credentials inside.
+6. **Destructive Statement Classification:**
+   - Every statement is classified `read` / `write` / `destructive` in Go Wasm. `DROP`, `TRUNCATE`, `DELETE`/`UPDATE` without `WHERE`, and `ALTER ... DROP COLUMN` are simulated on the ephemeral catalog, never executed, and carry a risk note in their `PlanSummary`. The runtime blocks them behind an explicit confirmation modal.
 
 ---
 
@@ -122,8 +129,10 @@ backend/          Go module (go.mod lives here, not at the repo root)
 web/              SvelteKit app (Vercel Root Directory)
   src/lib/wasm    module Web Worker + monotonic-id bridge over dalangs_cost.wasm
   src/lib/agents  pre-execution validation, consent gate, sly_data, agent loop, batch client
+  src/lib/mcp     consent-gated metadata-only MCP client (introspect_catalog, explain_plan)
+  src/lib/export  migration_up/down + audit_receipt bundle generator (client-side)
   src/lib/telemetry  contract-backed metric recording + MVP check observations
-  src/lib/components  catalog/SQL editor, plan view, telemetry panel, dialogs
+  src/lib/components  catalog/SQL editor, plan view, 3-level catalog tree, telemetry panel, dialogs
   static/         served at the origin root: public contracts, presets, schemas,
                   telemetry.json, peers/dba-policy, dalangs_cost.wasm, wasm_exec.js
   vercel.json     CORS for the published contracts + security headers

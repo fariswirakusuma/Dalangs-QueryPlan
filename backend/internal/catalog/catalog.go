@@ -35,6 +35,9 @@ type Table struct {
 	// Partitions lists the partition-key columns. A predicate on one of them
 	// prunes the scan to the surviving partitions; omitted means unpartitioned.
 	Partitions []string `json:"partitions,omitempty"`
+	// Dialect is session metadata the batch sets from the owning database. It
+	// never crosses the module boundary, so it has no JSON form.
+	Dialect string `json:"-"`
 }
 
 type Catalog struct {

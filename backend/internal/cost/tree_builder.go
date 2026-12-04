@@ -20,6 +20,33 @@ func SeqScan(t catalog.Table, sel float64) Node {
 	}
 }
 
+// ColumnarPages is the page count a columnar scan reads when the query projects
+// only `referenced` of the table's columns. A row store ignores the width.
+func ColumnarPages(t catalog.Table, referenced int) float64 {
+	pages := t.Pages()
+	cols := len(t.Columns)
+	if cols == 0 || referenced <= 0 || referenced >= cols {
+		return pages
+	}
+	return math.Max(1, math.Ceil(pages*float64(referenced)/float64(cols)))
+}
+
+// SeqScanColumns is SeqScan with DuckDB's columnar projection: only the
+// referenced columns are read, so the pages (not the row estimate) shrink.
+func SeqScanColumns(t catalog.Table, sel float64, referenced int) Node {
+	rows := float64(t.Rows) * sel
+	pages := ColumnarPages(t, referenced)
+	return Node{
+		Op:            "SeqScan",
+		Relation:      t.Name,
+		Table:         t.Name,
+		Rows:          rows,
+		EstimatedRows: rows,
+		Pages:         pages,
+		Cost:          pages + float64(t.Rows)*CPUPerRow,
+	}
+}
+
 func IndexScan(t catalog.Table, idx catalog.Index, sel float64) Node {
 	height := math.Log2(math.Max(t.Pages(), 2)) + 1
 	rows := float64(t.Rows) * sel
@@ -44,6 +71,21 @@ func IndexScan(t catalog.Table, idx catalog.Index, sel float64) Node {
 // only indexes leading with that column are considered.
 func BestScan(t catalog.Table, column string, sel float64) Node {
 	best := SeqScan(t, sel)
+	for _, idx := range t.Indexes {
+		if column != "" && (len(idx.Columns) == 0 || !strings.EqualFold(idx.Columns[0], column)) {
+			continue
+		}
+		if cand := IndexScan(t, idx, sel); cand.Cost < best.Cost {
+			best = cand
+		}
+	}
+	return best
+}
+
+// BestScanColumns is BestScan for a columnar table: the fallback SeqScan reads
+// only the projected columns, while an index scan is unchanged.
+func BestScanColumns(t catalog.Table, column string, sel float64, referenced int) Node {
+	best := SeqScanColumns(t, sel, referenced)
 	for _, idx := range t.Indexes {
 		if column != "" && (len(idx.Columns) == 0 || !strings.EqualFold(idx.Columns[0], column)) {
 			continue
@@ -86,6 +128,26 @@ func Join(left, right Node, joinSelectivity float64) Node {
 }
 
 // Compute folds the scans and joins left-deep: FROM first, then each join.
+
+// JoinDialect is Join with DuckDB's vectorized hash-join memory model: when the
+// build side exceeds the vector budget the join spills and pays a penalty. It
+// only changes a HashJoin; a nested loop already streams its inner side.
+func JoinDialect(left, right Node, joinSelectivity float64, dialect string) Node {
+	node := Join(left, right, joinSelectivity)
+	if dialect != DialectDuckDB || node.Op != "HashJoin" {
+		return node
+	}
+	buildBytes := math.Min(left.Rows, right.Rows) * DuckDBBuildRowBytes
+	if buildBytes <= DuckDBVectorBudgetBytes {
+		return node
+	}
+	self := node.Cost - left.Cost - right.Cost
+	if self < 0 {
+		self = 0
+	}
+	node.Cost = left.Cost + right.Cost + self*DuckDBSpillPenalty
+	return node
+}
 
 func cloneNode(n Node) Node {
 	c := n

@@ -436,3 +436,182 @@ func TestTwelveRelationJoinStaysFastAndDeterministic(t *testing.T) {
 		t.Fatalf("join order is not deterministic:\n%s\n%s", first.TopSummaries[0].Plan, second.TopSummaries[0].Plan)
 	}
 }
+
+func duckTable(name string, rows int) catalog.Table {
+	cols := []catalog.Column{}
+	for _, col := range []string{"id", "user_id", "status", "created_at", "region", "amount", "currency", "channel"} {
+		cols = append(cols, catalog.Column{Name: col, Distinct: rows})
+	}
+	return table(name, rows, cols...)
+}
+
+func TestDuckDBProjectionWidthBeatsPostgres(t *testing.T) {
+	sql := "SELECT id, user_id FROM shop.public.events WHERE status = 'paid'"
+	pg := []Database{{Name: "shop", Dialect: "postgres", Schemas: []Schema{{Name: "public", Tables: []catalog.Table{duckTable("events", 1_000_000)}}}}}
+	duck := []Database{{Name: "shop", Dialect: "duckdb", Schemas: []Schema{{Name: "public", Tables: []catalog.Table{duckTable("events", 1_000_000)}}}}}
+
+	pgResp := run(t, Request{Databases: pg, Statements: []Statement{{SQL: sql}}})
+	duckResp := run(t, Request{Databases: duck, Statements: []Statement{{SQL: sql}}})
+	if len(pgResp.TopSummaries) != 1 || len(duckResp.TopSummaries) != 1 {
+		t.Fatalf("want one summary each: pg=%+v duck=%+v", pgResp.TopSummaries, duckResp.TopSummaries)
+	}
+	if duckResp.TopSummaries[0].Cost >= pgResp.TopSummaries[0].Cost {
+		t.Fatalf("duckdb projection width %.2f should beat postgres %.2f",
+			duckResp.TopSummaries[0].Cost, pgResp.TopSummaries[0].Cost)
+	}
+	if !hasFeaturePrefix(duckResp.Statements[0].Features, "dialect:duckdb") {
+		t.Fatalf("duckdb profile not reported: %+v", duckResp.Statements[0].Features)
+	}
+}
+
+func TestDuckDBZonemapPruningApplies(t *testing.T) {
+	sql := "SELECT id FROM shop.public.events WHERE created_at = '2024-01-01'"
+	plain := duckTable("events", 1_000_000)
+	partitioned := duckTable("events", 1_000_000)
+	partitioned.Partitions = []string{"created_at"}
+
+	base := run(t, Request{Databases: []Database{{Name: "shop", Dialect: "duckdb", Schemas: []Schema{{Name: "public", Tables: []catalog.Table{plain}}}}}, Statements: []Statement{{SQL: sql}}})
+	zones := run(t, Request{Databases: []Database{{Name: "shop", Dialect: "duckdb", Schemas: []Schema{{Name: "public", Tables: []catalog.Table{partitioned}}}}}, Statements: []Statement{{SQL: sql}}})
+	if zones.Statements[0].Error != "" {
+		t.Fatalf("zonemap query failed: %s", zones.Statements[0].Error)
+	}
+	if !hasFeaturePrefix(zones.Statements[0].Features, "partition_pruning:") {
+		t.Fatalf("zonemap pruning not applied: %+v", zones.Statements[0].Features)
+	}
+	if zones.TopSummaries[0].Cost >= base.TopSummaries[0].Cost {
+		t.Fatalf("zonemap cost %.2f should be below the unpartitioned %.2f",
+			zones.TopSummaries[0].Cost, base.TopSummaries[0].Cost)
+	}
+}
+
+func TestDuckDBCrossDatabaseAttachPenaltyExceedsSameDatabase(t *testing.T) {
+	const crossSQL = "SELECT * FROM shop.public.orders o JOIN crm.public.customers c ON c.id = o.customer_id"
+	const sameSQL = "SELECT * FROM shop.public.orders o JOIN shop.public.customers c ON c.id = o.customer_id"
+
+	duckTwo := twoDatabases()
+	duckTwo[0].Dialect, duckTwo[1].Dialect = "duckdb", "duckdb"
+	pgTwo := twoDatabases()
+	pgTwo[0].Dialect, pgTwo[1].Dialect = "postgres", "postgres"
+	duckOne := []Database{{Name: "shop", Dialect: "duckdb", Schemas: []Schema{{Name: "public",
+		Tables: append(append([]catalog.Table{}, duckTwo[0].Schemas[0].Tables...), duckTwo[1].Schemas[0].Tables...)}}}}
+
+	duckCross := run(t, Request{Databases: duckTwo, Statements: []Statement{{SQL: crossSQL}}})
+	pgCross := run(t, Request{Databases: pgTwo, Statements: []Statement{{SQL: crossSQL}}})
+	duckSame := run(t, Request{Databases: duckOne, Statements: []Statement{{SQL: sameSQL}}})
+
+	if duckCross.TopSummaries[0].Cost <= duckSame.TopSummaries[0].Cost {
+		t.Fatalf("duckdb cross-db cost %.2f should exceed same-db %.2f",
+			duckCross.TopSummaries[0].Cost, duckSame.TopSummaries[0].Cost)
+	}
+	if duckCross.TopSummaries[0].Cost <= pgCross.TopSummaries[0].Cost {
+		t.Fatalf("duckdb ATTACH penalty %.2f should exceed postgres cross-db %.2f",
+			duckCross.TopSummaries[0].Cost, pgCross.TopSummaries[0].Cost)
+	}
+	if !strings.Contains(duckCross.TopSummaries[0].Note, "ATTACH") {
+		t.Fatalf("attach note missing: %q", duckCross.TopSummaries[0].Note)
+	}
+}
+
+func TestDDLImportSurfaceMountsAttachedDatabase(t *testing.T) {
+	resp := run(t, Request{Databases: []Database{{Name: "shop", Dialect: "postgres", Schemas: []Schema{{Name: "public"}}}}, Statements: []Statement{
+		{SQL: "ATTACH 'analytics.duckdb' AS analytics (TYPE DUCKDB)"},
+		{SQL: "USE analytics"},
+		{SQL: "CREATE SCHEMA raw"},
+		{SQL: "CREATE TABLE raw.events (id INTEGER, user_id INTEGER)"},
+		{SQL: "SELECT id FROM analytics.raw.events"},
+	}})
+	for i, result := range resp.Statements {
+		if result.Error != "" {
+			t.Fatalf("statement %d failed: %s", i, result.Error)
+		}
+	}
+	if len(resp.DiscoveredDatabases) != 0 {
+		t.Fatalf("nothing should be discovered under the limit: %+v", resp.DiscoveredDatabases)
+	}
+	summary := summaryFor(t, resp, 4)
+	if len(summary.Tables) == 0 || summary.Tables[0] != "analytics.raw.events" {
+		t.Fatalf("attached table not resolved: %+v", summary.Tables)
+	}
+}
+
+func TestMoreThanSixteenDatabasesIsReportedNotFatal(t *testing.T) {
+	dbs := make([]Database, MaxDatabases)
+	for i := range dbs {
+		dbs[i] = Database{Name: fmt.Sprintf("d%d", i), Dialect: "postgres", Schemas: []Schema{{Name: "public"}}}
+	}
+	resp := run(t, Request{Databases: dbs, Statements: []Statement{
+		{SQL: "ATTACH 'extra.duckdb' AS extra_duck (TYPE DUCKDB)"},
+		{SQL: "CREATE DATABASE extra_pg"},
+		{SQL: "ATTACH 'extra.db' AS extra_lite (TYPE SQLITE)"},
+	}})
+	if len(resp.DiscoveredDatabases) != 3 {
+		t.Fatalf("want 3 discovered databases, got %+v", resp.DiscoveredDatabases)
+	}
+	if resp.DiscoveredDatabases[0].Name != "extra_duck" || resp.DiscoveredDatabases[0].Dialect != "duckdb" ||
+		resp.DiscoveredDatabases[1].Name != "extra_pg" || resp.DiscoveredDatabases[1].Dialect != "postgres" ||
+		resp.DiscoveredDatabases[2].Name != "extra_lite" || resp.DiscoveredDatabases[2].Dialect != "sqlite" {
+		t.Fatalf("unexpected discovered databases: %+v", resp.DiscoveredDatabases)
+	}
+	for i, result := range resp.Statements {
+		if result.Error != "" {
+			t.Fatalf("declaration %d failed the import: %s", i, result.Error)
+		}
+	}
+}
+
+func TestDestructiveClassification(t *testing.T) {
+	cases := []struct {
+		sql  string
+		want string
+	}{
+		{"DROP TABLE shop.public.orders", "destructive"},
+		{"DROP SCHEMA shop.public", "destructive"},
+		{"DROP INDEX idx_orders_customer ON shop.public.orders", "destructive"},
+		{"TRUNCATE TABLE shop.public.orders", "destructive"},
+		{"DELETE FROM shop.public.orders", "destructive"},
+		{"UPDATE shop.public.orders SET status = 'x'", "destructive"},
+		{"ALTER TABLE shop.public.orders DROP COLUMN status", "destructive"},
+		{"DELETE FROM shop.public.orders WHERE id = 1", "write"},
+		{"UPDATE shop.public.orders SET status = 'x' WHERE id = 1", "write"},
+		{"INSERT INTO shop.public.orders (id) VALUES (1)", "write"},
+		{"SELECT id FROM shop.public.orders", "read"},
+		{"CREATE INDEX idx_x ON shop.public.orders (id)", "write"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.want+" "+tc.sql, func(t *testing.T) {
+			resp := run(t, Request{Databases: singleShard(), Statements: []Statement{{SQL: tc.sql}}})
+			if got := resp.Statements[0].Effect; got != tc.want {
+				t.Fatalf("%q classified %q, want %q (%+v)", tc.sql, got, tc.want, resp.Statements[0])
+			}
+			if tc.want == "destructive" {
+				summary := summaryFor(t, resp, 0)
+				if summary.Risk == "" || !strings.HasPrefix(summary.Risk, "destructive:") {
+					t.Fatalf("%q has no risk note: %+v", tc.sql, summary)
+				}
+			}
+		})
+	}
+}
+
+func TestDestructiveStatementLeavesCatalogUsable(t *testing.T) {
+	resp := run(t, Request{Databases: singleShard(), Statements: []Statement{
+		{SQL: "DROP TABLE shop.public.orders"},
+		{SQL: "SELECT id FROM shop.public.customers"},
+		{SQL: "INSERT INTO shop.public.items (id) VALUES (1)"},
+	}})
+	if resp.Statements[0].Effect != "destructive" {
+		t.Fatalf("DROP TABLE classified %q", resp.Statements[0].Effect)
+	}
+	if resp.Statements[0].Error != "" {
+		t.Fatalf("simulated drop failed: %s", resp.Statements[0].Error)
+	}
+	if resp.Statements[1].Error != "" || resp.Statements[1].Effect != "read" {
+		t.Fatalf("later select did not run: %+v", resp.Statements[1])
+	}
+	if resp.Statements[2].Error != "" || resp.Statements[2].Effect != "write" {
+		t.Fatalf("later write did not run: %+v", resp.Statements[2])
+	}
+	if summary := summaryFor(t, resp, 0); summary.Risk == "" {
+		t.Fatalf("destructive risk summary missing: %+v", summary)
+	}
+}

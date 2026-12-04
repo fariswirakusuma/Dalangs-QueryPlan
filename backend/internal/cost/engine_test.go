@@ -188,3 +188,39 @@ func TestIndexNameIsValidForQualifiedTable(t *testing.T) {
 		t.Fatalf("unexpected DDL: %s", out.ExportSQL)
 	}
 }
+
+func TestColumnarPagesScaleWithReferencedWidth(t *testing.T) {
+	tbl := bigTable("events", 1_000_000, false)
+	full := SeqScan(tbl, 1)
+	narrow := SeqScanColumns(tbl, 1, 1)
+	if narrow.Pages >= full.Pages {
+		t.Fatalf("one projected column of %d should read fewer pages: full=%.0f narrow=%.0f",
+			len(tbl.Columns), full.Pages, narrow.Pages)
+	}
+	if full.Pages != ColumnarPages(tbl, len(tbl.Columns)) {
+		t.Fatal("referencing every column must keep the full page count")
+	}
+	if got := ColumnarPages(tbl, 0); got != full.Pages {
+		t.Fatalf("unknown width must not reduce pages, got %.0f", got)
+	}
+}
+
+func TestDuckDBHashJoinSpillsAboveVectorBudget(t *testing.T) {
+	large := Node{Op: "SeqScan", Rows: 2_000_000, Cost: 1000}
+	small := Node{Op: "SeqScan", Rows: 1_000, Cost: 10}
+
+	plain := Join(large, large, 0.1)
+	spilled := JoinDialect(large, large, 0.1, DialectDuckDB)
+	if spilled.Op != "HashJoin" {
+		t.Fatalf("large/large should hash join, got %s", spilled.Op)
+	}
+	if spilled.Cost <= plain.Cost {
+		t.Fatalf("spill penalty missing: duckdb=%.2f plain=%.2f", spilled.Cost, plain.Cost)
+	}
+
+	base := Join(small, small, 0.1)
+	under := JoinDialect(small, small, 0.1, DialectDuckDB)
+	if under.Cost != base.Cost {
+		t.Fatalf("a build side under the budget must not spill: %.2f vs %.2f", under.Cost, base.Cost)
+	}
+}

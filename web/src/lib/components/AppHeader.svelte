@@ -25,7 +25,7 @@
 			<span class="spec hidden lg:inline">PROFILE 0.3 · WASM + SSE</span>
 			<span
 				class="header-subtitle hidden xl:inline-block text-xs font-mono text-[#94A3B8] border-l border-[#334155] pl-3"
-				>Browser-Native Multi-Agent SQL Reasoner &amp; Cost Workbench</span
+				>Browser-Native Multi-Agent SQL Reasoner & Cost Workbench</span
 			>
 		</div>
 		<div class="flex items-center gap-3">

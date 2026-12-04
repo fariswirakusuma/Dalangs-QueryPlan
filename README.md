@@ -6,7 +6,7 @@
 
 <p align="center">
   <img src="https://img.shields.io/badge/Go-1.26-00ADD8?logo=go&logoColor=white" alt="Go 1.26" />
-  <img src="https://img.shields.io/badge/WebAssembly-js%2Fwasm%20%C2%B7%204.35%20MB-654FF0?logo=webassembly&logoColor=white" alt="Go WebAssembly" />
+  <img src="https://img.shields.io/badge/WebAssembly-js%2Fwasm%20%C2%B7%204.5%20MiB-654FF0?logo=webassembly&logoColor=white" alt="Go WebAssembly" />
   <img src="https://img.shields.io/badge/Goroutines-cooperative%20%2F%20Wasm-00ADD8" alt="Go goroutines in Wasm" />
   <img src="https://img.shields.io/badge/SvelteKit-3.4%20%C2%B7%20Svelte%205.59-FF3E00?logo=svelte&logoColor=white" alt="SvelteKit and Svelte" />
   <img src="https://img.shields.io/badge/JS%20runtime-ES%20modules%20%2B%20Worker-F7DF1E?logo=javascript&logoColor=black" alt="JavaScript runtime" />
@@ -18,7 +18,7 @@
   <a href="https://github.com/fariswirakusuma/Dalangs-QueryPlan/security/code-scanning"><img src="https://github.com/fariswirakusuma/Dalangs-QueryPlan/actions/workflows/github-code-scanning/codeql/badge.svg" alt="CodeQL" /></a>
 </p>
 
-A browser-native SQL execution plan optimizer with a deterministic Go/WebAssembly cost model and a three-agent orchestration runtime, built against the Worldwide Agentic Web MVP (Profile 0.3) specification.
+Dalangs-QueryPlan is a **Browser-Native Multi-Agent SQL Reasoner & Cost Workbench**: a SQL execution plan optimizer with a deterministic Go/WebAssembly cost model and a three-agent orchestration runtime, built against the Worldwide Agentic Web MVP (Profile 0.3) specification.
 
 The cost model runs inside the visitor's browser as a Local Site Action in a Web Worker. It understands a multi-database `Database → Schema → Table` session catalog, resolves 1/2/3-part table names, and can run an ordered batch of DDL and DML where later statements see the catalog earlier statements changed. A stateless Go Fiber proxy provides optional default inference. Agent orchestration, schema validation, and tool invocation execute client-side; the proxy persists no query text, catalog statistics, or credentials.
 
@@ -34,9 +34,9 @@ The cost model runs inside the visitor's browser as a Local Site Action in a Web
 | --- | --- |
 | ![Overview](docs/screenshots/overview.png) | ![Query Optimization](docs/screenshots/optimization.png) |
 
-| Telemetry & Audit | Inference / BYOK |
+| WASM & BATCH TELEMETRY | Inference / BYOK |
 | --- | --- |
-| ![Telemetry & Audit](docs/screenshots/telemetry.png) | ![Inference](docs/screenshots/inference.png) |
+| ![WASM & BATCH TELEMETRY](docs/screenshots/telemetry.png) | ![Inference](docs/screenshots/inference.png) |
 
 Banner source: [`docs/banner.html`](docs/banner.html). Industrial light enterprise theme, captured on Chromium at 1440 px wide. Figma source: [Dalangs QueryPlan — UI & Motion](https://www.figma.com/design/RFWVJq1T807hHXz4wRbly7).
 
@@ -49,7 +49,7 @@ The theme stays light and instrument-like, but the engine's activity is visible:
 - **Plan cost:** before/after bars grow from zero with `scaleX`, then transition width when a new plan is computed; the cheaper bar carries a soft teal glow.
 - **Plan tree:** connector edges flow with a dashed offset, the bottleneck node pulses amber, and hovering a node raises it with a teal stroke and shadow.
 - **Chrome:** the active tab underline scales in, the header has a navy gradient and a live inference dot, and panels lift on hover with a deeper elevation shadow.
-- **Functional controls:** every panel `ⓘ` is a real click/keyboard/touch disclosure, not a hover-only tooltip; **Ask Peer Network** uses the published GitHub Pages peer by default and reports `unknown_outcome` instead of retrying a timed-out call.
+- **Functional controls:** every panel `ⓘ` is a real click/keyboard/touch disclosure, not a hover-only tooltip; **Consult Peer Agent** uses the published GitHub Pages peer by default and reports `unknown_outcome` instead of retrying a timed-out call.
 
 All motion is CSS/SVG only (no animation library) and collapses under `prefers-reduced-motion: reduce`.
 
@@ -58,7 +58,7 @@ All motion is CSS/SVG only (no animation library) and collapses under `prefers-r
 | Layer | Version / runtime |
 | --- | --- |
 | Go (proxy + Wasm engine) | **Go 1.26**, `CGO_ENABLED=0` |
-| Wasm engine | `GOOS=js GOARCH=wasm` → `dalangs_cost.wasm` (~4.15 MiB) with `wasm_exec.js` from the same Go 1.26 toolchain, executed in a module Web Worker |
+| Wasm engine | `GOOS=js GOARCH=wasm` → `dalangs_cost.wasm` (~4.5 MiB) with `wasm_exec.js` from the same Go 1.26 toolchain, executed in a module Web Worker |
 | Plan engine | Deterministic `Database → Schema → Table` session catalog. `compileSql` + `computePlan` serve the single-statement Compute Plan path; `analyzeBatch` runs ordered DDL/DML over the session catalog and returns only the top-5 `PlanSummary` items (≤ 2.5 KB each, ≤ 12 KB total). Hard limits are in [`docs/engine.md`](docs/engine.md#hard-limits) |
 | Goroutines | Go scheduler inside the single-threaded module Web Worker; cooperative goroutines, no OS threads. `go_goroutines` is exported in telemetry |
 | Browser JavaScript | SvelteKit **3.4**, Svelte **5.59**, Vite **8.4**, ES modules + module Web Worker |
@@ -76,8 +76,8 @@ Source: [`assets/drawio/Architecture.drawio`](assets/drawio/Architecture.drawio)
 Three zones:
 
 - **Build and verification.** Go module in `backend/`, SvelteKit app in `web/`, one CI workflow.
-- **Browser runtime.** SvelteKit UI, JavaScript agent runtime, Wasm worker, WASM telemetry panel.
-- **External boundaries.** Stateless proxy (`Dockerfile.lambda`, also runnable locally), visitor-supplied inference (BYOK), optional cross-origin peer agent, optional MCP services.
+- **Browser runtime.** SvelteKit UI, JavaScript agent runtime, Wasm worker, WASM & Batch Telemetry panel.
+- **External boundaries.** Stateless proxy (`Dockerfile.lambda`, also runnable locally), visitor-supplied inference (BYOK), optional cross-origin peer agent, optional metadata-only MCP services.
 
 ### Second-origin peer (Profile 0.3)
 
@@ -95,11 +95,25 @@ The published peer is live on **GitHub Pages**, a second origin from the Vercel 
 https://fariswirakusuma.github.io/dalangs-dba-policy/dba_policy
 ```
 
-It returns the manifest with `Access-Control-Allow-Origin: *`; `agent-manifest.json`, `dalangs_network.json`, and `links.json` all reference that URL, so **Ask Peer Network** works without typing a URL. The GitHub Pages repo is public and contains only the two public artifacts.
+It returns the manifest with `Access-Control-Allow-Origin: *`; `agent-manifest.json`, `dalangs_network.json`, and `links.json` all reference that URL, so **Consult Peer Agent** works without typing a URL. The GitHub Pages repo is public and contains only the two public artifacts.
 
-### MCP scope
+### MCP Database Connector
 
-The MCP dialog supports **multiple third-party servers** in one tab. Discovery performs JSON-RPC `initialize`, `notifications/initialized`, and paginated `tools/list`; each tool is then callable with `tools/call`. A call shows the destination, tool, and exact JSON arguments and waits for explicit consent; requests are credential-less, size/time bounded, and a dispatched call that times out is reported as `unknown_outcome` without retry. OAuth-protected servers fail closed because this build does not acquire MCP credentials. MCP tools are invoked manually from the dialog; the agent loop still grounds its cost reasoning in the local site action `run_cost_model`.
+The MCP bridge is a **metadata-only** JSON-RPC client for a local or remote MCP server. It exposes two read-only tools: `introspect_catalog` (databases, schemas, tables, columns, and indexes) and `explain_plan` (a plan for a statement without writing). Discovery performs `initialize`, `notifications/initialized`, and paginated `tools/list`; it requires explicit consent before any network contact, and every `tools/call` asks again while showing the destination origin, the tool, and the exact JSON arguments. The default mode is read-only. The destination-scoped credential store in the `sly_data` layer (`SlyCredentialStore`) is keyed to the exact endpoint, so a token is attached only to that server's request and never reaches the LLM router, a peer, telemetry, or a log.
+
+`Apply via MCP (Requires Confirmation)` shows the exact DDL, its classification, and the destination origin, and defaults to `DRY-RUN EXPLAIN`, which calls `explain_plan` with `dry_run: true` and executes nothing. The bridge exposes no write tool: confirming a `write` or `destructive` statement is refused and counted in `destructive_statements_blocked_count`; nothing is dispatched. A call that left the browser and then timed out is reported as `unknown_outcome` and is never retried automatically. OAuth-protected servers fail closed because this build does not acquire MCP credentials. A discovered metadata tool is registered with the agent loop, and every model-initiated call still passes through the same schema check and consent gate; cost reasoning remains grounded in the local site action `run_cost_model`.
+
+### Safe Migration & Audit Export Bundle
+
+The **Export SQL & Audit Bundle** control builds three files in the browser and downloads them together. There is no server round trip and no credential in any file.
+
+| File | Contents |
+| --- | --- |
+| `migration_up.sql` | Accepted `CREATE INDEX` statements (or the candidate's own DDL), in the order the plan recommends |
+| `migration_down.sql` | The inverse of `migration_up.sql` (`DROP INDEX`), in reverse order |
+| `audit_receipt.json` | `bundle_version`, `profile`, `generated_at`, `dialect`, `plan_summary`, `plan` (`before_cost`, `after_cost`, `delta_percent`, access paths), accepted and rejected candidates, the two migration filenames, `model` (`mode`, `model`, `router`), `audit_trail`, and `credentials_included: false` |
+
+The receipt picks explicit fields only and redacts credential-shaped keys and values, so a key or token cannot be carried out even if a caller passes a larger audit object. There is no key, token, raw `sly_data`, or catalog statistic beyond what `PlanSummary` already publishes.
 
 ## Repository layout
 
@@ -134,10 +148,10 @@ docs/                    engine, conformance, and telemetry notes
 
 | File | Scope | Contents |
 | --- | --- | --- |
-| `web/static/agent-manifest.json` | Public identity, read by browsers and external agents | Network id, front agent, declared limits, local site action, `model_policy`, BYOK storage policy, peer links, published CORS documents |
+| `web/static/agent-manifest.json` | Public identity, read by browsers and external agents | Network id, front agent, declared limits, local site action, `model_policy`, BYOK storage policy, MCP capability (`consent_required: true`, read-only `introspect_catalog`/`explain_plan`), peer links, published CORS documents |
 | `web/static/dalangs_network.json` | Agent topology and orchestration rules | Resolved Neuro SAN `tools` agent list (`function.description`, instructions, sub-tools), `actions`, schemas, limits, peers, `sly_data` |
-| `web/static/schemas/batch-request.schema.json` | Input contract for `analyzeBatch` | `databases` (`name`, `dialect`, `schemas`), `statements`, `default_database`, `default_schema`, `search_path`, `commit` |
-| `web/static/schemas/plan-summary.schema.json` | Compact batch result summary | `statement`, `kind`, `tables`, `plan`, `cost`, `rows`, `bottleneck`, `cross_database`, `recommended_ddl`, `note` |
+| `web/static/schemas/batch-request.schema.json` | Input contract for `analyzeBatch` | `databases` (`name`, `dialect` including `duckdb`, `schemas`), `statements`, `default_database`, `default_schema`, `search_path`, `commit`; response defs for `effect_classification` and `discovered_databases` |
+| `web/static/schemas/plan-summary.schema.json` | Compact batch result summary | `statement`, `kind`, `tables`, `plan`, `cost`, `rows`, `bottleneck`, `cross_database`, `recommended_ddl`, `note`, `risk` |
 | `contracts/openapi.yaml` | HTTP surface between the browser and the proxy | `/healthz`, `/api/chat`, SSE framing, status codes |
 | `web/static/schemas/local-site-action.schema.json` | Local Site Action envelope | `run_cost_model` request (`id`, `method`, `params`), response, and `meta` fields |
 | `web/static/telemetry.json` | Metric vocabulary for the worker and the runtime | Metric names, units, emitter |
@@ -153,24 +167,32 @@ The files are validated as one set. `validateContractSet()` in `web/src/lib/agen
 | Wasm bridge | `web/src/lib/wasm/` | Module worker fetches and instantiates `dalangs_cost.wasm` with `wasm_exec.js`, waits for `globalThis.dalangsCall`, and posts a `ready` message. Each request carries a monotonic id; responses older than the latest id are dropped and only one call is in flight. `ready()` resolves after boot, so the first call excludes module fetch/instantiation. |
 | Plan engine | `backend/internal/batch`, `backend/internal/cost`, `backend/internal/sqlparse` | `parseCatalog` imports DDL/CSV (512 KiB cap); `compileSql` + `computePlan` cost one statement for the editor; `analyzeBatch` runs an ordered batch over an ephemeral `Database → Schema → Table` catalog. See [`docs/engine.md`](docs/engine.md). |
 | Agent runtime | `web/src/lib/agents/` | Contract validation, JSON Schema checks on inputs and outputs, model-policy preflight, bounded loop (`max_turns`, `max_agent_invocations`, `max_delegation_depth`, `max_remote_calls`, network-scoped `max_run_ms`), an active-delegation cycle guard, `AbortController` cancellation, `sly_data` filtering, redirect consent, and `unknown_outcome` reporting for dispatched calls that time out. |
-| UI | `web/src/routes/`, `web/src/lib/components/` | Catalog and SQL editor, before/after plan comparison, agent trace, consent dialog showing target and arguments, telemetry panel rendered from `web/static/telemetry.json`. |
+| MCP & export | `web/src/lib/mcp/`, `web/src/lib/export/` | Metadata-only client with a closed `introspect_catalog`/`explain_plan` allowlist and destination-scoped credentials; the apply gate defaults to `DRY-RUN EXPLAIN`. Client-side `migration_up.sql`, `migration_down.sql`, and `audit_receipt.json`. |
+| UI | `web/src/routes/`, `web/src/lib/components/` | Catalog and SQL editor, 3-level catalog tree, before/after plan comparison, agent trace, consent dialog showing target and arguments, WASM & Batch Telemetry panel rendered from `web/static/telemetry.json`. |
 
-`query_orchestrator` is the front agent. Delegation to `plan_detector` and `index_projector` is declared per agent in the network definition, and every tool call passes through the runtime for schema validation before execution.
+The main tab is **Query & Batch Workbench**. **Compute Plan** stays deterministic and local; **Run Agentic Reasoning** streams the same plan through the three-agent loop; **Run Stateful Batch (N statements)** calls `analyzeBatch`. `query_orchestrator` is the front agent. Delegation to `plan_detector` and `index_projector` is declared per agent in the network definition, and every tool call passes through the runtime for schema validation before execution.
 
 Each of the three agents can use its own inference endpoint. In the Inference dialog an agent either inherits the default slot or declares a router or BYOK endpoint and model. A run whose agents used different slots reports mode `mixed`; the trace records the mode per invocation.
 
 BYOK ships provider presets for **OpenRouter** (the default), **OpenAI**, **Groq**, **Mistral**, and **Together**, plus a **Custom endpoint** option. The endpoint and model remain editable, so any OpenAI-compatible provider that permits browser CORS works; the key must belong to the selected provider.
 
+![BYOK verified](docs/screenshots/byok-verified.png)
+
+*BYOK verified on a real run: `network validated`, `inference · byok`, and all three agents on `BYOK · openai/gpt-4o-mini`; no key is visible.*
+
 ### Plan engine and batch analysis
 
 The wasm module is the only place cost math runs. Its request envelope is `{id, method, params}` and its response is `{id, result, error, meta}`; `meta` carries the `wasm_worker` metrics declared in `web/static/telemetry.json`.
 
-- **Session catalog.** `Database → Schema → Table`, with an optional dialect profile per database (`postgres`, `mysql`, `sqlite`, `clickhouse`, `bigquery`, `snowflake`). A table may be named as `table`, `schema.table`, or `db.schema.table`; the default database/schema and `search_path` resolve a short name. An ambiguous name fails closed instead of picking the first match.
-- **Stateful and ephemeral.** `analyzeBatch` applies ordered DDL (`CREATE`/`DROP TABLE`, `CREATE`/`DROP INDEX`, `CREATE`/`DROP SCHEMA`, `ALTER TABLE ADD COLUMN`) and DML (`INSERT`) to a session copy. A later statement sees the change. Nothing is returned as a catalog unless the request sets `commit: true`.
-- **Cross-database joins.** A query block that touches more than one database is multiplied by `1.5` per extra database and flagged `cross_database` with a note in its `PlanSummary`.
-- **Hard limits.** 5 MiB of SQL, 500 statements, nesting depth 16, 16 databases, 32 schemas per database, 250 tables per schema, and 32 relations per query block. Limits are checked before the bounded work and reported with `E_LIMIT_*` codes. Only the top-5 `PlanSummary` items leave the module, at most 2.5 KB each and 12 KB in total.
+- **Session catalog.** `Database → Schema → Table`, with an optional dialect profile per database (`postgres`, `mysql`, `sqlite`, `clickhouse`, `bigquery`, `snowflake`, `duckdb`). A table may be named as `table`, `schema.table`, or `db.schema.table`; the default database/schema and `search_path` resolve a short name. An ambiguous name fails closed instead of picking the first match.
+- **DuckDB profile.** `duckdb` is the one profile whose constants change: columnar projection width, zonemap pruning on declared partition keys, a vectorized hash-join spill penalty above the 64 MiB build budget, and an extra `1.25` `ATTACH` factor on cross-database joins. See [`docs/engine.md`](docs/engine.md#duckdb-profile).
+- **DDL import surface.** `ATTACH '<path>' AS <name> [(TYPE <dialect>)]`, `USE`, `CREATE DATABASE`, and `CREATE SCHEMA` mount databases in the session catalog without opening a file. Beyond 16 mounted databases, extra declarations are returned in `discovered_databases[]` instead of failing the import.
+- **Stateful and ephemeral.** `analyzeBatch` applies ordered DDL (`CREATE`/`DROP TABLE`, `CREATE`/`DROP INDEX`, `CREATE`/`DROP SCHEMA`, `ALTER TABLE ADD/DROP COLUMN`, `TRUNCATE`) and DML (`INSERT`) to a session copy. A later statement sees the change. Nothing is returned as a catalog unless the request sets `commit: true`.
+- **Effect classification.** Every supported statement result carries `effect_classification` (`read`, `write`, or `destructive`). `DROP`, `TRUNCATE`, `UPDATE`/`DELETE` without `WHERE`, and `ALTER TABLE ... DROP COLUMN` are simulated on the ephemeral catalog, never executed, and carry a `risk` note in their `PlanSummary`.
+- **Cross-database joins.** A query block that touches more than one database is multiplied by `1.5` per extra database and flagged `cross_database` with a note in its `PlanSummary`; a DuckDB block adds the `ATTACH` factor.
+- **Hard limits.** 5 MiB of SQL, 500 statements, nesting depth 16, 16 databases in the request, 32 schemas per database, 250 tables per schema, and 32 relations per query block. Limits are checked before the bounded work and reported with `E_LIMIT_*` codes. Only the top-5 `PlanSummary` items leave the module, at most 2.5 KB each and 12 KB in total.
 
-The **Compute Plan** control uses `compileSql` + `computePlan` for one statement; the batch control runs `analyzeBatch` through `web/src/lib/agents/batchClient.ts`, which resolves the published schemas, validates the request, and rejects a sixth summary or a payload over 12 KiB instead of truncating it. [`docs/engine.md`](docs/engine.md) lists the SQL subset that is actually shipped, the join-ordering strategy, and the remaining limits (left-deep DP, no `ORDER BY`/`LIMIT`, what-if only for simple blocks).
+The **Compute Plan** control uses `compileSql` + `computePlan` for one statement; the **Run Stateful Batch (N statements)** control runs `analyzeBatch` through `web/src/lib/agents/batchClient.ts`, which resolves the published schemas, validates the request, and rejects a sixth summary or a payload over 12 KiB instead of truncating it. [`docs/engine.md`](docs/engine.md) lists the SQL subset that is actually shipped, the join-ordering strategy, and the remaining limits (left-deep DP, no `ORDER BY`/`LIMIT`, what-if only for simple blocks).
 
 ### Profile 0.3 conformance
 
@@ -180,7 +202,7 @@ The runtime follows six stages: **discovery**, **model policy preflight**, **con
 
 On the development machine (Chromium), a catalog query measured **9.5 ms** end to end: **5.7 ms** inside the Go Wasm module and **3.8 ms** of JS/Worker bridge overhead. The same run reported an **8.8 MB** footprint: **2.7 MB** Wasm linear memory, **0.5 MB** Wasm heap, and **5.6 MB** JS heap.
 
-These are one machine's measurements, reproduced from the **Telemetry & Audit** panel, not a benchmark guarantee. [`docs/telemetry.md`](docs/telemetry.md) gives the exact steps and the metric names behind each number.
+These are one machine's measurements, reproduced from the **WASM & BATCH TELEMETRY** panel, not a benchmark guarantee. [`docs/telemetry.md`](docs/telemetry.md) gives the exact steps and the metric names behind each number.
 
 ## Security properties
 
@@ -189,7 +211,9 @@ These are one machine's measurements, reproduced from the **Telemetry & Audit** 
 - **`sly_data`.** Private context is deny-by-default at the peer boundary. `web/src/lib/agents/slydataGuard.ts` rejects undeclared fields and credential-shaped names or values; only fields scoped `peer_allowed` are exported to a peer.
 - **Model policy.** `inference.model_policy` publishes `tool_calling: true`, `min_context_tokens: 8000`, and a `supported_models` list that includes the literal `*byok*` entry for visitor-selected endpoints. `validateManifest()` rejects a malformed policy at boot, and `preflightModel()` refuses an unlisted router model, a BYOK slot when `*byok*` is absent, or a known context window below the floor before the first model call. The default proxy enforces the same idea server-side: `ALLOWED_MODELS` is an exact list (wildcards are refused at boot), and an unlisted model gets `model_not_allowed` before any upstream request.
 - **BYOK credentials.** The manifest declares `credential_storage: origin_scoped_local_storage` with `wipe: delete_control`. Profiles, including the key, persist in origin-scoped `localStorage` (`web/src/lib/state/inferenceStore.svelte.ts`); the Inference dialog exposes **Clear keys** and **Clear key & profile**. The key is sent only to the visitor's endpoint, excluded from `sly_data`, telemetry, peer requests, and logs, and the default proxy route never receives it.
-- **Outcome reporting.** A peer call that was dispatched and then timed out is reported as `unknown_outcome` and is not retried automatically.
+- **MCP write gate.** The metadata bridge has no write tool. `Apply via MCP (Requires Confirmation)` shows the exact DDL, classification, and origin, defaults to `DRY-RUN EXPLAIN`, and refuses a confirmed write or destructive statement without dispatching it (`destructive_statements_blocked_count`).
+- **Export bundle.** `migration_up.sql`, `migration_down.sql`, and `audit_receipt.json` are built in the browser; the receipt redacts credential-shaped keys and values and declares `credentials_included: false`.
+- **Outcome reporting.** A peer or MCP call that was dispatched and then timed out is reported as `unknown_outcome` and is not retried automatically.
 - **Image boundary.** `deploy/Dockerfile.backend` copies `backend/cmd/server` plus `backend/internal/proxy`; `deploy/Dockerfile.lambda` copies `backend/cmd/lambda` plus the same proxy. The Wasm engine is absent from both images: an import of `backend/internal/batch`, `backend/internal/cost`, `backend/internal/catalog`, `backend/internal/rpc`, or `backend/internal/sqlparse` from either entrypoint fails the image build.
 
 ### SAST (CodeQL)
@@ -310,6 +334,6 @@ Not implemented, rejected with a named error: `ORDER BY`, `LIMIT`/`OFFSET`, `CRO
 
 - Index *candidates* include single-column, composite, and covering shapes, but the deterministic cost model only values an index by its leading column. A composite candidate is not fully costed.
 - The default cross-origin peer is published on GitHub Pages. The same-origin `/peers/dba-policy/` bundle remains a demo fallback; a custom URL (or the local `peer_site.cjs`) can override the default in **Peer Network URL**.
-- MCP supports multiple servers, `tools/list`, and `tools/call` from the dialog. OAuth-protected MCP servers fail closed, and the agent loop does not auto-select MCP tools; those calls are visitor-initiated.
+- MCP is a metadata-only bridge: `initialize`/`tools/list` discovery and `introspect_catalog`/`explain_plan` calls, each behind explicit consent. The bridge exposes no write tool, so a confirmed write is blocked and counted; OAuth-protected servers fail closed. A discovered tool becomes available to the agent loop, but consent still gates every call.
 - The inference path is verified against a stub router and against a provider error response. No successful call to a commercial provider is part of the test suite.
 - Catalog state is not persisted across reloads, and an uncommitted `analyzeBatch` session is discarded.

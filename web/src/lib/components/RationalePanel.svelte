@@ -22,8 +22,11 @@
 
 	const tradeoffs = $derived(uniq(result.summary.tradeoffs).filter((t) => t !== result.projection.write_overhead_tradeoff));
 	const verifySteps = $derived(uniq(result.summary.verification_steps));
+	// A model-supplied DDL string can end in `;;`; one terminator is enough.
+	const tidyDdl = (value: unknown): string =>
+		typeof value === 'string' ? value.replace(/;;+/g, ';') : '';
 	const modeLabel = $derived(
-		result.mode === 'deterministic' ? 'Deterministic' : result.mode === 'mixed' ? 'Mixed' : 'Agentic Network · LLM'
+		result.mode === 'deterministic' ? 'Deterministic' : result.mode === 'mixed' ? 'Mixed' : 'AGENTIC NETWORK · LLM'
 	);
 </script>
 
@@ -73,10 +76,10 @@
 			<h3>Candidate verification (Wasm-scored)</h3>
 			<ul>
 				{#each result.summary.accepted_candidates ?? [] as c}
-					<li><strong>Accepted</strong> — {String((c.index as { name?: string } | undefined)?.name ?? c.ddl ?? 'candidate')}: {String(c.reason ?? '')}</li>
+					<li><strong>Accepted</strong> — {String((c.index as { name?: string } | undefined)?.name ?? (c.ddl ? tidyDdl(c.ddl) : 'candidate'))}: {String(c.reason ?? '')}</li>
 				{/each}
 				{#each result.summary.rejected_candidates ?? [] as c}
-					<li><strong>Rejected</strong> — {String((c.index as { name?: string } | undefined)?.name ?? c.ddl ?? 'candidate')}: {String(c.reason ?? '')}</li>
+					<li><strong>Rejected</strong> — {String((c.index as { name?: string } | undefined)?.name ?? (c.ddl ? tidyDdl(c.ddl) : 'candidate'))}: {String(c.reason ?? '')}</li>
 				{/each}
 			</ul>
 		{/if}

@@ -118,6 +118,48 @@ async function main() {
     batch.meta?.batch_statements_count === 2 && batch.meta?.plan_summary_bytes > 0,
     JSON.stringify(batch.meta));
 
+  // analyzeBatch: the DuckDB columnar profile plus a destructive simulation.
+  const duckBatch = call({
+    id: "batch-duckdb",
+    method: "analyzeBatch",
+    params: {
+      default_database: "analytics",
+      databases: [{
+        name: "analytics", dialect: "duckdb",
+        schemas: [{ name: "main", tables: [{
+          name: "events", rows: 1000000, pageSize: 8192,
+          columns: [
+            { name: "id", distinct: 1000000 },
+            { name: "user_id", distinct: 250000 },
+            { name: "status", distinct: 5 },
+            { name: "created_at", distinct: 365 },
+            { name: "region", distinct: 20 },
+            { name: "amount", distinct: 10000 },
+            { name: "currency", distinct: 5 },
+            { name: "channel", distinct: 8 },
+          ],
+          indexes: [],
+          partitions: ["created_at"],
+        }] }],
+      }],
+      statements: [
+        { sql: "SELECT id, user_id FROM analytics.main.events WHERE created_at = '2024-01-01'" },
+        { sql: "DROP TABLE analytics.main.events" },
+      ],
+    },
+  });
+  const duckSummary = (duckBatch.result?.top_k_summaries || []).find((s) => s.statement === 0);
+  const dropSummary = (duckBatch.result?.top_k_summaries || []).find((s) => s.statement === 1);
+  check("analyzeBatch models the duckdb profile",
+    duckBatch.error === undefined && duckSummary?.cost > 0 &&
+      (duckBatch.result?.statements?.[0]?.features || []).includes("dialect:duckdb"),
+    JSON.stringify(duckSummary || duckBatch.error));
+  check("analyzeBatch classifies a destructive statement without executing it",
+    duckBatch.result?.statements?.[1]?.effect_classification === "destructive" &&
+      /^destructive:/.test(dropSummary?.risk || "") &&
+      /DROP TABLE/.test(dropSummary?.plan || ""),
+    JSON.stringify(duckBatch.result?.statements?.[1] || {}));
+
   const tooMany = call({
     id: "batch-limit",
     method: "analyzeBatch",

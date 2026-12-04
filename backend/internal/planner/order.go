@@ -20,6 +20,7 @@ type relation struct {
 	ref        string
 	catName    string // base catalog name, "" for a derived/CTE relation
 	table      catalog.Table
+	dialect    string
 	keyCol     string
 	keySel     float64
 	filterCol  string
@@ -29,11 +30,16 @@ type relation struct {
 }
 
 func (e *env) buildRelations(sources []*source, spec cost.PlanSpec, body *sqlparse.SelectStmt) ([]relation, error) {
+	widths := make(map[*source]int, len(sources))
+	for _, s := range sources {
+		widths[s] = referencedColumns(body, sources, s)
+	}
+
 	from, ok := sourceNamed(sources, spec.Table)
 	if !ok {
 		return nil, errorUnknownRelation(spec.Table)
 	}
-	rel := relation{ref: from.ref, table: from.table}
+	rel := relation{ref: from.ref, table: from.table, dialect: from.table.Dialect}
 	if from.base {
 		rel.catName = from.baseName
 	}
@@ -43,7 +49,7 @@ func (e *env) buildRelations(sources []*source, spec cost.PlanSpec, body *sqlpar
 		rel.filterSel = 1
 	}
 	rel.keyCol, rel.keySel = rel.filterCol, rel.filterSel
-	rel.whenFirst = e.partitionAwareScan(scanSource(from, rel.filterCol, rel.filterSel), body.Where, sources, from)
+	rel.whenFirst = e.partitionAwareScan(scanSource(from, rel.filterCol, rel.filterSel, widths[from]), body.Where, sources, from)
 	rel.whenJoined = rel.whenFirst
 
 	rels := []relation{rel}
@@ -52,7 +58,7 @@ func (e *env) buildRelations(sources []*source, spec cost.PlanSpec, body *sqlpar
 		if !ok {
 			return nil, errorUnknownRelation(join.Table)
 		}
-		joined := relation{ref: src.ref, table: src.table}
+		joined := relation{ref: src.ref, table: src.table, dialect: src.table.Dialect}
 		if src.base {
 			joined.catName = src.baseName
 		}
@@ -65,17 +71,23 @@ func (e *env) buildRelations(sources []*source, spec cost.PlanSpec, body *sqlpar
 		if joined.keySel <= 0 {
 			joined.keySel = 1
 		}
-		joined.whenFirst = e.partitionAwareScan(scanSource(src, joined.filterCol, joined.filterSel), body.Where, sources, src)
-		joined.whenJoined = e.partitionAwareScan(scanSource(src, joined.keyCol, joined.keySel), body.Where, sources, src)
+		joined.whenFirst = e.partitionAwareScan(scanSource(src, joined.filterCol, joined.filterSel, widths[src]), body.Where, sources, src)
+		joined.whenJoined = e.partitionAwareScan(scanSource(src, joined.keyCol, joined.keySel, widths[src]), body.Where, sources, src)
 		rels = append(rels, joined)
 	}
 	return rels, nil
 }
 
 // scanSource wraps a CTE/derived relation's own plan in a scan node so the
-// memoised block's cost and operators stay visible in the parent plan.
-func scanSource(s *source, column string, sel float64) cost.Node {
-	scan := cost.BestScan(s.table, column, sel)
+// memoised block's cost and operators stay visible in the parent plan. A
+// columnar base table reads only the block's referenced columns.
+func scanSource(s *source, column string, sel float64, referenced int) cost.Node {
+	var scan cost.Node
+	if s.table.Dialect == cost.DialectDuckDB {
+		scan = cost.BestScanColumns(s.table, column, sel, referenced)
+	} else {
+		scan = cost.BestScan(s.table, column, sel)
+	}
 	if s.base || s.child == nil {
 		return scan
 	}
@@ -231,6 +243,86 @@ func splitAnd(expr sqlparse.Expr) []sqlparse.Expr {
 	return []sqlparse.Expr{expr}
 }
 
+// referencedColumns counts the distinct columns a block projects, filters or
+// joins on one source. DuckDB reads only those columns; a row store ignores it.
+func referencedColumns(body *sqlparse.SelectStmt, sources []*source, s *source) int {
+	seen := map[string]bool{}
+	add := func(ref sqlparse.ColumnRef) {
+		if ref.Table != "" {
+			if ref.Table == s.ref {
+				seen[ref.Name] = true
+			}
+			return
+		}
+		if found, ok := findSource(sources, ref); ok && found == s {
+			seen[ref.Name] = true
+		}
+	}
+	for _, ref := range body.Select {
+		add(ref)
+	}
+	for _, ref := range body.GroupBy {
+		add(ref)
+	}
+	for _, fn := range body.Aggregates {
+		if fn.HasArg {
+			add(fn.Column)
+		}
+	}
+	for _, win := range body.Windows {
+		if win.HasArg {
+			add(win.Column)
+		}
+		for _, ref := range win.PartitionBy {
+			add(ref)
+		}
+		for _, ref := range win.OrderBy {
+			add(ref)
+		}
+	}
+	for _, expr := range []sqlparse.Expr{body.Where, body.Having} {
+		collectExprColumns(expr, add)
+	}
+	for _, join := range body.Joins {
+		collectExprColumns(join.On, add)
+	}
+	return len(seen)
+}
+
+func collectExprColumns(expr sqlparse.Expr, add func(sqlparse.ColumnRef)) {
+	switch node := expr.(type) {
+	case *sqlparse.AndExpr:
+		collectExprColumns(node.Left, add)
+		collectExprColumns(node.Right, add)
+	case *sqlparse.OrExpr:
+		collectExprColumns(node.Left, add)
+		collectExprColumns(node.Right, add)
+	case *sqlparse.CompareExpr:
+		add(node.Column)
+		if node.Other != nil {
+			add(*node.Other)
+		}
+	case *sqlparse.LikeExpr:
+		add(node.Column)
+	case *sqlparse.InExpr:
+		add(node.Column)
+	case *sqlparse.FuncCompareExpr:
+		add(node.Column)
+	case *sqlparse.ArithExpr:
+		add(node.Column)
+	}
+}
+
+// blockDialect picks the vectorized join path for a block that touches DuckDB.
+func blockDialect(rels []relation) string {
+	for _, rel := range rels {
+		if rel.dialect == cost.DialectDuckDB {
+			return cost.DialectDuckDB
+		}
+	}
+	return ""
+}
+
 // orderLeftDeep returns a deterministic left-deep join order: subset DP up to
 // ten relations, beam search with width 16 above that. Ties compare the order
 // slice lexicographically, so the same input always yields the same plan.
@@ -238,10 +330,11 @@ func orderLeftDeep(rels []relation) ([]int, cost.Node) {
 	if len(rels) == 1 {
 		return []int{0}, rels[0].whenFirst
 	}
+	dialect := blockDialect(rels)
 	if len(rels) <= 10 {
-		return orderDP(rels)
+		return orderDP(rels, dialect)
 	}
-	return orderBeam(rels)
+	return orderBeam(rels, dialect)
 }
 
 type planState struct {
@@ -250,7 +343,7 @@ type planState struct {
 	order []int
 }
 
-func orderDP(rels []relation) ([]int, cost.Node) {
+func orderDP(rels []relation, dialect string) ([]int, cost.Node) {
 	n := len(rels)
 	size := 1 << n
 	best := make([]planState, size)
@@ -272,7 +365,7 @@ func orderDP(rels []relation) ([]int, cost.Node) {
 			if !ok[sub] {
 				continue
 			}
-			node := cost.Join(best[sub].node, rels[i].whenJoined, rels[i].keySel)
+			node := cost.JoinDialect(best[sub].node, rels[i].whenJoined, rels[i].keySel, dialect)
 			cand := planState{
 				mask:  mask,
 				node:  node,
@@ -287,7 +380,7 @@ func orderDP(rels []relation) ([]int, cost.Node) {
 	return best[size-1].order, best[size-1].node
 }
 
-func orderBeam(rels []relation) ([]int, cost.Node) {
+func orderBeam(rels []relation, dialect string) ([]int, cost.Node) {
 	n := len(rels)
 	beam := make([]planState, 0, n)
 	for i := 0; i < n; i++ {
@@ -306,7 +399,7 @@ func orderBeam(rels []relation) ([]int, cost.Node) {
 				if state.mask&bit != 0 {
 					continue
 				}
-				node := cost.Join(state.node, rels[i].whenJoined, rels[i].keySel)
+				node := cost.JoinDialect(state.node, rels[i].whenJoined, rels[i].keySel, dialect)
 				cand := planState{
 					mask:  state.mask | bit,
 					node:  node,

@@ -95,6 +95,7 @@ func DefaultLimits() Limits {
 type StatementResult struct {
 	Index      int      `json:"index"`
 	Kind       string   `json:"kind"`
+	Effect     string   `json:"effect_classification,omitempty"`
 	CostBefore float64  `json:"cost_before,omitempty"`
 	CostAfter  float64  `json:"cost_after,omitempty"`
 	Affected   []string `json:"affected_objects,omitempty"`
@@ -115,16 +116,25 @@ type PlanSummary struct {
 	CrossDatabase  bool     `json:"cross_database,omitempty"`
 	RecommendedDDL []string `json:"recommended_ddl,omitempty"`
 	Note           string   `json:"note,omitempty"`
+	Risk           string   `json:"risk,omitempty"`
+}
+
+// DiscoveredDatabase is a database a DDL import declared beyond the 16-database
+// mount limit. It is reported, not mounted, so the UI can offer a selective one.
+type DiscoveredDatabase struct {
+	Name    string `json:"name"`
+	Dialect string `json:"dialect,omitempty"`
 }
 
 type Response struct {
-	Statements         []StatementResult `json:"statements"`
-	TopSummaries       []PlanSummary     `json:"top_k_summaries"`
-	SummaryBytes       int               `json:"plan_summary_bytes"`
-	CrossDatabaseJoins int               `json:"cross_database_joins"`
-	Limits             Limits            `json:"limits"`
-	Committed          bool              `json:"committed"`
-	Catalog            []Database        `json:"catalog,omitempty"`
+	Statements          []StatementResult    `json:"statements"`
+	TopSummaries        []PlanSummary        `json:"top_k_summaries"`
+	SummaryBytes        int                  `json:"plan_summary_bytes"`
+	CrossDatabaseJoins  int                  `json:"cross_database_joins"`
+	DiscoveredDatabases []DiscoveredDatabase `json:"discovered_databases,omitempty"`
+	Limits              Limits               `json:"limits"`
+	Committed           bool                 `json:"committed"`
+	Catalog             []Database           `json:"catalog,omitempty"`
 }
 
 // Trace carries the phase split the rpc.Meta contract reports.
@@ -148,6 +158,7 @@ type session struct {
 	searchPath  []string
 	byName      map[string][]tableRef
 	byQualified map[string]tableRef
+	discovered  []DiscoveredDatabase
 }
 
 var identPart = regexp.MustCompile(`(?i)^[a-z_][a-z0-9_$]*$`)
@@ -251,6 +262,7 @@ func (s *session) flatCatalog() catalog.Catalog {
 					}
 					entry := tbl
 					entry.Name = key
+					entry.Dialect = db.Dialect
 					cat.Tables = append(cat.Tables, entry)
 				}
 			}
@@ -310,6 +322,9 @@ func Analyze(req Request) (Response, Trace, error) {
 	for i, stmt := range req.Statements {
 		kind, err := classify(stmt.SQL)
 		result := StatementResult{Index: i, Kind: kind}
+		if err == nil {
+			result.Effect = classifyEffect(kind, stmt.SQL)
+		}
 		if err != nil {
 			result.Kind, result.Error = "unsupported", err.Error()
 			resp.Statements = append(resp.Statements, result)
@@ -338,6 +353,11 @@ func Analyze(req Request) (Response, Trace, error) {
 				result.Error = err.Error()
 			} else {
 				result.Affected = affected
+				if result.Effect == "destructive" {
+					if summary, ok := destructiveSummary(i, kind, stmt.SQL, affected); ok {
+						summaries = append(summaries, summary)
+					}
+				}
 			}
 		case "insert", "update", "delete":
 			affected, err := s.applyDML(stmt.SQL)
@@ -345,11 +365,17 @@ func Analyze(req Request) (Response, Trace, error) {
 				result.Error = err.Error()
 			} else {
 				result.Affected = affected
+				if result.Effect == "destructive" {
+					if summary, ok := destructiveSummary(i, kind, stmt.SQL, affected); ok {
+						summaries = append(summaries, summary)
+					}
+				}
 			}
 		}
 		resp.Statements = append(resp.Statements, result)
 	}
 
+	resp.DiscoveredDatabases = s.discovered
 	resp.TopSummaries, resp.SummaryBytes = packSummaries(summaries)
 	for _, summary := range resp.TopSummaries {
 		if summary.CrossDatabase {
@@ -452,8 +478,13 @@ func (s *session) planQuery(index int, sql string) (PlanSummary, queryCost, []st
 	}
 	cross := len(dbs) > 1
 	factor := 1.0
+	attach := false
 	if cross {
 		factor = math.Pow(CrossDatabasePenalty, float64(len(dbs)-1))
+		if s.usesDuckDB(dbs) || s.sessionDialect() == cost.DialectDuckDB {
+			factor *= cost.DuckDBAttachPenalty
+			attach = true
+		}
 	}
 
 	root := result.Root
@@ -493,6 +524,9 @@ func (s *session) planQuery(index int, sql string) (PlanSummary, queryCost, []st
 	summary.Plan = truncateText(summary.Plan, 512)
 	if cross {
 		crossNote := fmt.Sprintf("cross-database join (%s) penalised x%.2f per extra database", strings.Join(sortedKeys(dbs), ","), CrossDatabasePenalty)
+		if attach {
+			crossNote += fmt.Sprintf("; duckdb ATTACH pushdown failure x%.2f", cost.DuckDBAttachPenalty)
+		}
 		if summary.Note == "" {
 			summary.Note = crossNote
 		} else {
@@ -700,8 +734,15 @@ var (
 	reDropIndex    = regexp.MustCompile(`(?is)^drop\s+index\s+(?:if\s+exists\s+)?(.+?)(?:\s+on\s+(.+?))?\s*$`)
 	reCreateSchema = regexp.MustCompile(`(?is)^create\s+schema\s+(?:if\s+not\s+exists\s+)?(.+?)\s*$`)
 	reDropSchema   = regexp.MustCompile(`(?is)^drop\s+schema\s+(?:if\s+exists\s+)?(.+?)\s*$`)
+	reCreateDB     = regexp.MustCompile(`(?is)^create\s+database\s+(?:if\s+not\s+exists\s+)?([a-z_][a-z0-9_$]*)\s*$`)
+	reAttachDB     = regexp.MustCompile(`(?is)^attach\s+(?:database\s+)?'[^']*'\s+as\s+([a-z_][a-z0-9_$]*)\s*(?:\(([^)]*)\))?\s*$`)
+	reAttachType   = regexp.MustCompile(`(?is)\btype\s+([a-z][a-z0-9_]*)\b`)
+	reUseDB        = regexp.MustCompile(`(?is)^use\s+([a-z_][a-z0-9_$]*)\s*$`)
+	reTruncate     = regexp.MustCompile(`(?is)^truncate\s+(?:table\s+)?(.+?)\s*$`)
 	reAlterColumn  = regexp.MustCompile(`(?is)^alter\s+table\s+(.+?)\s+add\s+(?:column\s+)?(.+?)\s*$`)
+	reDropColumn   = regexp.MustCompile(`(?is)^alter\s+table\s+(.+?)\s+drop\s+(?:column\s+)?([a-z_][a-z0-9_$]*)\s*$`)
 	reInsertRows   = regexp.MustCompile(`(?is)\bvalues\b(.*)$`)
+	reWhere        = regexp.MustCompile(`(?i)\bwhere\b`)
 )
 
 func classify(sql string) (string, error) {
@@ -709,7 +750,7 @@ func classify(sql string) (string, error) {
 	switch keyword {
 	case "select", "with":
 		return "select", nil
-	case "create", "drop", "alter":
+	case "create", "drop", "alter", "truncate", "attach", "use":
 		return "ddl", nil
 	case "insert", "update", "delete":
 		return keyword, nil
@@ -728,8 +769,162 @@ func firstWord(sql string) string {
 	return trimmed
 }
 
+// classifyEffect labels a statement statically. It never executes anything: the
+// batch is a simulation on the ephemeral catalog either way.
+func classifyEffect(kind, sql string) string {
+	switch kind {
+	case "select":
+		return "read"
+	case "insert":
+		return "write"
+	case "update", "delete":
+		if reWhere.MatchString(sql) {
+			return "write"
+		}
+		return "destructive"
+	case "ddl":
+		if isDestructiveDDL(sql) {
+			return "destructive"
+		}
+		return "write"
+	}
+	return ""
+}
+
+func isDestructiveDDL(sql string) bool {
+	lower := strings.ToLower(strings.TrimSpace(sql))
+	switch {
+	case strings.HasPrefix(lower, "drop "), strings.HasPrefix(lower, "truncate"):
+		return true
+	case strings.HasPrefix(lower, "alter ") && reDropColumn.MatchString(lower):
+		return true
+	}
+	return false
+}
+
+// destructiveOp names the operation without leaking identifiers or raw SQL.
+func destructiveOp(sql string) string {
+	fields := strings.Fields(strings.ToLower(strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(sql), ";"))))
+	if len(fields) == 0 {
+		return "destructive"
+	}
+	switch fields[0] {
+	case "drop":
+		if len(fields) > 1 {
+			return "DROP " + strings.ToUpper(fields[1])
+		}
+		return "DROP"
+	case "truncate":
+		return "TRUNCATE"
+	case "delete":
+		return "DELETE (no WHERE)"
+	case "update":
+		return "UPDATE (no WHERE)"
+	case "alter":
+		return "ALTER TABLE ... DROP COLUMN"
+	}
+	return strings.ToUpper(fields[0])
+}
+
+func destructiveRisk(op string) string {
+	switch op {
+	case "DROP TABLE":
+		return "destructive: full table lock + downstream dependency breakage"
+	case "DROP SCHEMA":
+		return "destructive: schema and every contained object are removed"
+	case "DROP INDEX":
+		return "destructive: index removal can force later sequential scans"
+	case "TRUNCATE":
+		return "destructive: full table lock + irreversible row deletion"
+	case "DELETE (no WHERE)", "UPDATE (no WHERE)":
+		return "destructive: full table lock + every row affected"
+	case "ALTER TABLE ... DROP COLUMN":
+		return "destructive: downstream dependency breakage + table rewrite"
+	}
+	return "destructive: irreversible catalog change"
+}
+
+// destructiveSummary gives the model the risk without a cost plan, keeping the
+// published PlanSummary shape (at least one table, a non-empty plan).
+func destructiveSummary(index int, kind, sql string, affected []string) (PlanSummary, bool) {
+	tables := affectedTargets(affected)
+	if len(tables) == 0 {
+		return PlanSummary{}, false
+	}
+	op := destructiveOp(sql)
+	return PlanSummary{
+		Statement: index,
+		Kind:      kind,
+		Tables:    tables,
+		Plan:      op + " (simulated on the ephemeral catalog)",
+		Cost:      0,
+		Rows:      0,
+		Risk:      destructiveRisk(op),
+	}, true
+}
+
+func affectedTargets(affected []string) []string {
+	out := make([]string, 0, len(affected))
+	seen := map[string]bool{}
+	for _, entry := range affected {
+		if i := strings.Index(entry, " on "); i >= 0 {
+			entry = entry[i+4:]
+		}
+		fields := strings.Fields(entry)
+		if len(fields) > 1 {
+			entry = fields[len(fields)-1]
+		}
+		entry = strings.TrimSpace(entry)
+		if entry == "" || seen[entry] {
+			continue
+		}
+		seen[entry] = true
+		out = append(out, entry)
+	}
+	if len(out) > MaxJoinsPerBlock+1 {
+		out = out[:MaxJoinsPerBlock+1]
+	}
+	return out
+}
+
+func (s *session) usesDuckDB(dbs map[string]bool) bool {
+	for _, db := range s.databases {
+		if dbs[db.Name] && db.Dialect == cost.DialectDuckDB {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *session) applyDDL(sql string) ([]string, error) {
 	trimmed := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(sql), ";"))
+	if m := reAttachDB.FindStringSubmatch(trimmed); m != nil {
+		name := norm(m[1])
+		dialect := "duckdb"
+		if m[2] != "" {
+			if t := reAttachType.FindStringSubmatch(m[2]); t != nil {
+				dialect = normalizeDialect(t[1])
+			}
+		}
+		s.declareDatabase(name, dialect, "main")
+		return []string{"database " + name}, nil
+	}
+	if m := reUseDB.FindStringSubmatch(trimmed); m != nil {
+		name := norm(m[1])
+		if s.databaseIndex(name) < 0 {
+			if s.isDiscovered(name) {
+				return nil, fmt.Errorf("batch: database %q is declared but not mounted", name)
+			}
+			return nil, fmt.Errorf("batch: database %q is not in the session catalog", name)
+		}
+		s.defaultDB = name
+		return []string{"database " + name}, nil
+	}
+	if m := reCreateDB.FindStringSubmatch(trimmed); m != nil {
+		name := norm(m[1])
+		s.declareDatabase(name, s.sessionDialect(), s.defaultSch)
+		return []string{"database " + name}, nil
+	}
 	if m := reCreateTable.FindStringSubmatch(trimmed); m != nil {
 		name := strings.TrimSpace(m[1])
 		if _, err := s.resolve(name); err == nil {
@@ -749,7 +944,7 @@ func (s *session) applyDDL(sql string) ([]string, error) {
 		if len(parts) > 0 {
 			tbl.Name = parts[len(parts)-1]
 		}
-		db, sc, err := s.createTarget(parts)
+		db, sc, err := s.tableTarget(parts)
 		if err != nil {
 			return nil, err
 		}
@@ -813,11 +1008,14 @@ func (s *session) applyDDL(sql string) ([]string, error) {
 			}
 		}
 		s.reset()
-		return []string{"index " + name + " on " + target}, nil
+		if target != "" {
+			return []string{"index " + name + " on " + target}, nil
+		}
+		return []string{"index " + name}, nil
 	}
 	if m := reCreateSchema.FindStringSubmatch(trimmed); m != nil {
 		parts := splitName(m[1])
-		db, _, err := s.createTarget(parts)
+		db, err := s.schemaTarget(parts)
 		if err != nil {
 			return nil, err
 		}
@@ -845,6 +1043,27 @@ func (s *session) applyDDL(sql string) ([]string, error) {
 		}
 		return nil, fmt.Errorf("batch: schema %q is not in the session catalog", name)
 	}
+	if m := reTruncate.FindStringSubmatch(trimmed); m != nil {
+		ref, err := s.resolve(m[1])
+		if err != nil {
+			return nil, err
+		}
+		tbl := ref.table
+		tbl.Rows = 0
+		s.setTable(ref, tbl)
+		s.reset()
+		return []string{"table " + ref.qualified}, nil
+	}
+	if m := reDropColumn.FindStringSubmatch(trimmed); m != nil {
+		ref, err := s.resolve(m[1])
+		if err != nil {
+			return nil, err
+		}
+		col := norm(m[2])
+		s.setTable(ref, dropColumn(ref.table, col))
+		s.reset()
+		return []string{"column " + ref.qualified + "." + col}, nil
+	}
 	if m := reAlterColumn.FindStringSubmatch(trimmed); m != nil {
 		ref, err := s.resolve(m[1])
 		if err != nil {
@@ -866,7 +1085,7 @@ func (s *session) applyDDL(sql string) ([]string, error) {
 
 func dropIndex(tbl catalog.Table, name string) catalog.Table {
 	out := tbl
-	out.Indexes = out.Indexes[:0]
+	out.Indexes = make([]catalog.Index, 0, len(tbl.Indexes))
 	for _, idx := range tbl.Indexes {
 		if idx.Name != name {
 			out.Indexes = append(out.Indexes, idx)
@@ -875,21 +1094,131 @@ func dropIndex(tbl catalog.Table, name string) catalog.Table {
 	return out
 }
 
-func (s *session) createTarget(parts []string) (int, int, error) {
-	db, schema := s.defaultDB, s.defaultSch
-	switch len(parts) {
-	case 1:
-		schema = parts[0]
-	case 2:
-		db, schema = parts[0], parts[1]
-	}
-	dbIdx := -1
-	for i, entry := range s.databases {
-		if entry.Name == db {
-			dbIdx = i
-			break
+func dropColumn(tbl catalog.Table, name string) catalog.Table {
+	out := tbl
+	out.Columns = make([]catalog.Column, 0, len(tbl.Columns))
+	for _, col := range tbl.Columns {
+		if col.Name != name {
+			out.Columns = append(out.Columns, col)
 		}
 	}
+	out.Indexes = make([]catalog.Index, 0, len(tbl.Indexes))
+	for _, idx := range tbl.Indexes {
+		if len(idx.Columns) == 0 || idx.Columns[0] != name {
+			out.Indexes = append(out.Indexes, idx)
+		}
+	}
+	return out
+}
+
+// normalizeDialect maps an ATTACH TYPE option to a known profile. ATTACH is a
+// DuckDB feature, so an unrecognised type stays duckdb instead of guessing.
+func normalizeDialect(name string) string {
+	switch strings.ToLower(strings.TrimSpace(name)) {
+	case "postgres", "postgresql":
+		return "postgres"
+	case "mysql", "mariadb":
+		return "mysql"
+	case "sqlite":
+		return "sqlite"
+	case "clickhouse":
+		return "clickhouse"
+	case "bigquery":
+		return "bigquery"
+	case "snowflake":
+		return "snowflake"
+	case "duckdb":
+		return "duckdb"
+	}
+	return "duckdb"
+}
+
+func (s *session) databaseIndex(name string) int {
+	for i, db := range s.databases {
+		if db.Name == name {
+			return i
+		}
+	}
+	return -1
+}
+
+func (s *session) isDiscovered(name string) bool {
+	name = truncateText(name, 128)
+	for _, db := range s.discovered {
+		if db.Name == name {
+			return true
+		}
+	}
+	return false
+}
+
+// declareDatabase mounts a database while there is room. Beyond the 16-database
+// limit it is reported, never mounted: extra declarations must not fail the
+// whole import.
+func (s *session) declareDatabase(name, dialect, seedSchema string) bool {
+	if s.databaseIndex(name) >= 0 {
+		return true
+	}
+	if len(s.databases) >= MaxDatabases {
+		if !s.isDiscovered(name) {
+			s.discovered = append(s.discovered, DiscoveredDatabase{Name: truncateText(name, 128), Dialect: dialect})
+		}
+		return false
+	}
+	s.databases = append(s.databases, Database{Name: name, Dialect: dialect, Schemas: []Schema{{Name: seedSchema}}})
+	s.reset()
+	return true
+}
+
+func (s *session) sessionDialect() string {
+	if i := s.databaseIndex(s.defaultDB); i >= 0 {
+		if s.databases[i].Dialect != "" {
+			return s.databases[i].Dialect
+		}
+	}
+	for _, db := range s.databases {
+		if db.Dialect != "" {
+			return db.Dialect
+		}
+	}
+	return "postgres"
+}
+
+// tableTarget resolves where a CREATE TABLE goes: an unqualified name uses the
+// session default schema, unlike CREATE SCHEMA whose single part is the schema.
+func (s *session) tableTarget(parts []string) (int, int, error) {
+	switch len(parts) {
+	case 1:
+		db, schema := s.defaultDB, s.defaultSch
+		return s.locate(db, schema)
+	case 2:
+		return s.locate(s.defaultDB, parts[0])
+	case 3:
+		return s.locate(parts[0], parts[1])
+	default:
+		return 0, 0, fmt.Errorf("batch: invalid table name %q", strings.Join(parts, "."))
+	}
+}
+
+// schemaTarget resolves only the database of a CREATE SCHEMA; the schema itself
+// is the new object, so requiring it to exist would reject every CREATE SCHEMA.
+func (s *session) schemaTarget(parts []string) (int, error) {
+	db := s.defaultDB
+	switch len(parts) {
+	case 1:
+	case 2:
+		db = parts[0]
+	default:
+		return 0, fmt.Errorf("batch: invalid schema name %q", strings.Join(parts, "."))
+	}
+	if idx := s.databaseIndex(db); idx >= 0 {
+		return idx, nil
+	}
+	return 0, fmt.Errorf("batch: database %q is not in the session catalog", db)
+}
+
+func (s *session) locate(db, schema string) (int, int, error) {
+	dbIdx := s.databaseIndex(db)
 	if dbIdx < 0 {
 		return 0, 0, fmt.Errorf("batch: database %q is not in the session catalog", db)
 	}

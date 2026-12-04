@@ -15,6 +15,7 @@
     "bottleneck": { "type": "string", "maxLength": 256 },
     "cross_database": { "type": "boolean" },
     "recommended_ddl": { "type": "array", "maxItems": 2, "items": { "type": "string", "maxLength": 1024 } },
-    "note": { "type": "string", "maxLength": 512 }
+    "note": { "type": "string", "maxLength": 512 },
+    "risk": { "type": "string", "maxLength": 256 }
   }
 }

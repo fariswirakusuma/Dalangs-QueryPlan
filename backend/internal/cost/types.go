@@ -21,6 +21,22 @@ const HashBuildPenalty = 4.0
 
 const DefaultSelectivity = 0.01
 
+// DialectDuckDB is the only profile whose columnar/vectorized behaviour the
+// cost model models explicitly. Every other dialect keeps the row-oriented
+// PostgreSQL defaults above; no existing postgres/mysql constant changes.
+const DialectDuckDB = "duckdb"
+
+// DuckDB profile. A columnar scan reads only the projected columns, a hash join
+// keeps its build side in a vector budget, and a cross-database join has to go
+// through ATTACH, whose pushdown can fail. These are deterministic constants,
+// not estimates from data.
+const (
+	DuckDBVectorBudgetBytes = 64 << 20 // build-side bytes held in memory
+	DuckDBBuildRowBytes     = 64       // approximate bytes per build-side row
+	DuckDBSpillPenalty      = 1.25     // multiplier when the build side spills
+	DuckDBAttachPenalty     = 1.25     // extra factor for an ATTACH cross-DB join
+)
+
 var ErrUnknownTable = errors.New("cost: table not in catalog")
 
 type Node struct {

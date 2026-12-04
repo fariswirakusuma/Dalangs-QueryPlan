@@ -8,9 +8,11 @@
 		note,
 		result,
 		busy = false,
+		canApply = false,
 		onAllow,
 		onDeny,
 		onCall,
+		onApply,
 		onClose
 	}: {
 		declaredServers: string[];
@@ -25,20 +27,25 @@
 			detail?: string;
 		} | null;
 		busy?: boolean;
-		onAllow: (url: string) => void | Promise<void>;
+		canApply?: boolean;
+		onAllow: (url: string, token?: string) => void | Promise<void>;
 		onDeny: (url: string) => void;
 		onCall: (server: string, tool: string, args: unknown) => void | Promise<void>;
+		onApply?: () => void;
 		onClose: () => void;
 	} = $props();
 
 	let url = $state('');
+	let token = $state('');
 	let localError = $state('');
 	let selectedServer = $state('');
 	let selectedTool = $state('');
 	let argsText = $state('{}');
 
+	/** Only the metadata bridge tools this MVP declares are shown. */
+	const ALLOWED_TOOLS = ['introspect_catalog', 'explain_plan'];
 	const activeServer = $derived(servers.find((server) => server.url === selectedServer) ?? servers[0]);
-	const activeTools = $derived(activeServer?.tools ?? []);
+	const activeTools = $derived((activeServer?.tools ?? []).filter((tool) => ALLOWED_TOOLS.includes(tool.name)));
 	const activeTool = $derived(activeTools.find((tool) => tool.name === selectedTool) ?? activeTools[0]);
 
 	function submit(event: SubmitEvent) {
@@ -51,7 +58,7 @@
 			localError = error instanceof Error ? error.message : String(error);
 			return;
 		}
-		void onAllow(raw);
+		void onAllow(raw, token.trim() || undefined);
 	}
 
 	function deny() {
@@ -83,11 +90,13 @@
 		<h2 id="mcp-title">Discover MCP service</h2>
 		<p class="detail">
 			Third-party MCP discovery and calls require explicit consent before any network contact. Invalid
-			endpoints and denied requests fail closed; credentials and private context never leave this tab.
+			endpoints and denied requests fail closed; an authorization token is scoped to the exact endpoint and
+			never reaches the LLM router, a peer site, telemetry, or a log.
 		</p>
 		<p class="scope">
-			Each server is discovered with JSON-RPC <code>initialize</code> + <code>tools/list</code>. A tool call
-			shows the destination and arguments first, then sends <code>tools/call</code> without credentials.
+			Metadata-only bridge: the closed tool allowlist is <code>introspect_catalog</code> and
+			<code>explain_plan</code>. Discovery uses JSON-RPC <code>initialize</code> + <code>tools/list</code>;
+			no raw row data is requested. An authorization token is stored against the exact endpoint only.
 		</p>
 
 		<div class="declared">
@@ -114,6 +123,17 @@
 				spellcheck="false"
 			/>
 			<p class="hint">HTTPS required; localhost HTTP allowed for development. No embedded credentials.</p>
+
+			<label class="label" for="mcp-token">Authorization token (optional)</label>
+			<input
+				id="mcp-token"
+				type="password"
+				bind:value={token}
+				placeholder="stored only for this exact MCP endpoint"
+				autocomplete="off"
+				spellcheck="false"
+			/>
+			<p class="hint">Kept in destination-scoped memory; never sent to the LLM router, a peer, telemetry, or a log.</p>
 
 			{#if localError}
 				<p class="status error" role="alert">Fail-closed: {localError}</p>
@@ -200,6 +220,10 @@
 							<p class="empty">This server exposes no tools.</p>
 						{/if}
 					</div>
+
+					<button type="button" class="apply" onclick={onApply} disabled={!canApply || busy}>
+						Apply via MCP (Requires Confirmation)
+					</button>
 				{/if}
 			{/if}
 
@@ -306,6 +330,22 @@
 	.server-list div { display: grid; min-width: 0; gap: 0.1rem; }
 	.count { flex: 0 0 auto; color: var(--text-muted); font-size: 11px; }
 	.call { display: grid; gap: 0.35rem; margin-top: 0.6rem; }
+	.apply {
+		width: 100%;
+		margin-top: 0.4rem;
+		border: 1px solid var(--danger);
+		border-bottom: 2px solid var(--danger-hover);
+		border-radius: 6px;
+		background: var(--bg-surface);
+		padding: 0.45rem 0.8rem;
+		color: var(--danger);
+		font: inherit;
+		font-size: 12.5px;
+		font-weight: 700;
+		cursor: pointer;
+	}
+	.apply:hover:not(:disabled) { background: rgba(220, 38, 38, 0.06); }
+	.apply:disabled { opacity: 0.45; cursor: not-allowed; }
 	.row { display: grid; grid-template-columns: 1fr 1fr; gap: 0.5rem; }
 	.field { display: grid; gap: 0.2rem; min-width: 0; }
 	.field label { margin: 0; }

@@ -120,7 +120,7 @@ test('refuses the cross-site peer call when consent is denied', async ({ page })
 	// The published manifest advertises no default peer, so the visitor names
 	// the second origin explicitly. The local peer server runs on 3031.
 	await page.locator('#peer-url').fill('http://localhost:3031/dba_policy');
-	await page.getByRole('button', { name: 'Ask Peer Network' }).click();
+	await page.getByRole('button', { name: 'Consult Peer Agent' }).click();
 
 	// The dialog must name the exact target and the fields that would travel.
 	const dialog = page.getByRole('alertdialog');

@@ -104,6 +104,8 @@ import { formatDuration } from '#lib/format';
 		main_thread_blocking_ms: 'Long tasks on the UI thread',
 		batch_statements_count: 'Statements the module analyzed in one batch call',
 		plan_summary_bytes: 'PLAN SUMMARY payload size the module reported',
+		mcp_calls_count: 'Metadata-only MCP calls actually made',
+		destructive_statements_blocked_count: 'Destructive statements halted by the confirmation gate',
 		sly_data_filtered_fields_count: 'Private fields removed for the peer',
 		tool_call_count: 'Tool calls executed in this run'
 	};
@@ -140,6 +142,17 @@ import { formatDuration } from '#lib/format';
 		<dl class="facts">
 			<div><dt>Statements</dt><dd class="num">{show(valueOf('batch_statements_count'))}</dd></div>
 			<div><dt>PlanSummary bytes</dt><dd class="num">{show(valueOf('plan_summary_bytes'))}</dd></div>
+		</dl>
+	</section>
+
+	<section class="viz-card">
+		<div class="viz-head">
+			<h3>MCP &amp; Safety</h3>
+			<span class="viz-total">events that happened</span>
+		</div>
+		<dl class="facts">
+			<div><dt>MCP calls</dt><dd class="num">{show(valueOf('mcp_calls_count'))}</dd></div>
+			<div><dt>Destructive blocked</dt><dd class="num">{show(valueOf('destructive_statements_blocked_count'))}</dd></div>
 		</dl>
 	</section>
 

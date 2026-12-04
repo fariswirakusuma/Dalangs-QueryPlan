@@ -1,7 +1,9 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import AppHeader from '#lib/components/AppHeader.svelte';
+	import ConfirmActionModal from '#lib/components/ConfirmActionModal.svelte';
 	import ConsentModal from '#lib/components/ConsentModal.svelte';
+	import ExportBundleButton from '#lib/components/ExportBundleButton.svelte';
 	import McpDialog from '#lib/components/McpDialog.svelte';
 	import OptimizationTab from '#lib/components/OptimizationTab.svelte';
 	import OverviewTab from '#lib/components/OverviewTab.svelte';
@@ -19,6 +21,7 @@
 	let settingsOpen = $state(false);
 	let mcpOpen = $state(false);
 	let mcpBusy = $state(false);
+	let applyBusy = $state(false);
 
 	onMount(() => {
 		void session.boot();
@@ -78,6 +81,10 @@
 			<p class="muted">Loading the published network, telemetry contract, and presets…</p>
 		</section>
 	{:else}
+		<div class="action-row">
+			<ExportBundleButton disabled={!session.result} onExport={() => session.exportFiles()} />
+		</div>
+
 		<WorkspaceTabs {tabs} {tab} onSelect={(id) => (tab = id as Tab)} />
 
 		<div id="panel-overview" role="tabpanel" aria-labelledby="tab-overview" hidden={tab !== 'overview'}>
@@ -107,6 +114,20 @@
 
 <ConsentModal request={session.consentRequest} onDecide={(decision) => session.decideConsent(decision)} />
 
+<ConfirmActionModal
+	request={session.mcpApply}
+	busy={applyBusy}
+	onConfirm={async (mode) => {
+		applyBusy = true;
+		try {
+			await session.confirmMcpApply(mode);
+		} finally {
+			applyBusy = false;
+		}
+	}}
+	onCancel={() => session.cancelMcpApply()}
+/>
+
 {#if mcpOpen}
 	<McpDialog
 		declaredServers={session.declaredMcpServers}
@@ -114,10 +135,12 @@
 		note={session.mcpNote}
 		result={session.mcpResult}
 		busy={mcpBusy}
-		onAllow={async (url) => {
+		canApply={Boolean(session.result?.summary.export_sql || session.result?.plan.exportSql) &&
+			session.mcpServers.some((server) => server.tools.some((tool) => tool.name === 'explain_plan'))}
+		onAllow={async (url, token) => {
 			mcpBusy = true;
 			try {
-				await session.approveMcpDiscovery(url);
+				await session.approveMcpDiscovery(url, token);
 			} finally {
 				mcpBusy = false;
 			}
@@ -132,6 +155,10 @@
 			} finally {
 				mcpBusy = false;
 			}
+		}}
+		onApply={() => {
+			mcpOpen = false;
+			session.requestMcpApply();
 		}}
 		onClose={() => (mcpOpen = false)}
 	/>
@@ -162,6 +189,11 @@
 		margin-inline: auto;
 		padding-inline: clamp(0.75rem, 2vw, 1.5rem);
 		padding-block: 1.25rem 3rem;
+	}
+	.action-row {
+		display: flex;
+		justify-content: flex-end;
+		margin-bottom: 0.5rem;
 	}
 	/* The two boot states only: every other panel comes from Panel.svelte. */
 	.boot-panel {
