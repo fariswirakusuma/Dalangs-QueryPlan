@@ -154,7 +154,8 @@
               "type": "string"
             }
           }
-        }
+        },
+        "additionalProperties": true
       },
       "description": "Front agent that validates the SQL request, calls the Wasm cost model, and delegates bottleneck and index analysis.",
       "function": {
@@ -227,7 +228,8 @@
               "type": "string"
             }
           }
-        }
+        },
+        "additionalProperties": true
       },
       "description": "Specialist that identifies the dominant access-path or join bottleneck from the computed plan.",
       "function": {
@@ -351,7 +353,8 @@
               "type": "string"
             }
           }
-        }
+        },
+        "additionalProperties": true
       },
       "description": "Specialist that projects and scores index candidates against the computed plan.",
       "function": {

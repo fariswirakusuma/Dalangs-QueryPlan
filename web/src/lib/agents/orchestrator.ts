@@ -36,6 +36,7 @@ import { isAbort } from './errors';
 import { PeerClient } from './peerClient';
 import type { PeerResult } from './peerUrl';
 import { validateAgainst, validateNetwork } from './validator';
+import { normalizeAgentOutput } from './outputNormalizer';
 
 export type { PeerOutcome, PeerResult } from './peerUrl';
 
@@ -600,7 +601,10 @@ export class AgentRuntime {
 			}
 
 			if (result.toolCalls.length === 0) {
-				const output = parseJsonAnswer(result.text);
+				const parsed = parseJsonAnswer(result.text);
+				// Repair cross-model shape differences (object-for-string, quoted
+				// numbers, single item for an array) before the schema check.
+				const output = parsed === null ? null : normalizeAgentOutput(agent.output_schema, parsed);
 				if (output !== null) return output;
 				// An empty assistant turn is rejected by the proxy schema
 				// ("content is empty"), so it is never forwarded: only a real

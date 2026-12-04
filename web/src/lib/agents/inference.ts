@@ -7,6 +7,7 @@
 // never enters a message, a log line, or telemetry.
 
 import type { JsonSchema } from '#lib/types/agent';
+import { stripReasoning } from './outputNormalizer';
 import { parseJsonLoose } from './jsonRepair';
 
 export interface ToolCall {
@@ -414,7 +415,8 @@ async function streamChatOnce(
 /** Extracts the first JSON object or array from a model answer. */
 export function parseJsonAnswer(text: string): unknown | null {
 	try {
-		return parseJsonLoose(text);
+		// Some models answer with a reasoning block before the JSON.
+		return parseJsonLoose(stripReasoning(text));
 	} catch {
 		return null;
 	}
