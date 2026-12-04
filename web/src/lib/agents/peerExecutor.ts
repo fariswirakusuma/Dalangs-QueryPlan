@@ -17,6 +17,8 @@ export interface PeerExecution {
 	slot: InferenceConfig | null;
 	peerId: string;
 	frontAgent: PeerFrontAgent;
+	/** The delegated request text: conversation, not private sly_data. */
+	requestText?: string;
 	slyData: Record<string, unknown>;
 	policy: unknown;
 	metrics: MetricsSink;
@@ -96,6 +98,7 @@ export async function executePeerFrontAgent(exec: PeerExecution): Promise<PeerRe
 					content: JSON.stringify({
 						peer: exec.peerId,
 						agent: name,
+						...(exec.requestText ? { request: exec.requestText } : {}),
 						sly_data: exec.slyData,
 						...(parent ? { parent: parent.slice(0, 1200) } : {})
 					})

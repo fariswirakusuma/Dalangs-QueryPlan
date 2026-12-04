@@ -7,25 +7,41 @@
 // `$state` works in `.svelte.ts`, which is why this file carries the runes while
 // no component does any orchestration.
 
-import type { AgentManifest, NetworkDefinition } from '#lib/types/agent';
+import type { AgentManifest, ModelPolicy, NetworkDefinition } from '#lib/types/agent';
 import type { Catalog, CatalogIndex, CatalogTable, Preset } from '#lib/types/catalog';
+import type { BatchResult } from '#lib/types/plan';
 import { LongTaskMeter, Telemetry } from '#lib/state/telemetryStore';
 import type { MetricDefinition, MetricValue } from '#lib/types/telemetry';
 import { CatalogStore } from '#lib/state/catalogStore.svelte';
 import { QueryTabsStore } from '#lib/state/queryTabsStore.svelte';
 import { InferenceStore, type InferenceTarget } from '#lib/state/inferenceStore.svelte';
 import { WasmBridge } from '#lib/wasm/workerClient';
+import { recordBatchMetrics } from '#lib/telemetry/batch';
 import { ConsentGate, type ConsentDecision, type ConsentKind, type ConsentRequest } from './consentGuard';
-import type { InferenceSettings } from './inference';
+import type { InferenceConfig, InferenceSettings } from './inference';
 import { AgentRuntime, type ActionClient, type PeerResult, type RunResult } from './orchestrator';
 import { composeSummary, detectBottleneck, projectIndexes } from './wasmVerifierTool';
 import { toRunError, type RunError } from './errors';
 import { exampleQuery } from './examples';
+import { BatchClient, singleStatementBatch } from './batchClient';
+import { ModelPolicyError, preflightModel, type ModelSlot } from './modelPolicy';
 import { McpClient, type McpCallResult, type McpServer } from './mcpClient';
 import { validateMcpUrl } from './peerUrl';
 import { validateAgainst, validateContractSet } from './validator';
 
 export type SessionStatus = 'loading' | 'ready' | 'error';
+
+/** The locked Profile 0.3 run order, shown in the existing pipeline component. */
+export const LIFECYCLE_STAGES = [
+	'discovery',
+	'preflight',
+	'consent',
+	'wasm grounding',
+	'orchestration',
+	'outcome audit'
+] as const;
+
+export type StageState = 'pending' | 'active' | 'done' | 'failed';
 
 export class PlaygroundSession {
 	catalogStore = new CatalogStore();
@@ -73,12 +89,28 @@ export class PlaygroundSession {
 	/** Monotonic start time of the agent that is currently streaming. */
 	agentStartedAt = $state<Record<string, number>>({});
 	agentNames = $derived(this.network?.tools.map((agent) => agent.name) ?? []);
+	/** Last single-statement batch result; null until the visitor runs one. */
+	batch = $state<BatchResult | null>(null);
+	batchError = $state<string | null>(null);
+	/** Locked six-stage lifecycle for the latest run. */
+	stages = $state<Record<string, StageState>>({});
+	/** Only non-pending stages, for the existing AgentPipeline pills. */
+	lifecycleStatus = $derived(
+		Object.fromEntries(
+			Object.entries(this.stages).filter(([, state]) => state !== 'pending')
+		) as Record<string, 'active' | 'done' | 'failed'>
+	);
+
+	get lifecycleStages(): readonly string[] {
+		return LIFECYCLE_STAGES;
+	}
 
 	#bridge?: WasmBridge;
 	#bridgeReady?: Promise<void>;
 	#telemetry?: Telemetry;
 	#consent?: ConsentGate;
 	#runtime?: AgentRuntime;
+	#modelPolicy: ModelPolicy | null = null;
 	#computeController: AbortController | null = null;
 	#mcp = new McpClient();
 	#mcpOpenedAt = 0;
@@ -148,6 +180,45 @@ export class PlaygroundSession {
 		return this.result?.trace.find((step) => step.model)?.model ?? '';
 	}
 
+	/** One lifecycle transition; copied so Svelte sees a new record. */
+	#stage(name: string, state: StageState): void {
+		this.stages = { ...this.stages, [name]: state };
+	}
+
+	#resetStages(): void {
+		this.stages = Object.fromEntries(LIFECYCLE_STAGES.map((stage) => [stage, 'pending'])) as Record<
+			string,
+			StageState
+		>;
+	}
+
+	/** A failure must not be overwritten by a late success. */
+	#finishStage(name: string): void {
+		if (this.stages[name] !== 'failed') this.#stage(name, 'done');
+	}
+
+	#failActiveStages(): void {
+		for (const [name, state] of Object.entries(this.stages)) {
+			if (state === 'active') this.#stage(name, 'failed');
+		}
+	}
+
+	/** Active model slots, with the context windows the picker already learned. */
+	#modelSlots(): ModelSlot[] {
+		const slots: ModelSlot[] = [];
+		const add = (config: InferenceConfig | null): void => {
+			if (!config) return;
+			slots.push({
+				mode: config.mode,
+				model: config.model,
+				contextTokens: this.inference.contextTokensFor(config.model)
+			});
+		};
+		add(this.inference.config());
+		for (const config of Object.values(this.inference.agentConfig())) add(config);
+		return slots;
+	}
+
 	/**
 	 * Boots the worker on first use. The module is ~4 MB raw, so letting it race
 	 * the first paint costs seconds on a 3G connection: nothing touches it until
@@ -192,9 +263,13 @@ export class PlaygroundSession {
 
 	async boot(): Promise<void> {
 		try {
+			this.inference.restore();
 			this.#telemetry = await Telemetry.load();
 			this.#consent = new ConsentGate(this.#telemetry);
-			this.#consent.subscribe((request) => (this.consentRequest = request));
+			this.#consent.subscribe((request) => {
+				this.consentRequest = request;
+				if (request) this.#stage('consent', 'active');
+			});
 			const cores = navigator.hardwareConcurrency;
 			if (typeof cores === 'number') this.#telemetry.record('os_logical_cores', cores);
 			const heapLimit = (performance as Performance & { memory?: { jsHeapSizeLimit: number } }).memory?.jsHeapSizeLimit;
@@ -216,6 +291,7 @@ export class PlaygroundSession {
 			}
 
 			this.network = definition;
+			this.#modelPolicy = manifest.inference.model_policy;
 			const presetUrls = manifest.cors.documents.filter((path) => path.startsWith('/presets/'));
 			this.catalogStore.presets = await Promise.all(presetUrls.map((path) => getJson<Preset>(path)));
 			if (this.catalogStore.presets.length > 0) {
@@ -228,9 +304,6 @@ export class PlaygroundSession {
 			await this.#rebuildRuntime();
 			this.status = 'ready';
 			this.#warmBridge();
-
-			// The BYOK key lives in this tab's memory only; drop it on unload.
-			window.addEventListener('beforeunload', this.#wipeKey);
 		} catch (error) {
 			this.status = 'error';
 			this.problem = error instanceof Error ? error.message : String(error);
@@ -238,7 +311,6 @@ export class PlaygroundSession {
 	}
 
 	dispose(): void {
-		window.removeEventListener('beforeunload', this.#wipeKey);
 		this.#bridge?.terminate();
 	}
 
@@ -320,6 +392,14 @@ export class PlaygroundSession {
 		this.peerResult = null;
 		this.agentStatus = {};
 		this.agentStartedAt = {};
+		this.batch = null;
+		this.batchError = null;
+		this.#resetStages();
+		// The local path calls no model, so preflight has nothing to reject.
+		this.#stage('discovery', 'done');
+		this.#stage('preflight', 'done');
+		this.#stage('consent', 'done');
+		this.#stage('wasm grounding', 'active');
 		this.#telemetry.reset();
 
 		const meter = new LongTaskMeter();
@@ -328,13 +408,18 @@ export class PlaygroundSession {
 		this.#computeController = controller;
 		try {
 			this.result = await this.#computeBaseline(controller.signal);
+			this.#finishStage('wasm grounding');
+			this.#stage('orchestration', 'done');
 		} catch (err) {
 			this.result = null;
+			this.#stage('wasm grounding', 'failed');
 			this.error = toRunError(err);
 			this.#telemetry.record('operation_outcome_status', this.error.kind === 'cancelled' ? 'cancelled' : 'failed');
 		} finally {
 			if (this.#computeController === controller) this.#computeController = null;
 			meter.stop(this.#telemetry);
+			this.#recordOrchestrationOverhead();
+			this.#stage('outcome audit', 'done');
 			this.#refreshMetrics();
 			this.running = false;
 		}
@@ -412,6 +497,10 @@ export class PlaygroundSession {
 		this.agentStatus = {};
 		this.agentStartedAt = {};
 		this.result = null;
+		this.batch = null;
+		this.batchError = null;
+		this.#resetStages();
+		this.#stage('discovery', 'done');
 		this.#telemetry.reset();
 
 		const meter = new LongTaskMeter();
@@ -419,17 +508,36 @@ export class PlaygroundSession {
 		const controller = new AbortController();
 		this.#computeController = controller;
 		try {
+			// Profile 0.3: discovery already ran at boot; preflight runs here,
+			// before the first Wasm call or model turn. An unsupported slot
+			// fails closed instead of spending a deadline.
+			this.#stage('preflight', 'active');
+			const refusal = preflightModel(this.#modelPolicy, this.#modelSlots());
+			if (refusal) throw new ModelPolicyError(refusal);
+			this.#stage('preflight', 'done');
+			this.#stage('consent', 'done');
+
 			// The Wasm baseline and the model run are independent: the first
 			// turn gets the query, not the plan. Start both now and publish the
 			// baseline the moment it lands, so PLAN COST renders while the
 			// model is still streaming.
+			this.#stage('wasm grounding', 'active');
 			let finished = false;
 			const baseline = this.#computeBaseline(controller.signal)
-				.catch(() => null) // a bad query is reported by the run itself
-				.then((value) => {
-					if (value && !finished) this.result = value;
-				});
+				.then(
+					(value) => {
+						if (value && !finished) this.result = value;
+						this.#finishStage('wasm grounding');
+						return value;
+					},
+					() => {
+						// a bad query is reported by the run itself
+						this.#stage('wasm grounding', 'failed');
+						return null;
+					}
+				);
 
+			this.#stage('orchestration', 'active');
 			const result = await this.#runtime.run({
 				query: this.sql,
 				catalog: $state.snapshot(this.catalog),
@@ -437,6 +545,7 @@ export class PlaygroundSession {
 			});
 			finished = true;
 			this.result = result;
+			this.#stage('orchestration', 'done');
 			// A provider that answered with an error is a fallback too, and the
 			// banner must say why instead of implying the model reasoned.
 			this.agenticFallback = !this.hasInference || Boolean(result.fallbackReason);
@@ -447,6 +556,10 @@ export class PlaygroundSession {
 			await baseline;
 		} catch (error) {
 			this.error = toRunError(error);
+			if (error instanceof ModelPolicyError) {
+				this.#telemetry.record('operation_outcome_status', 'failed');
+			}
+			this.#failActiveStages();
 			// Whatever was mid-flight is the one that failed.
 			for (const [name, status] of Object.entries(this.agentStatus)) {
 				if (status === 'active') this.agentStatus = { ...this.agentStatus, [name]: 'failed' };
@@ -454,9 +567,22 @@ export class PlaygroundSession {
 		} finally {
 			if (this.#computeController === controller) this.#computeController = null;
 			meter.stop(this.#telemetry);
+			this.#recordOrchestrationOverhead();
+			this.#stage('outcome audit', 'done');
 			this.#refreshMetrics();
 			this.running = false;
 		}
+	}
+
+	/** Time the loop spent outside Wasm and the model, measured once per run. */
+	#recordOrchestrationOverhead(): void {
+		if (!this.#telemetry) return;
+		const total = Number(this.#telemetry.value('agent_loop_total_ms') ?? 0);
+		if (total <= 0) return;
+		const llm = Number(this.#telemetry.value('llm_inference_ms') ?? 0);
+		const wasm = Number(this.#telemetry.value('wasm_exec_duration_ms') ?? 0);
+		const bridge = Number(this.#telemetry.value('js_wasm_bridge_overhead_ms') ?? 0);
+		this.#telemetry.record('orchestration_overhead_ms', Math.max(0, total - llm - wasm - bridge));
 	}
 
 	cancel(): void {
@@ -465,10 +591,51 @@ export class PlaygroundSession {
 		this.#runtime?.cancel();
 	}
 
+	/**
+	 * Smallest batch entry point: the current catalog and SQL as one statement.
+	 * BatchClient validates the published schemas and the 5-summary / 12 KiB
+	 * ceiling; a violation is reported, never treated as a plan.
+	 */
+	async analyzeBatch(): Promise<void> {
+		if (!this.#telemetry || this.running) return;
+		this.running = true;
+		this.error = null;
+		this.batch = null;
+		this.batchError = null;
+		const controller = new AbortController();
+		this.#computeController = controller;
+		try {
+			const client = new BatchClient(this.#getBridge());
+			this.batch = await client.run(
+				singleStatementBatch($state.snapshot(this.catalog), this.sql, this.presetName || 'dalangs'),
+				controller.signal
+			);
+			if (client.lastMeta) recordBatchMetrics(this.#telemetry, client.lastMeta);
+			this.#telemetry.record('operation_outcome_status', 'success');
+			this.#telemetry.record('tool_call_count', 1);
+		} catch (error) {
+			this.batchError = error instanceof Error ? error.message : String(error);
+			this.#telemetry.record(
+				'operation_outcome_status',
+				error instanceof Error && error.name === 'AbortError' ? 'cancelled' : 'failed'
+			);
+		} finally {
+			if (this.#computeController === controller) this.#computeController = null;
+			this.#refreshMetrics();
+			this.running = false;
+		}
+	}
+
 	async askPeer(): Promise<void> {
 		if (!this.#runtime) return;
 		this.error = null;
 		this.peerResult = null;
+		const refusal = preflightModel(this.#modelPolicy, this.#modelSlots());
+		if (refusal) {
+			this.error = toRunError(new ModelPolicyError(refusal));
+			this.#telemetry?.record('operation_outcome_status', 'failed');
+			return;
+		}
 		try {
 			this.peerResult = await this.#runtime.callPeer({
 				query: this.sql,
@@ -587,6 +754,7 @@ export class PlaygroundSession {
 		const waitMs = this.#mcpOpenedAt > 0 ? performance.now() - this.#mcpOpenedAt : 0;
 		this.#mcpOpenedAt = 0;
 		this.#consent?.record(decision, waitMs);
+		this.#finishStage('consent');
 		this.consentLog = [
 			{ at: new Date().toISOString(), kind, target, decision },
 			...this.consentLog
@@ -606,16 +774,14 @@ export class PlaygroundSession {
 			].slice(0, 20);
 		}
 		this.#consent?.decide(decision);
+		this.#finishStage('consent');
 	}
 
 	async saveSettings(next: InferenceSettings): Promise<void> {
 		this.inference.settings = next;
+		this.inference.persist();
 		await this.#rebuildRuntime();
 	}
-
-	#wipeKey = (): void => {
-		this.inference.wipeKeys();
-	};
 
 	async #rebuildRuntime(): Promise<void> {
 		if (!this.network || !this.#telemetry || !this.#consent) return;

@@ -22,6 +22,14 @@ Parameters:
   UpstreamModel:
     Type: String
     Default: openrouter/free
+  AllowedModels:
+    Type: String
+    Default: ""
+    Description: >
+      Optional comma-separated exact model ids the default router may spend the
+      server key on. Wildcards are rejected at boot; a model outside the list is
+      refused with 400 before any upstream request. Empty keeps the free-tier
+      rule (openrouter/free or a :free id). Must include UpstreamModel when set.
   FreeOnly:
     Type: String
     Default: "true"
@@ -66,6 +74,7 @@ Resources:
           ALLOWED_ORIGINS: !Join [",", !Ref AllowedOrigins]
           UPSTREAM_URL: !Ref UpstreamUrl
           UPSTREAM_MODEL: !Ref UpstreamModel
+          ALLOWED_MODELS: !Ref AllowedModels
           OPENROUTER_FREE_ONLY: !Ref FreeOnly
           UPSTREAM_KEY: !Ref UpstreamKey
           RATE_LIMIT_RPM: !Sub "${RateLimitRpm}"

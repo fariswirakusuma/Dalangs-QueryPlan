@@ -1,0 +1,991 @@
+// Package batch runs one stateful SQL batch inside the WeWasWasWasm module.
+//
+// A batch is a Database -> Schema -> Table session catalog plus an ordered list
+// of statements. DDL mutates the session catalog, so a SELECT later in the same
+// batch sees the index or table an earlier statement created. Nothing is
+// returned to the caller unless it asks to commit: the analysis is ephemeral by
+// design (AGENTS.md: no destructive catalog changes without a commit).
+//
+// Only the compact top-k PlanSummary leaves the module, never SQL text or the
+// AST: the LLM boundary must stay far below its context limit.
+package batch
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"math"
+	"regexp"
+	"sort"
+	"strings"
+	"time"
+	"unicode"
+
+	"github.com/fariswirakusuma/Dalangs-QueryPlan-Agentic/internal/catalog"
+	"github.com/fariswirakusuma/Dalangs-QueryPlan-Agentic/internal/cost"
+	"github.com/fariswirakusuma/Dalangs-QueryPlan-Agentic/internal/planner"
+)
+
+// Hard limits (Worldwide Agentic Web MVP Profile 0.3, project contract). Every
+// one is checked before the work it bounds, so an oversized batch is rejected
+// before it allocates.
+const (
+	MaxSQLBytes          = 5 << 20 // 5 MiB, or roughly 50k tokens
+	MaxStatements        = 500
+	MaxNestingDepth      = 16
+	MaxDatabases         = 16
+	MaxSchemasPerDB      = 32
+	MaxTablesPerSchema   = 250
+	MaxJoinsPerBlock     = 32
+	TopKSummaries        = 5
+	MaxSummaryBytes      = 2500
+	MaxLLMPayloadBytes   = 12 << 10
+	CrossDatabasePenalty = 1.5 // per extra database in one query block
+)
+
+var ErrLimit = errors.New("batch: hard limit exceeded")
+
+// Database is one dialect-profile entry of the session catalog.
+type Database struct {
+	Name    string   `json:"name"`
+	Dialect string   `json:"dialect,omitempty"`
+	Schemas []Schema `json:"schemas"`
+}
+
+type Schema struct {
+	Name   string          `json:"name"`
+	Tables []catalog.Table `json:"tables"`
+}
+
+type Request struct {
+	Databases       []Database  `json:"databases"`
+	DefaultDatabase string      `json:"default_database,omitempty"`
+	DefaultSchema   string      `json:"default_schema,omitempty"`
+	SearchPath      []string    `json:"search_path,omitempty"`
+	Statements      []Statement `json:"statements"`
+	Commit          bool        `json:"commit"`
+}
+
+type Statement struct {
+	SQL string `json:"sql"`
+}
+
+type Limits struct {
+	SQLBytes        int `json:"sql_bytes"`
+	Statements      int `json:"statements"`
+	NestingDepth    int `json:"nesting_depth"`
+	Databases       int `json:"databases"`
+	SchemasPerDB    int `json:"schemas_per_db"`
+	TablesPerSchema int `json:"tables_per_schema"`
+	JoinsPerBlock   int `json:"joins_per_block"`
+	TopSummaries    int `json:"top_summaries"`
+	SummaryBytes    int `json:"summary_bytes_per_item"`
+	LLMPayloadBytes int `json:"llm_payload_bytes"`
+}
+
+func DefaultLimits() Limits {
+	return Limits{
+		SQLBytes: MaxSQLBytes, Statements: MaxStatements, NestingDepth: MaxNestingDepth,
+		Databases: MaxDatabases, SchemasPerDB: MaxSchemasPerDB, TablesPerSchema: MaxTablesPerSchema,
+		JoinsPerBlock: MaxJoinsPerBlock, TopSummaries: TopKSummaries,
+		SummaryBytes: MaxSummaryBytes, LLMPayloadBytes: MaxLLMPayloadBytes,
+	}
+}
+
+type StatementResult struct {
+	Index      int      `json:"index"`
+	Kind       string   `json:"kind"`
+	CostBefore float64  `json:"cost_before,omitempty"`
+	CostAfter  float64  `json:"cost_after,omitempty"`
+	Affected   []string `json:"affected_objects,omitempty"`
+	Bottleneck string   `json:"bottleneck,omitempty"`
+	Features   []string `json:"features,omitempty"`
+	Error      string   `json:"error,omitempty"`
+}
+
+// PlanSummary is the only shape the orchestrator LLM is allowed to read.
+type PlanSummary struct {
+	Statement      int      `json:"statement"`
+	Kind           string   `json:"kind"`
+	Tables         []string `json:"tables"`
+	Plan           string   `json:"plan"`
+	Cost           float64  `json:"cost"`
+	Rows           float64  `json:"rows"`
+	Bottleneck     string   `json:"bottleneck,omitempty"`
+	CrossDatabase  bool     `json:"cross_database,omitempty"`
+	RecommendedDDL []string `json:"recommended_ddl,omitempty"`
+	Note           string   `json:"note,omitempty"`
+}
+
+type Response struct {
+	Statements         []StatementResult `json:"statements"`
+	TopSummaries       []PlanSummary     `json:"top_k_summaries"`
+	SummaryBytes       int               `json:"plan_summary_bytes"`
+	CrossDatabaseJoins int               `json:"cross_database_joins"`
+	Limits             Limits            `json:"limits"`
+	Committed          bool              `json:"committed"`
+	Catalog            []Database        `json:"catalog,omitempty"`
+}
+
+// Trace carries the phase split the rpc.Meta contract reports.
+type Trace struct {
+	ParseMS      float64
+	CostMS       float64
+	Statements   int
+	SummaryBytes int
+}
+
+type tableRef struct {
+	db, schema string
+	table      catalog.Table
+	qualified  string
+}
+
+type session struct {
+	databases   []Database
+	defaultDB   string
+	defaultSch  string
+	searchPath  []string
+	byName      map[string][]tableRef
+	byQualified map[string]tableRef
+}
+
+var identPart = regexp.MustCompile(`(?i)^[a-z_][a-z0-9_$]*$`)
+
+func norm(part string) string {
+	part = strings.TrimSpace(part)
+	if len(part) >= 2 {
+		if (part[0] == '"' && part[len(part)-1] == '"') ||
+			(part[0] == '`' && part[len(part)-1] == '`') ||
+			(part[0] == '[' && part[len(part)-1] == ']') {
+			part = part[1 : len(part)-1]
+		}
+	}
+	return part
+}
+
+func splitName(name string) []string {
+	raw := strings.Split(name, ".")
+	out := make([]string, 0, len(raw))
+	for _, part := range raw {
+		if p := norm(part); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+func (s *session) reset() {
+	s.byName = map[string][]tableRef{}
+	s.byQualified = map[string]tableRef{}
+	for _, db := range s.databases {
+		for _, sc := range db.Schemas {
+			for _, tbl := range sc.Tables {
+				ref := tableRef{db: db.Name, schema: sc.Name, table: tbl, qualified: db.Name + "." + sc.Name + "." + tbl.Name}
+				s.byQualified[ref.qualified] = ref
+				for _, key := range []string{tbl.Name, sc.Name + "." + tbl.Name, ref.qualified} {
+					s.byName[strings.ToLower(key)] = append(s.byName[strings.ToLower(key)], ref)
+				}
+			}
+		}
+	}
+}
+
+// resolve maps a 1/2/3-part name to exactly one table or fails closed.
+func (s *session) resolve(name string) (tableRef, error) {
+	parts := splitName(name)
+	if len(parts) == 0 || len(parts) > 3 {
+		return tableRef{}, fmt.Errorf("batch: invalid table name %q", name)
+	}
+	key := strings.ToLower(strings.Join(parts, "."))
+	cands := s.byName[key]
+	switch len(cands) {
+	case 0:
+		return tableRef{}, fmt.Errorf("batch: table %q is not in the session catalog", name)
+	case 1:
+		return cands[0], nil
+	}
+	// More than one candidate: the default database/schema and the search path
+	// decide. Everything else stays ambiguous instead of guessing.
+	var preferred []tableRef
+	for _, cand := range cands {
+		if cand.db != s.defaultDB {
+			continue
+		}
+		if len(parts) == 1 {
+			if cand.schema == s.defaultSch {
+				preferred = append(preferred, cand)
+			}
+			continue
+		}
+		preferred = append(preferred, cand)
+	}
+	if len(preferred) == 1 {
+		return preferred[0], nil
+	}
+	if len(parts) == 1 {
+		for _, schema := range s.searchPath {
+			for _, cand := range cands {
+				if cand.db == s.defaultDB && cand.schema == schema {
+					preferred = append(preferred, cand)
+				}
+			}
+		}
+		if len(preferred) == 1 {
+			return preferred[0], nil
+		}
+	}
+	return tableRef{}, fmt.Errorf("batch: table %q is ambiguous, qualify it with schema or database", name)
+}
+
+// flatCatalog registers every unambiguous spelling of a table so the existing
+// single-catalog parser/cost model can resolve 1/2/3-part SQL unchanged.
+func (s *session) flatCatalog() catalog.Catalog {
+	cat := catalog.Catalog{}
+	for _, db := range s.databases {
+		for _, sc := range db.Schemas {
+			for _, tbl := range sc.Tables {
+				for _, key := range []string{tbl.Name, sc.Name + "." + tbl.Name, db.Name + "." + sc.Name + "." + tbl.Name} {
+					if len(s.byName[strings.ToLower(key)]) != 1 {
+						continue
+					}
+					entry := tbl
+					entry.Name = key
+					cat.Tables = append(cat.Tables, entry)
+				}
+			}
+		}
+	}
+	return cat
+}
+
+func (s *session) namesFor(ref tableRef) []string {
+	out := []string{ref.qualified}
+	for _, key := range []string{ref.table.Name, ref.schema + "." + ref.table.Name} {
+		if len(s.byName[strings.ToLower(key)]) == 1 {
+			out = append(out, key)
+		}
+	}
+	return out
+}
+
+func (s *session) dbOf(name string) string {
+	if ref, ok := s.byName[strings.ToLower(name)]; ok && len(ref) == 1 {
+		return ref[0].db
+	}
+	if ref, ok := s.byQualified[name]; ok {
+		return ref.db
+	}
+	return ""
+}
+
+// Analyze runs the batch. A limit violation is an error (fail-closed); a bad
+// individual statement is reported in its slot and the batch continues, which is
+// what a real session would do.
+func Analyze(req Request) (Response, Trace, error) {
+	trace := Trace{}
+	if err := checkLimits(req); err != nil {
+		return Response{}, trace, err
+	}
+	s := &session{
+		databases:  cloneDatabases(req.Databases),
+		defaultDB:  req.DefaultDatabase,
+		defaultSch: req.DefaultSchema,
+		searchPath: req.SearchPath,
+	}
+	if s.defaultSch == "" {
+		s.defaultSch = "public"
+	}
+	if s.defaultDB == "" && len(s.databases) > 0 {
+		s.defaultDB = s.databases[0].Name
+	}
+	if len(s.searchPath) == 0 {
+		s.searchPath = []string{s.defaultSch}
+	}
+	s.reset()
+
+	resp := Response{Limits: DefaultLimits(), Statements: make([]StatementResult, 0, len(req.Statements))}
+	var summaries []PlanSummary
+
+	for i, stmt := range req.Statements {
+		kind, err := classify(stmt.SQL)
+		result := StatementResult{Index: i, Kind: kind}
+		if err != nil {
+			result.Kind, result.Error = "unsupported", err.Error()
+			resp.Statements = append(resp.Statements, result)
+			continue
+		}
+		switch kind {
+		case "select":
+			summary, res, features, elapsed, err := s.planQuery(i, stmt.SQL)
+			trace.ParseMS += elapsed.parse
+			trace.CostMS += elapsed.cost
+			if err != nil {
+				result.Error = err.Error()
+			} else {
+				result.CostBefore, result.CostAfter, result.Bottleneck = res.CostBefore, res.CostAfter, summary.Bottleneck
+				result.Features = features
+				// The published PlanSummary schema requires at least one table:
+				// a constant-only query still gets its StatementResult, but no
+				// LLM-facing summary that would violate the contract.
+				if len(summary.Tables) > 0 {
+					summaries = append(summaries, summary)
+				}
+			}
+		case "ddl":
+			affected, err := s.applyDDL(stmt.SQL)
+			if err != nil {
+				result.Error = err.Error()
+			} else {
+				result.Affected = affected
+			}
+		case "insert", "update", "delete":
+			affected, err := s.applyDML(stmt.SQL)
+			if err != nil {
+				result.Error = err.Error()
+			} else {
+				result.Affected = affected
+			}
+		}
+		resp.Statements = append(resp.Statements, result)
+	}
+
+	resp.TopSummaries, resp.SummaryBytes = packSummaries(summaries)
+	for _, summary := range resp.TopSummaries {
+		if summary.CrossDatabase {
+			resp.CrossDatabaseJoins++
+		}
+	}
+	if req.Commit {
+		resp.Committed = true
+		resp.Catalog = s.databases
+	}
+	trace.Statements = len(req.Statements)
+	trace.SummaryBytes = resp.SummaryBytes
+	return resp, trace, nil
+}
+
+func checkLimits(req Request) error {
+	var bytes int
+	for _, stmt := range req.Statements {
+		bytes += len(stmt.SQL)
+		if bytes > MaxSQLBytes {
+			return fmt.Errorf("%w: E_LIMIT_SQL_BYTES (max %d)", ErrLimit, MaxSQLBytes)
+		}
+	}
+	if len(req.Statements) > MaxStatements {
+		return fmt.Errorf("%w: E_LIMIT_STATEMENTS (max %d)", ErrLimit, MaxStatements)
+	}
+	if len(req.Databases) > MaxDatabases {
+		return fmt.Errorf("%w: E_LIMIT_DATABASES (max %d)", ErrLimit, MaxDatabases)
+	}
+	for _, db := range req.Databases {
+		if len(db.Schemas) > MaxSchemasPerDB {
+			return fmt.Errorf("%w: E_LIMIT_SCHEMAS (max %d per database)", ErrLimit, MaxSchemasPerDB)
+		}
+		for _, sc := range db.Schemas {
+			if len(sc.Tables) > MaxTablesPerSchema {
+				return fmt.Errorf("%w: E_LIMIT_TABLES (max %d per schema)", ErrLimit, MaxTablesPerSchema)
+			}
+		}
+	}
+	for _, stmt := range req.Statements {
+		if depth := selectDepth(stmt.SQL); depth > MaxNestingDepth {
+			return fmt.Errorf("%w: E_LIMIT_NESTING (max %d levels)", ErrLimit, MaxNestingDepth)
+		}
+	}
+	return nil
+}
+
+func cloneDatabases(in []Database) []Database {
+	out := make([]Database, len(in))
+	for i, db := range in {
+		out[i] = Database{Name: db.Name, Dialect: db.Dialect}
+		out[i].Schemas = make([]Schema, len(db.Schemas))
+		for j, sc := range db.Schemas {
+			out[i].Schemas[j] = Schema{Name: sc.Name}
+			out[i].Schemas[j].Tables = make([]catalog.Table, len(sc.Tables))
+			for k, tbl := range sc.Tables {
+				cp := tbl
+				cp.Columns = append([]catalog.Column{}, tbl.Columns...)
+				cp.Indexes = append([]catalog.Index{}, tbl.Indexes...)
+				cp.Partitions = append([]string{}, tbl.Partitions...)
+				out[i].Schemas[j].Tables[k] = cp
+			}
+		}
+	}
+	return out
+}
+
+type phaseTimes struct{ parse, cost float64 }
+
+type queryCost struct{ CostBefore, CostAfter float64 }
+
+func (s *session) planQuery(index int, sql string) (PlanSummary, queryCost, []string, phaseTimes, error) {
+	var times phaseTimes
+	flat := s.flatCatalog()
+
+	result, err := planner.Analyze(sql, flat, planner.Options{
+		MaxRelations: MaxJoinsPerBlock,
+		MaxDepth:     MaxNestingDepth,
+	})
+	times.parse = result.ParseMS
+	times.cost = result.PlanMS
+	if err != nil {
+		// A name that exists in more than one schema is deliberately absent from
+		// the flat catalog; turn the parser's generic miss into the real reason.
+		if name, ok := missingTable(err.Error()); ok {
+			if cands := s.byName[strings.ToLower(name)]; len(cands) > 1 {
+				return PlanSummary{}, queryCost{}, nil, times,
+					fmt.Errorf("batch: table %q is ambiguous, qualify it with schema or database", name)
+			}
+		}
+		return PlanSummary{}, queryCost{}, nil, times, err
+	}
+	result.Features = capFeatures(result.Features)
+
+	dbs := map[string]bool{}
+	for _, name := range result.Tables {
+		if db := s.dbOf(name); db != "" {
+			dbs[db] = true
+		}
+	}
+	cross := len(dbs) > 1
+	factor := 1.0
+	if cross {
+		factor = math.Pow(CrossDatabasePenalty, float64(len(dbs)-1))
+	}
+
+	root := result.Root
+	if factor != 1 {
+		scale(&root, factor)
+	}
+	beforeTotal := result.Total * factor
+	afterTotal := beforeTotal
+	exportSQL := ""
+	if result.Projectable {
+		started := time.Now()
+		projected, perr := cost.Project(flat, result.Spec, nil)
+		times.cost += float64(time.Since(started).Nanoseconds()) / 1e6
+		if perr == nil {
+			afterTotal = projected.After.Total
+			if factor != 1 {
+				scale(&projected.After.Root, factor)
+				afterTotal *= factor
+			}
+			exportSQL = projected.ExportSQL
+		}
+	}
+
+	summary := PlanSummary{
+		Statement: index, Kind: "select",
+		Tables:        truncateTables(result.Tables),
+		Plan:          planText(root),
+		Cost:          round(beforeTotal),
+		Rows:          round(root.Rows),
+		Bottleneck:    bottleneckText(root),
+		CrossDatabase: cross,
+	}
+	if note := featureNote(result.Features); note != "" {
+		summary.Note = note
+	}
+	summary.Bottleneck = truncateText(summary.Bottleneck, 256)
+	summary.Plan = truncateText(summary.Plan, 512)
+	if cross {
+		crossNote := fmt.Sprintf("cross-database join (%s) penalised x%.2f per extra database", strings.Join(sortedKeys(dbs), ","), CrossDatabasePenalty)
+		if summary.Note == "" {
+			summary.Note = crossNote
+		} else {
+			summary.Note = crossNote + "; " + summary.Note
+		}
+	}
+	summary.Note = truncateText(summary.Note, 512)
+	for _, line := range strings.Split(strings.TrimSpace(exportSQL), "\n") {
+		if line = strings.TrimSpace(line); line != "" && len(summary.RecommendedDDL) < 2 {
+			summary.RecommendedDDL = append(summary.RecommendedDDL, line)
+		}
+	}
+	return summary, queryCost{CostBefore: round(beforeTotal), CostAfter: round(afterTotal)}, result.Features, times, nil
+}
+
+func missingTable(message string) (string, bool) {
+	const marker = `table "`
+	i := strings.Index(message, marker)
+	if i < 0 {
+		return "", false
+	}
+	rest := message[i+len(marker):]
+	j := strings.Index(rest, `" is not in the catalog`)
+	if j < 0 {
+		return "", false
+	}
+	return rest[:j], true
+}
+
+func truncateTables(tables []string) []string {
+	if len(tables) > MaxJoinsPerBlock+1 {
+		return tables[:MaxJoinsPerBlock+1]
+	}
+	return tables
+}
+
+func truncateText(text string, limit int) string {
+	if len(text) <= limit {
+		return text
+	}
+	return text[:limit]
+}
+
+// featureNote folds the advanced operator/predicate features into the one field
+// the published PlanSummary schema allows extra text in.
+func featureNote(features []string) string {
+	if len(features) == 0 {
+		return ""
+	}
+	return "features: " + strings.Join(features, ", ")
+}
+
+// capFeatures keeps the per-statement result bounded even for a pathological
+// query with thousands of predicates: the features are diagnostic, not a plan.
+func capFeatures(in []string) []string {
+	const maxFeatures = 16
+	if len(in) > maxFeatures {
+		in = in[:maxFeatures]
+	}
+	out := make([]string, len(in))
+	for i, feature := range in {
+		out[i] = truncateText(feature, 96)
+	}
+	return out
+}
+
+func scale(node *cost.Node, factor float64) {
+	node.Cost *= factor
+	for i := range node.Children {
+		scale(&node.Children[i], factor)
+	}
+}
+
+func planText(node cost.Node) string {
+	if len(node.Children) == 0 {
+		return fmt.Sprintf("%s(%s)", node.Op, node.Relation)
+	}
+	parts := make([]string, 0, len(node.Children))
+	for _, child := range node.Children {
+		parts = append(parts, planText(child))
+	}
+	text := fmt.Sprintf("%s(%s)", node.Op, strings.Join(parts, ", "))
+	if len(text) > 240 {
+		text = text[:240] + "…"
+	}
+	return text
+}
+
+func bottleneckText(root cost.Node) string {
+	var found *cost.Node
+	var walk func(n *cost.Node)
+	walk = func(n *cost.Node) {
+		if n.IsBottleneck && (found == nil || n.Cost > found.Cost) {
+			found = n
+		}
+		for i := range n.Children {
+			walk(&n.Children[i])
+		}
+	}
+	walk(&root)
+	if found == nil {
+		return ""
+	}
+	label := found.Op + " " + found.Relation
+	if found.Index != "" {
+		label += " via " + found.Index
+	}
+	return label
+}
+
+// packSummaries keeps the top-k by cost and trims each item until the whole
+// payload fits MaxLLMPayloadBytes. Nothing here is allowed to grow unbounded:
+// this is the last gate before the model context.
+func packSummaries(in []PlanSummary) ([]PlanSummary, int) {
+	sort.SliceStable(in, func(i, j int) bool { return in[i].Cost > in[j].Cost })
+	if len(in) > TopKSummaries {
+		in = in[:TopKSummaries]
+	}
+	fitted := make([]PlanSummary, 0, len(in))
+	total := 0
+	for _, summary := range in {
+		fit(&summary)
+		b, _ := json.Marshal(summary)
+		if total+len(b) > MaxLLMPayloadBytes {
+			summary.RecommendedDDL = nil
+			summary.Note = ""
+			b, _ = json.Marshal(summary)
+			if total+len(b) > MaxLLMPayloadBytes {
+				continue
+			}
+		}
+		total += len(b)
+		fitted = append(fitted, summary)
+	}
+	return fitted, total
+}
+
+func fit(summary *PlanSummary) {
+	trim := func() int {
+		b, _ := json.Marshal(summary)
+		return len(b)
+	}
+	for trim() > MaxSummaryBytes && summary.Note != "" {
+		summary.Note = ""
+	}
+	for trim() > MaxSummaryBytes && len(summary.RecommendedDDL) > 0 {
+		summary.RecommendedDDL = summary.RecommendedDDL[:len(summary.RecommendedDDL)-1]
+	}
+	for trim() > MaxSummaryBytes && len(summary.Tables) > 2 {
+		summary.Tables = summary.Tables[:len(summary.Tables)-1]
+	}
+	if trim() > MaxSummaryBytes {
+		summary.Plan = summary.Plan[:len(summary.Plan)/2]
+	}
+}
+
+func round(v float64) float64 { return math.Round(v*100) / 100 }
+
+func sortedKeys(m map[string]bool) []string {
+	out := make([]string, 0, len(m))
+	for key := range m {
+		out = append(out, key)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// selectDepth counts parenthesis nesting before parsing. It is a cheap guard
+// that rejects a pathological query before the parser allocates; the planner
+// enforces the same structural depth on CTEs/derived tables/subqueries.
+func selectDepth(sql string) int {
+	depth, maxDepth := 0, 0
+	lower := strings.ToLower(sql)
+	inSingle, inDouble := false, false
+	for i := 0; i < len(lower); i++ {
+		switch lower[i] {
+		case '\'':
+			if !inDouble {
+				inSingle = !inSingle
+			}
+		case '"':
+			if !inSingle {
+				inDouble = !inDouble
+			}
+		case '(':
+			if !inSingle && !inDouble {
+				depth++
+			}
+		case ')':
+			if !inSingle && !inDouble && depth > 0 {
+				depth--
+			}
+		}
+		if !inSingle && !inDouble && depth > maxDepth {
+			maxDepth = depth
+		}
+	}
+	return maxDepth
+}
+
+var (
+	reCreateTable  = regexp.MustCompile(`(?is)^create\s+(?:temporary\s+|temp\s+)?table\s+(?:if\s+not\s+exists\s+)?(.+?)\s*\(`)
+	reDropTable    = regexp.MustCompile(`(?is)^drop\s+table\s+(?:if\s+exists\s+)?(.+?)\s*$`)
+	reCreateIndex  = regexp.MustCompile(`(?is)^create\s+(unique\s+)?index\s+(?:if\s+not\s+exists\s+)?(.+?)\s+on\s+(.+?)\s*\(([^)]*)\)`)
+	reDropIndex    = regexp.MustCompile(`(?is)^drop\s+index\s+(?:if\s+exists\s+)?(.+?)(?:\s+on\s+(.+?))?\s*$`)
+	reCreateSchema = regexp.MustCompile(`(?is)^create\s+schema\s+(?:if\s+not\s+exists\s+)?(.+?)\s*$`)
+	reDropSchema   = regexp.MustCompile(`(?is)^drop\s+schema\s+(?:if\s+exists\s+)?(.+?)\s*$`)
+	reAlterColumn  = regexp.MustCompile(`(?is)^alter\s+table\s+(.+?)\s+add\s+(?:column\s+)?(.+?)\s*$`)
+	reInsertRows   = regexp.MustCompile(`(?is)\bvalues\b(.*)$`)
+)
+
+func classify(sql string) (string, error) {
+	keyword := strings.ToLower(firstWord(sql))
+	switch keyword {
+	case "select", "with":
+		return "select", nil
+	case "create", "drop", "alter":
+		return "ddl", nil
+	case "insert", "update", "delete":
+		return keyword, nil
+	default:
+		return "", fmt.Errorf("batch: unsupported statement %q", keyword)
+	}
+}
+
+func firstWord(sql string) string {
+	trimmed := strings.TrimSpace(sql)
+	for i, r := range trimmed {
+		if unicode.IsSpace(r) || r == '(' {
+			return trimmed[:i]
+		}
+	}
+	return trimmed
+}
+
+func (s *session) applyDDL(sql string) ([]string, error) {
+	trimmed := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(sql), ";"))
+	if m := reCreateTable.FindStringSubmatch(trimmed); m != nil {
+		name := strings.TrimSpace(m[1])
+		if _, err := s.resolve(name); err == nil {
+			return []string{"table " + name}, nil // IF NOT EXISTS semantics; safe to re-create
+		} else if !strings.Contains(err.Error(), "is not in the session catalog") {
+			return nil, err
+		}
+		parsed, err := catalog.Parse("sql", "", []byte(trimmed))
+		if err != nil {
+			return nil, err
+		}
+		if len(parsed.Tables) == 0 {
+			return nil, fmt.Errorf("batch: CREATE TABLE %s parsed no columns", name)
+		}
+		tbl := parsed.Tables[0]
+		parts := splitName(name)
+		if len(parts) > 0 {
+			tbl.Name = parts[len(parts)-1]
+		}
+		db, sc, err := s.createTarget(parts)
+		if err != nil {
+			return nil, err
+		}
+		if len(s.databases[db].Schemas[sc].Tables) >= MaxTablesPerSchema {
+			return nil, fmt.Errorf("%w: E_LIMIT_TABLES (max %d per schema)", ErrLimit, MaxTablesPerSchema)
+		}
+		s.databases[db].Schemas[sc].Tables = append(s.databases[db].Schemas[sc].Tables, tbl)
+		s.reset()
+		return []string{"table " + s.databases[db].Name + "." + s.databases[db].Schemas[sc].Name + "." + tbl.Name}, nil
+	}
+	if m := reDropTable.FindStringSubmatch(trimmed); m != nil {
+		ref, err := s.resolve(m[1])
+		if err != nil {
+			return nil, err
+		}
+		s.removeTable(ref)
+		s.reset()
+		return []string{"table " + ref.qualified}, nil
+	}
+	if m := reCreateIndex.FindStringSubmatch(trimmed); m != nil {
+		ref, err := s.resolve(m[3])
+		if err != nil {
+			return nil, err
+		}
+		idx := catalog.Index{Name: strings.TrimSpace(m[2]), Unique: strings.TrimSpace(m[1]) != ""}
+		for _, col := range strings.Split(m[4], ",") {
+			if name := norm(strings.Fields(strings.TrimSpace(col))[0]); name != "" {
+				idx.Columns = append(idx.Columns, name)
+			}
+		}
+		if len(idx.Columns) == 0 {
+			return nil, fmt.Errorf("batch: CREATE INDEX %s has no columns", idx.Name)
+		}
+		s.setTable(ref, ref.table.EnsureIndex(idx))
+		s.reset()
+		return []string{"index " + idx.Name + " on " + ref.qualified}, nil
+	}
+	if m := reDropIndex.FindStringSubmatch(trimmed); m != nil {
+		name := norm(m[1])
+		target := ""
+		if strings.TrimSpace(m[2]) != "" {
+			ref, err := s.resolve(m[2])
+			if err != nil {
+				return nil, err
+			}
+			target = ref.qualified
+			s.setTable(ref, dropIndex(ref.table, name))
+		} else {
+			for _, db := range s.databases {
+				for _, sc := range db.Schemas {
+					for _, tbl := range sc.Tables {
+						for _, idx := range tbl.Indexes {
+							if idx.Name == name {
+								ref := tableRef{db: db.Name, schema: sc.Name, table: tbl}
+								s.setTable(ref, dropIndex(tbl, name))
+								target = ref.qualified
+							}
+						}
+					}
+				}
+			}
+		}
+		s.reset()
+		return []string{"index " + name + " on " + target}, nil
+	}
+	if m := reCreateSchema.FindStringSubmatch(trimmed); m != nil {
+		parts := splitName(m[1])
+		db, _, err := s.createTarget(parts)
+		if err != nil {
+			return nil, err
+		}
+		if len(s.databases[db].Schemas) >= MaxSchemasPerDB {
+			return nil, fmt.Errorf("%w: E_LIMIT_SCHEMAS (max %d per database)", ErrLimit, MaxSchemasPerDB)
+		}
+		s.databases[db].Schemas = append(s.databases[db].Schemas, Schema{Name: parts[len(parts)-1]})
+		s.reset()
+		return []string{"schema " + s.databases[db].Name + "." + parts[len(parts)-1]}, nil
+	}
+	if m := reDropSchema.FindStringSubmatch(trimmed); m != nil {
+		parts := splitName(m[1])
+		name := parts[len(parts)-1]
+		for i, db := range s.databases {
+			if len(parts) > 1 && db.Name != parts[len(parts)-2] {
+				continue
+			}
+			for j, sc := range db.Schemas {
+				if sc.Name == name {
+					s.databases[i].Schemas = append(s.databases[i].Schemas[:j], s.databases[i].Schemas[j+1:]...)
+					s.reset()
+					return []string{"schema " + db.Name + "." + name}, nil
+				}
+			}
+		}
+		return nil, fmt.Errorf("batch: schema %q is not in the session catalog", name)
+	}
+	if m := reAlterColumn.FindStringSubmatch(trimmed); m != nil {
+		ref, err := s.resolve(m[1])
+		if err != nil {
+			return nil, err
+		}
+		words := strings.Fields(strings.TrimSpace(m[2]))
+		if len(words) == 0 {
+			return nil, fmt.Errorf("batch: ALTER TABLE %s ADD COLUMN needs a name", m[1])
+		}
+		col := catalog.Column{Name: norm(words[0]), Distinct: catalog.DefaultRows / 10}
+		tbl := ref.table
+		tbl.Columns = append(append([]catalog.Column{}, tbl.Columns...), col)
+		s.setTable(ref, tbl)
+		s.reset()
+		return []string{"column " + ref.qualified + "." + col.Name}, nil
+	}
+	return nil, fmt.Errorf("batch: unsupported DDL %q", firstWord(sql))
+}
+
+func dropIndex(tbl catalog.Table, name string) catalog.Table {
+	out := tbl
+	out.Indexes = out.Indexes[:0]
+	for _, idx := range tbl.Indexes {
+		if idx.Name != name {
+			out.Indexes = append(out.Indexes, idx)
+		}
+	}
+	return out
+}
+
+func (s *session) createTarget(parts []string) (int, int, error) {
+	db, schema := s.defaultDB, s.defaultSch
+	switch len(parts) {
+	case 1:
+		schema = parts[0]
+	case 2:
+		db, schema = parts[0], parts[1]
+	}
+	dbIdx := -1
+	for i, entry := range s.databases {
+		if entry.Name == db {
+			dbIdx = i
+			break
+		}
+	}
+	if dbIdx < 0 {
+		return 0, 0, fmt.Errorf("batch: database %q is not in the session catalog", db)
+	}
+	for j, entry := range s.databases[dbIdx].Schemas {
+		if entry.Name == schema {
+			return dbIdx, j, nil
+		}
+	}
+	return 0, 0, fmt.Errorf("batch: schema %q is not in database %q", schema, db)
+}
+
+func (s *session) setTable(ref tableRef, tbl catalog.Table) {
+	for i := range s.databases {
+		if s.databases[i].Name != ref.db {
+			continue
+		}
+		for j := range s.databases[i].Schemas {
+			if s.databases[i].Schemas[j].Name != ref.schema {
+				continue
+			}
+			for k := range s.databases[i].Schemas[j].Tables {
+				if s.databases[i].Schemas[j].Tables[k].Name == tbl.Name {
+					s.databases[i].Schemas[j].Tables[k] = tbl
+					return
+				}
+			}
+		}
+	}
+}
+
+func (s *session) removeTable(ref tableRef) {
+	for i := range s.databases {
+		if s.databases[i].Name != ref.db {
+			continue
+		}
+		for j := range s.databases[i].Schemas {
+			if s.databases[i].Schemas[j].Name != ref.schema {
+				continue
+			}
+			kept := s.databases[i].Schemas[j].Tables[:0]
+			for _, tbl := range s.databases[i].Schemas[j].Tables {
+				if tbl.Name != ref.table.Name {
+					kept = append(kept, tbl)
+				}
+			}
+			s.databases[i].Schemas[j].Tables = kept
+		}
+	}
+}
+
+func (s *session) applyDML(sql string) ([]string, error) {
+	trimmed := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(sql), ";"))
+	kind := firstWord(trimmed)
+	fields := strings.Fields(trimmed)
+	tableWord := 2 // INSERT INTO <table>, DELETE FROM <table>
+	if strings.EqualFold(kind, "update") {
+		tableWord = 1 // UPDATE <table>
+	}
+	if len(fields) <= tableWord {
+		return nil, fmt.Errorf("batch: %s needs a target table", kind)
+	}
+	ref, err := s.resolve(strings.TrimSuffix(fields[tableWord], "("))
+	if err != nil {
+		return nil, err
+	}
+	tbl := ref.table
+	switch strings.ToLower(kind) {
+	case "insert":
+		if m := reInsertRows.FindStringSubmatch(trimmed); m != nil {
+			tbl.Rows += countTuples(m[1])
+		}
+	case "delete":
+		// shortcut: DELETE/UPDATE do not estimate a WHERE selectivity here, so
+		// only the object is reported; upgrade when the parser exposes predicates.
+	}
+	s.setTable(ref, tbl)
+	s.reset()
+	return []string{"table " + ref.qualified}, nil
+}
+
+// countTuples counts the top-level `(...)` groups after VALUES. A function call
+// inside a value would overcount; that is acceptable for a row-growth estimate.
+func countTuples(values string) int {
+	depth, tuples := 0, 0
+	for _, r := range values {
+		switch r {
+		case '(':
+			if depth == 0 {
+				tuples++
+			}
+			depth++
+		case ')':
+			if depth > 0 {
+				depth--
+			}
+		}
+	}
+	return tuples
+}

@@ -201,6 +201,8 @@ interface RunContext {
 	toolCalls: number;
 	remoteCalls: number;
 	maxDepth: number;
+	/** Agents on the current delegation stack (A -> B -> C), not the run history. */
+	active: string[];
 	plan?: PlanResult;
 	agentOutputs: Map<string, unknown>;
 	/** First model failure, kept verbatim so the UI can report it. */
@@ -319,6 +321,7 @@ export class AgentRuntime {
 			toolCalls: 0,
 			remoteCalls: 0,
 			maxDepth: 0,
+			active: [],
 			agentOutputs: new Map(),
 			resolvedModels: new Map()
 		};
@@ -405,7 +408,26 @@ export class AgentRuntime {
 		if (typeof mem?.usedJSHeapSize === 'number') this.#metrics.record('js_heap_used_bytes', mem.usedJSHeapSize);
 	}
 
-	async #runAgent(ctx: RunContext, agent: NetworkDefinition['tools'][number], content: string): Promise<unknown> {
+	/**
+	 * Active-delegation guard: A -> B -> A is stopped even though a repeated
+	 * sequential A -> B is allowed. The stack is unwound on every exit.
+	 */
+	async #runAgent(
+		ctx: RunContext,
+		agent: NetworkDefinition['tools'][number],
+		content: string
+	): Promise<unknown> {
+		const cycle = activeCycle(ctx.active, agent.name);
+		if (cycle) throw new Error(`active delegation cycle: ${cycle.join(' -> ')}`);
+		ctx.active.push(agent.name);
+		try {
+			return await this.#runAgentInner(ctx, agent, content);
+		} finally {
+			ctx.active.pop();
+		}
+	}
+
+	async #runAgentInner(ctx: RunContext, agent: NetworkDefinition['tools'][number], content: string): Promise<unknown> {
 		const limits = this.#network.limits;
 		if (ctx.invocations >= limits.max_agent_invocations) {
 			throw new Error(`max_agent_invocations (${limits.max_agent_invocations}) reached`);
@@ -596,6 +618,7 @@ export class AgentRuntime {
 		llm.streamMs += Math.max(0, elapsedMs);
 		ctx.llm = llm;
 		this.#metrics.record('llm_stream_duration_ms', llm.streamMs);
+		this.#metrics.record('llm_inference_ms', llm.streamMs);
 		this.#metrics.record('proxy_sse_chunks', llm.chunks);
 		this.#metrics.record('proxy_bytes_transferred', llm.bytes);
 	}
@@ -611,6 +634,7 @@ export class AgentRuntime {
 		// Time to first token is the first turn's: later turns are continuations.
 		if (first) this.#metrics.record('llm_ttft_ms', llm.ttftMs);
 		this.#metrics.record('llm_stream_duration_ms', llm.streamMs);
+		this.#metrics.record('llm_inference_ms', llm.streamMs);
 		this.#metrics.record('proxy_sse_chunks', llm.chunks);
 		this.#metrics.record('proxy_bytes_transferred', llm.bytes);
 	}
@@ -894,6 +918,16 @@ export class AgentRuntime {
 		if (!agent) throw new Error(`network declares no agent named ${name}`);
 		return agent;
 	}
+}
+
+/**
+ * Returns the cycle path when `next` is already on the active call stack, or
+ * null when it is a fresh delegation. Sequential repeats are not cycles because
+ * the stack is empty by the time the next turn starts.
+ */
+export function activeCycle(active: readonly string[], next: string): string[] | null {
+	const at = active.indexOf(next);
+	return at === -1 ? null : [...active.slice(at), next];
 }
 
 function systemPrompt(agent: NetworkDefinition['tools'][number]): string {

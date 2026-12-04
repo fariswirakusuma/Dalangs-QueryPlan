@@ -5,8 +5,10 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
+	"time"
 )
 
 const (
@@ -37,6 +39,18 @@ type Config struct {
 	// Client is the outbound HTTP client. Nil means the streaming default from
 	// upstream.go, which has no overall timeout on purpose.
 	Client *http.Client
+	// AllowedModels is the model_policy allowlist for the default router.
+	// An explicit ALLOWED_MODELS is exact: any id outside it is refused with
+	// 400 before the upstream request, and wildcards are rejected at boot.
+	//
+	// Empty is the safe default: only the deployment's own UPSTREAM_MODEL may
+	// be spent, except on a free-only OpenRouter deployment where the free
+	// catalogue (openrouter/free or *:free) is the published dynamic list. The
+	// picker discovers those ids at runtime, so they cannot be enumerated here.
+	AllowedModels []string
+	// heartbeat is the SSE idle ping interval. Unexported: tests shorten it,
+	// production uses defaultHeartbeat.
+	heartbeat time.Duration
 }
 
 // FromEnv parses and validates the environment. It fails fast: a bad origin
@@ -68,6 +82,12 @@ func FromEnv() (Config, error) {
 		return Config{}, err
 	}
 	cfg.AllowedOrigins = origins
+
+	models, err := ParseModels(env("ALLOWED_MODELS", ""))
+	if err != nil {
+		return Config{}, err
+	}
+	cfg.AllowedModels = models
 
 	if err := cfg.validate(); err != nil {
 		return Config{}, err
@@ -109,6 +129,25 @@ func ParseOrigins(raw string) ([]string, error) {
 	return origins, nil
 }
 
+// ParseModels turns ALLOWED_MODELS into exact model ids. Wildcards are refused
+// ("*byok*" is a manifest marker, not something the server key may spend on).
+// Empty means "no explicit list", which modelFor resolves to the deployment's
+// own model plus the free tier (see Config.AllowedModels).
+func ParseModels(raw string) ([]string, error) {
+	var models []string
+	for _, entry := range strings.Split(raw, ",") {
+		model := strings.TrimSpace(entry)
+		if model == "" {
+			continue
+		}
+		if strings.Contains(model, "*") {
+			return nil, fmt.Errorf("ALLOWED_MODELS must list exact model ids, found wildcard %q", model)
+		}
+		models = append(models, model)
+	}
+	return models, nil
+}
+
 func (c Config) validate() error {
 	parsed, err := url.Parse(c.UpstreamURL)
 	if err != nil {
@@ -119,6 +158,11 @@ func (c Config) validate() error {
 	}
 	if strings.TrimSpace(c.UpstreamModel) == "" {
 		return fmt.Errorf("UPSTREAM_MODEL must not be empty")
+	}
+	// An explicit list that excludes the deployment default can never answer a
+	// request that leaves the model out, so it is a boot error, not a 400 later.
+	if len(c.AllowedModels) > 0 && !slices.Contains(c.AllowedModels, c.UpstreamModel) {
+		return fmt.Errorf("ALLOWED_MODELS must include UPSTREAM_MODEL %q", c.UpstreamModel)
 	}
 	if c.MaxBodyBytes <= 0 {
 		return fmt.Errorf("MAX_BODY_BYTES must be positive")

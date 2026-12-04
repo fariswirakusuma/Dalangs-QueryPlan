@@ -69,6 +69,9 @@ func TestFreeTierIsScopedToOpenRouter(t *testing.T) {
 	seen := make(chan string, 1)
 	cfg := testConfig()
 	cfg.FreeOnly = true
+	// The free-tier gate is OpenRouter-only; this deployment still pins its
+	// model_policy allowlist, so the non-free id has to be listed explicitly.
+	cfg.AllowedModels = []string{"openai/gpt-4o"}
 	cfg.Client = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		var body struct {
 			Model string `json:"model"`

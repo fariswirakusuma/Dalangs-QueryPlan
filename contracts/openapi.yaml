@@ -11,6 +11,11 @@ info:
     Every route requires an allowed `Origin` when one is sent: a browser on a
     foreign origin is refused with 403 before the request reaches the upstream.
     Requests without an `Origin` header (curl, Lambda readiness probes) pass.
+
+    Every response carries `X-Request-Id` (a correlation token the browser may
+    quote) plus the static security headers. `/api/chat` is the publisher's
+    router, not a BYOK forwarder: a visitor `Authorization` header is ignored,
+    never forwarded, and never adopted in place of `UPSTREAM_KEY`.
 servers:
   - url: http://localhost:9090
     description: local development (scripts/run_local_proxy.sh)
@@ -69,7 +74,10 @@ paths:
                     OpenRouter and OPENROUTER_FREE_ONLY is on, this must be
                     `openrouter/free` or end with `:free`, otherwise the request
                     is refused with 400 `free_tier_only` before it leaves the
-                    container. Omit it to use the deployment's UPSTREAM_MODEL.
+                    container. It is also checked against ALLOWED_MODELS when
+                    that list is set: an exact id outside it is refused with 400
+                    `model_not_allowed` before any upstream request. Omit it to
+                    use the deployment's UPSTREAM_MODEL.
                 messages:
                   type: array
                   minItems: 1
@@ -109,7 +117,7 @@ paths:
             text/event-stream:
               schema: { type: string }
         "400":
-          description: Malformed body
+          description: Malformed body, or a model outside model_policy
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }

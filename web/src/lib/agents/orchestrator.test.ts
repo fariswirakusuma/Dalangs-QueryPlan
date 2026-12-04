@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
 	AgentRuntime,
+	activeCycle,
 	parseToolArguments,
 	RUNTIME_METRICS,
 	type ActionClient,
@@ -490,7 +491,7 @@ describe('peer boundary', () => {
 
 		expect(result.outcome).toBe('answered');
 		expect(result.source).toBe('peer_local_runtime');
-		expect(metrics.values.get('sly_data_filtered_fields_count')).toBe(1);
+		expect(metrics.values.get('sly_data_filtered_fields_count')).toBe(3);
 		// The spec-form URL probes the parent manifest first, then the base
 		// fallback used by this legacy peer layout, the definition, and the model.
 		expect(calls).toHaveLength(4);
@@ -500,10 +501,73 @@ describe('peer boundary', () => {
 			expect(calls[index].credentials).toBe('omit');
 			expect(JSON.stringify(calls[index].headers)).not.toContain('sk-visitor-secret-123');
 		}
-		// BYOK inference call carries caller's key ONLY to caller's inference endpoint and omits local_only catalog_stats
+		// An undeclared custom peer gets the request text but no private sly_data:
+		// plan_summary and catalog_stats stay in this tab.
 		expect(calls[3].url).toBe('https://api.openai.com/v1/chat/completions');
 		expect(calls[3].body).not.toContain('secretRows');
-		expect(calls[3].body).toContain('SeqScan on orders');
+		expect(calls[3].body).not.toContain('SeqScan on orders');
+		expect(calls[3].body).toContain('SELECT * FROM orders');
+	});
+
+	it('sends a custom peer only the allow-list of an exact declared identity', async () => {
+		const bodies: string[] = [];
+		const fetchSpy = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+			const target = String(url);
+			if (target === 'https://peer.example/agent-manifest.json') {
+				return new Response(
+					JSON.stringify({
+						network: {
+							id: 'dba-policy',
+							front_agent: 'advisor_front',
+							network_definition: '/network.json'
+						}
+					}),
+					{ status: 200, headers: { 'Content-Type': 'application/json' } }
+				);
+			}
+			if (target === 'https://peer.example/network.json') {
+				return new Response(
+					JSON.stringify({
+						tools: [{ name: 'advisor_front', instructions: 'Review read-only.', tools: [] }]
+					}),
+					{ status: 200, headers: { 'Content-Type': 'application/json' } }
+				);
+			}
+			if (typeof init?.body === 'string') bodies.push(init.body);
+			return new Response(
+				'data: {"choices":[{"delta":{"content":"{\\"verdict\\":\\"ok\\"}"}}]}\n\ndata: [DONE]\n\n',
+				{ status: 200, headers: { 'Content-Type': 'text/event-stream' } }
+			);
+		});
+		vi.stubGlobal('fetch', fetchSpy);
+
+		const network = networkWithPeer();
+		network.peers[0].sly_data_in = ['query_text', 'plan_summary'];
+		const { runtime, consent, metrics } = harness({
+			network,
+			inference: {
+				mode: 'byok',
+				endpoint: 'https://api.openai.com/v1/chat/completions',
+				model: 'gpt-4o-mini',
+				key: 'sk-visitor-secret-123'
+			}
+		});
+
+		const pending = runtime.callPeer({
+			query: 'SELECT * FROM orders',
+			planSummary: 'SeqScan on orders',
+			peerUrl: 'https://peer.example/agent-manifest.json',
+			catalogStats: { rows: 5_000_000 }
+		});
+		consent.decide('granted');
+		const result = await pending;
+
+		expect(result.outcome).toBe('answered');
+		expect((result.body as { sly_data_sent: string[] }).sly_data_sent).toEqual(['query_text', 'plan_summary']);
+		expect(metrics.values.get('sly_data_filtered_fields_count')).toBe(1);
+		expect(bodies[0]).toContain('SELECT * FROM orders');
+		expect(bodies[0]).not.toContain('5_000_000');
+		expect(bodies[0]).not.toContain('sk-visitor-secret-123');
 	});
 
 	it('fails closed when a cross-origin peer network contains a delegation cycle', async () => {
@@ -546,6 +610,17 @@ describe('peer boundary', () => {
 		expect(result.source).toBe('peer_validation');
 		expect(result.detail).toContain('delegation cycle');
 		expect(metrics.values.get('operation_outcome_status')).toBe('failed');
+	});
+});
+
+describe('active delegation cycle guard', () => {
+	it('stops A -> B -> A while A -> B then A -> B is not a cycle', () => {
+		// A -> B -> A: the second A is still on the active call stack.
+		expect(activeCycle(['A', 'B'], 'A')).toEqual(['A', 'B', 'A']);
+		// A -> B completes, the stack unwinds, so the next A -> B is allowed.
+		expect(activeCycle([], 'A')).toBeNull();
+		expect(activeCycle(['A'], 'B')).toBeNull();
+		expect(activeCycle([], 'A')).toBeNull();
 	});
 });
 

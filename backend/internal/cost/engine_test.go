@@ -170,3 +170,21 @@ func TestProjectAppliesJoinKeyIndexToItsOwnTable(t *testing.T) {
 		t.Fatalf("DDL must name the join table: %q", res.ExportSQL)
 	}
 }
+
+func TestIndexNameIsValidForQualifiedTable(t *testing.T) {
+	cat := catalog.Catalog{Tables: []catalog.Table{bigTable("db.public.orders", 1_000_000, false)}}
+	spec := PlanSpec{Table: "db.public.orders", FilterColumn: "id", Selectivity: 0.001}
+	out, err := Project(cat, spec, nil)
+	if err != nil {
+		t.Fatalf("project: %v", err)
+	}
+	if len(out.Recommended) == 0 {
+		t.Fatal("no recommendation")
+	}
+	if strings.Contains(out.Recommended[0].Name, ".") {
+		t.Fatalf("index name is not a valid identifier: %q", out.Recommended[0].Name)
+	}
+	if !strings.Contains(out.ExportSQL, "CREATE INDEX idx_db_public_orders_") {
+		t.Fatalf("unexpected DDL: %s", out.ExportSQL)
+	}
+}

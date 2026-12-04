@@ -22,9 +22,12 @@ import { formatDuration } from '#lib/format';
 		return value;
 	}
 
-	const num = (name: string): number => {
-		const v = rows.find((r) => r.definition.name === name)?.value;
-		return typeof v === 'number' && Number.isFinite(v) ? v : 0;
+	const valueOf = (name: string): MetricValue | undefined =>
+		rows.find((r) => r.definition.name === name)?.value;
+
+	const measured = (name: string): number | undefined => {
+		const v = valueOf(name);
+		return typeof v === 'number' && Number.isFinite(v) ? v : undefined;
 	};
 
 	const groups: { id: Group; label: string; phases: Set<string> }[] = [
@@ -40,53 +43,62 @@ import { formatDuration } from '#lib/format';
 		return rows.filter((r) => phases.has(r.definition.phase) && r.value !== undefined);
 	});
 
+	const fmtMs = (n: number) => formatDuration(n);
+	const fmtMb = (n: number) => `${(n / (1024 * 1024)).toFixed(1)} MB`;
+
+	// Only emitted parts take a segment. Summing them is bar geometry; every
+	// number a reader sees is the emitted value, and nothing is subtracted from
+	// a total. orchestration_overhead_ms is declared but not yet emitted.
 	const latency = $derived.by(() => {
-		const wasm = num('wasm_exec_duration_ms');
-		const bridge = num('js_wasm_bridge_overhead_ms');
-		// stream_duration already includes TTFT, so adding ttft would double-count.
-		// A turn that ended in a timeout is attributed here too (see the agent loop).
-		const llm = num('llm_stream_duration_ms');
-		const totalAgent = num('agent_loop_total_ms');
-		const orch = Math.max(0, totalAgent - wasm - bridge - llm);
-		const total = Math.max(wasm + bridge + llm + orch, 0.001);
-		return {
-			parts: [
-				{ label: 'Wasm Compute', ms: wasm, color: '#0D9488' },
-				{ label: 'JS-Wasm Bridge', ms: bridge, color: '#64748B' },
-				{ label: 'LLM Inference', ms: llm, color: '#7C3AED' },
-				{ label: 'Orchestration Overhead', ms: orch, color: '#F59E0B' }
-			],
-			total
-		};
+		const parts = [
+			{ label: 'Wasm Compute', name: 'wasm_exec_duration_ms', color: '#0D9488' },
+			{ label: 'JS-Wasm Bridge', name: 'js_wasm_bridge_overhead_ms', color: '#64748B' },
+			{ label: 'LLM Inference', name: 'llm_stream_duration_ms', color: '#7C3AED' },
+			{ label: 'Orchestration Overhead', name: 'orchestration_overhead_ms', color: '#F59E0B' }
+		].flatMap((part) => {
+			const ms = measured(part.name);
+			return ms === undefined ? [] : [{ ...part, ms }];
+		});
+		return { parts, scale: parts.reduce((sum, part) => sum + part.ms, 0) };
 	});
 
+	// A 64 KiB page is the unit the module emits, so the byte figure is a unit
+	// conversion of that value, and the page count stays visible beside it.
 	const memory = $derived.by(() => {
 		const budget = 256 * 1024 * 1024;
-		const wasmLinear = num('wasm_linear_memory_pages') * 64 * 1024;
-		const wasmHeap = num('wasm_heap_alloc_bytes');
-		const jsHeap = num('js_heap_used_bytes');
+		const pages = measured('wasm_linear_memory_pages');
+		const bytesDetail = (name: string) => {
+			const value = measured(name);
+			return value === undefined ? 'n/a' : fmtMb(value);
+		};
 		return {
 			budget,
 			parts: [
-				{ label: 'Wasm linear', bytes: wasmLinear, color: '#0D9488' },
-				{ label: 'Wasm heap', bytes: wasmHeap, color: '#14B8A6' },
-				{ label: 'JS heap', bytes: jsHeap, color: '#6366F1' }
+				{
+					label: 'Wasm linear',
+					bytes: pages === undefined ? 0 : pages * 65536,
+					detail: pages === undefined ? 'n/a' : `${pages.toLocaleString('en-US')} pages · ${fmtMb(pages * 65536)}`,
+					color: '#0D9488'
+				},
+				{ label: 'Wasm heap', bytes: measured('wasm_heap_alloc_bytes') ?? 0, detail: bytesDetail('wasm_heap_alloc_bytes'), color: '#14B8A6' },
+				{ label: 'JS heap', bytes: measured('js_heap_used_bytes') ?? 0, detail: bytesDetail('js_heap_used_bytes'), color: '#6366F1' }
 			]
 		};
 	});
-
-	const fmtMs = (n: number) => formatDuration(n);
-	const fmtMb = (n: number) => `${(n / (1024 * 1024)).toFixed(1)} MB`;
 
 	// One plain-English line for the metrics a reviewer is most likely to scan.
 	const HINTS: Record<string, string> = {
 		wasm_exec_duration_ms: 'Go Wasm work for this call',
 		js_wasm_bridge_overhead_ms: 'JS ↔ Web Worker message overhead',
 		wasm_linear_memory_pages: 'Wasm linear memory (64 KiB pages)',
+		wasm_heap_alloc_bytes: 'Go heap allocated inside the Wasm module',
+		js_heap_used_bytes: 'JS heap in use after the run',
 		llm_ttft_ms: 'Wait for the first model token',
 		llm_stream_duration_ms: 'Full model stream, including TTFT',
 		agent_loop_total_ms: 'Whole agent run, start to finish',
 		main_thread_blocking_ms: 'Long tasks on the UI thread',
+		batch_statements_count: 'Statements the module analyzed in one batch call',
+		plan_summary_bytes: 'PLAN SUMMARY payload size the module reported',
 		sly_data_filtered_fields_count: 'Private fields removed for the peer',
 		tool_call_count: 'Tool calls executed in this run'
 	};
@@ -96,12 +108,12 @@ import { formatDuration } from '#lib/format';
 	<section class="viz-card">
 		<div class="viz-head">
 			<h3>Execution Latency Breakdown</h3>
-			<span class="viz-total num">{fmtMs(latency.total === 0.001 ? 0 : latency.total)}</span>
+			<span class="viz-total num" title="agent_loop_total_ms">{show(valueOf('agent_loop_total_ms'))}</span>
 		</div>
 		<div class="bar-track" role="img" aria-label="Execution latency breakdown">
 			{#each latency.parts as p}
 				{#if p.ms > 0}
-					<div class="seg" style="width:{(p.ms / latency.total) * 100}%;background:{p.color}" title="{p.label}: {fmtMs(p.ms)}"></div>
+					<div class="seg" style="width:{(p.ms / latency.scale) * 100}%;background:{p.color}" title="{p.label}: {fmtMs(p.ms)}"></div>
 				{/if}
 			{/each}
 		</div>
@@ -110,6 +122,17 @@ import { formatDuration } from '#lib/format';
 				<span class="legend-item"><i style="background:{p.color}"></i>{p.label} <span class="num">{fmtMs(p.ms)}</span></span>
 			{/each}
 		</div>
+	</section>
+
+	<section class="viz-card">
+		<div class="viz-head">
+			<h3>Batch Analysis</h3>
+			<span class="viz-total">as emitted by the module</span>
+		</div>
+		<dl class="facts">
+			<div><dt>Statements</dt><dd class="num">{show(valueOf('batch_statements_count'))}</dd></div>
+			<div><dt>PlanSummary bytes</dt><dd class="num">{show(valueOf('plan_summary_bytes'))}</dd></div>
+		</dl>
 	</section>
 
 	<section class="viz-card">
@@ -126,7 +149,7 @@ import { formatDuration } from '#lib/format';
 		</div>
 		<div class="legend">
 			{#each memory.parts as p}
-				<span class="legend-item"><i style="background:{p.color}"></i>{p.label} <span class="num">{fmtMb(p.bytes)}</span></span>
+				<span class="legend-item"><i style="background:{p.color}"></i>{p.label} <span class="num">{p.detail}</span></span>
 			{/each}
 		</div>
 	</section>
@@ -192,6 +215,10 @@ import { formatDuration } from '#lib/format';
 	.legend-item { display: inline-flex; align-items: center; justify-content: space-between; gap: 0.35rem; border: 1px solid var(--border-crisp); border-radius: 6px; background: var(--bg-surface); padding: 0.3rem 0.45rem; min-width: 0; min-height: 2rem; }
 	.legend-item i { width: 9px; height: 9px; border-radius: 2px; display: inline-block; flex: none; }
 	.legend-item .num { margin-left: auto; white-space: nowrap; }
+	.facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 0.4rem; margin: 0; }
+	.facts div { border: 1px solid var(--border-crisp); border-radius: 6px; background: var(--bg-surface); padding: 0.35rem 0.45rem; }
+	.facts dt { color: var(--text-muted); font-size: 10.5px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; }
+	.facts dd { margin: 0.2rem 0 0; color: #1e293b; font-size: 13px; }
 	.num { font-family: var(--mono); font-variant-numeric: tabular-nums; }
 
 	.filters { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-bottom: 0.65rem; }

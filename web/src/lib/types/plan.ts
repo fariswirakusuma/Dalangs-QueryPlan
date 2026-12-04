@@ -3,9 +3,9 @@
 // backend/internal/cost field for field — including rpc.Meta, which is checked
 // against telemetry.json on the Go side.
 
-import type { CatalogIndex } from './catalog';
+import type { CatalogIndex, CatalogTable } from './catalog';
 
-export type WasmMethod = 'parseCatalog' | 'compileSql' | 'computePlan';
+export type WasmMethod = 'parseCatalog' | 'compileSql' | 'computePlan' | 'analyzeBatch';
 
 export interface WasmRequest {
 	id: string;
@@ -26,6 +26,9 @@ export interface WasmMeta {
 	go_heap_inuse_bytes: number;
 	go_gc_cycles: number;
 	go_goroutines: number;
+	// analyzeBatch counters (backend/internal/rpc.Meta).
+	batch_statements_count: number;
+	plan_summary_bytes: number;
 }
 
 export interface WasmEnvelope<T = unknown> {
@@ -86,4 +89,79 @@ export interface PlanResult {
 	spec: PlanSpec;
 	planTree?: PlanTreeResult;
 	candidates?: PlanCandidate[];
+}
+
+
+// --- batch (backend/internal/batch) --------------------------------------
+// Multi-database, stateful sequential analysis. Mirrors the Go JSON tags.
+
+export interface BatchSchema {
+	name: string;
+	tables: CatalogTable[];
+}
+
+export interface BatchDatabase {
+	name: string;
+	dialect?: string;
+	schemas: BatchSchema[];
+}
+
+export interface BatchStatement {
+	sql: string;
+}
+
+export interface BatchRequest {
+	databases: BatchDatabase[];
+	default_database?: string;
+	default_schema?: string;
+	search_path?: string[];
+	statements: BatchStatement[];
+	commit?: boolean;
+}
+
+export interface BatchStatementResult {
+	index: number;
+	kind: string;
+	cost_before?: number;
+	cost_after?: number;
+	affected_objects?: string[];
+	bottleneck?: string;
+	error?: string;
+}
+
+/** The only batch shape the orchestrator LLM may receive. */
+export interface PlanSummary {
+	statement: number;
+	kind: string;
+	tables: string[];
+	plan: string;
+	cost: number;
+	rows: number;
+	bottleneck?: string;
+	cross_database?: boolean;
+	recommended_ddl?: string[];
+	note?: string;
+}
+
+export interface BatchLimits {
+	sql_bytes: number;
+	statements: number;
+	nesting_depth: number;
+	databases: number;
+	schemas_per_db: number;
+	tables_per_schema: number;
+	joins_per_block: number;
+	top_summaries: number;
+	summary_bytes: number;
+	llm_payload_bytes: number;
+}
+
+export interface BatchResult {
+	statements: BatchStatementResult[];
+	top_k_summaries: PlanSummary[];
+	plan_summary_bytes: number;
+	cross_database_joins: number;
+	limits: BatchLimits;
+	committed: boolean;
+	catalog?: BatchDatabase[];
 }

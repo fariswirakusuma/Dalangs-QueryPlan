@@ -6,6 +6,7 @@
 // whether to open Inference settings or to compute locally.
 
 import { InferenceError } from './inference';
+import { ModelPolicyError } from './modelPolicy';
 
 export type RunErrorKind =
 	| 'no-credential'
@@ -38,6 +39,16 @@ export function toRunError(error: unknown): RunError {
 			title: 'Run cancelled',
 			detail: 'The run was stopped before it finished.',
 			canComputeLocally: false
+		};
+	}
+
+	if (error instanceof ModelPolicyError) {
+		return {
+			kind: 'runtime',
+			title: 'Model capability preflight failed',
+			detail: error.reason,
+			hint: 'Choose a model allowed by the published model_policy in Inference settings, or compute the plan locally.',
+			canComputeLocally: true
 		};
 	}
 

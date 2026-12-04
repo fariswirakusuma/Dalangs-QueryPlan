@@ -44,8 +44,20 @@
     "protocol": "https_sse",
     "byok": {
       "supported": true,
-      "credential_storage": "memory_only",
-      "wipe": "explicit_and_on_unload"
+      "credential_storage": "origin_scoped_local_storage",
+      "wipe": "delete_control"
+    },
+    "model_policy": {
+      "tool_calling": true,
+      "min_context_tokens": 8000,
+      "supported_models": [
+        "gpt-4o-mini",
+        "gpt-4.1-mini",
+        "claude-sonnet-4-5",
+        "*byok*",
+        "*:free",
+        "openrouter/*"
+      ]
     }
   },
   "peers": [
@@ -81,7 +93,9 @@
       "/presets/airlines_scale.json",
       "/presets/campus_scale.json",
       "/presets/warehouse_mesh.json",
-      "/schemas/local-site-action.schema.json"
+      "/schemas/local-site-action.schema.json",
+      "/schemas/batch-request.schema.json",
+      "/schemas/plan-summary.schema.json"
     ]
   }
 }

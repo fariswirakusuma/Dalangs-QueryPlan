@@ -6,7 +6,7 @@
 
 <p align="center">
   <img src="https://img.shields.io/badge/Go-1.26-00ADD8?logo=go&logoColor=white" alt="Go 1.26" />
-  <img src="https://img.shields.io/badge/WebAssembly-js%2Fwasm%20%C2%B7%204.16%20MB-654FF0?logo=webassembly&logoColor=white" alt="Go WebAssembly" />
+  <img src="https://img.shields.io/badge/WebAssembly-js%2Fwasm%20%C2%B7%204.35%20MB-654FF0?logo=webassembly&logoColor=white" alt="Go WebAssembly" />
   <img src="https://img.shields.io/badge/Goroutines-cooperative%20%2F%20Wasm-00ADD8" alt="Go goroutines in Wasm" />
   <img src="https://img.shields.io/badge/SvelteKit-3.4%20%C2%B7%20Svelte%205.59-FF3E00?logo=svelte&logoColor=white" alt="SvelteKit and Svelte" />
   <img src="https://img.shields.io/badge/JS%20runtime-ES%20modules%20%2B%20Worker-F7DF1E?logo=javascript&logoColor=black" alt="JavaScript runtime" />
@@ -20,7 +20,13 @@
 
 A browser-native SQL execution plan optimizer with a deterministic Go/WebAssembly cost model and a three-agent orchestration runtime, built against the Worldwide Agentic Web MVP (Profile 0.3) specification.
 
-The cost model runs inside the visitor's browser as a Local Site Action in a Web Worker. A stateless Go Fiber proxy provides optional default inference. Agent orchestration, schema validation, and tool invocation execute client-side; the proxy persists no query text, catalog statistics, or credentials.
+The cost model runs inside the visitor's browser as a Local Site Action in a Web Worker. It understands a multi-database `Database → Schema → Table` session catalog, resolves 1/2/3-part table names, and can run an ordered batch of DDL and DML where later statements see the catalog earlier statements changed. A stateless Go Fiber proxy provides optional default inference. Agent orchestration, schema validation, and tool invocation execute client-side; the proxy persists no query text, catalog statistics, or credentials.
+
+| Read next | Covers |
+| --- | --- |
+| [`docs/engine.md`](docs/engine.md) | Wasm worker, ABI, session catalog, hard limits, `PlanSummary`, and exactly which SQL planner pieces are shipped or deferred |
+| [`docs/conformance.md`](docs/conformance.md) | 3 Tenets and 7 Interoperability Checks mapped to code, plus the 6-stage runtime lifecycle |
+| [`docs/telemetry.md`](docs/telemetry.md) | Measured latency/memory figures, how to reproduce them from the panel, and every published metric |
 
 ## Screenshots
 
@@ -52,7 +58,8 @@ All motion is CSS/SVG only (no animation library) and collapses under `prefers-r
 | Layer | Version / runtime |
 | --- | --- |
 | Go (proxy + Wasm engine) | **Go 1.26**, `CGO_ENABLED=0` |
-| Wasm engine | `GOOS=js GOARCH=wasm` → `dalangs_cost.wasm` (~4.16 MB) with `wasm_exec.js` from the same Go 1.26 toolchain |
+| Wasm engine | `GOOS=js GOARCH=wasm` → `dalangs_cost.wasm` (~4.15 MiB) with `wasm_exec.js` from the same Go 1.26 toolchain, executed in a module Web Worker |
+| Plan engine | Deterministic `Database → Schema → Table` session catalog. `compileSql` + `computePlan` serve the single-statement Compute Plan path; `analyzeBatch` runs ordered DDL/DML over the session catalog and returns only the top-5 `PlanSummary` items (≤ 2.5 KB each, ≤ 12 KB total). Hard limits are in [`docs/engine.md`](docs/engine.md#hard-limits) |
 | Goroutines | Go scheduler inside the single-threaded module Web Worker; cooperative goroutines, no OS threads. `go_goroutines` is exported in telemetry |
 | Browser JavaScript | SvelteKit **3.4**, Svelte **5.59**, Vite **8.4**, ES modules + module Web Worker |
 | Node (image build) | **Node 24** (`deploy/Dockerfile.frontend`) |
@@ -100,42 +107,52 @@ The MCP dialog supports **multiple third-party servers** in one tab. Discovery p
 backend/                 Go module
   cmd/server             stateless proxy binary (local, compose, container smoke)
   cmd/lambda             the same proxy on the Go Lambda runtime, SSE streaming
-  cmd/wasm               JSON-RPC bridge over the cost engine
-  internal/catalog       DDL and CSV parsing, statistics model
-  internal/sqlparse      lexer, scoped AST, lowering to a plan spec
+  cmd/wasm               syscall/js shim exposing rpc.Handle as globalThis.dalangsCall
+  internal/batch         stateful Database → Schema → Table batch, limits, PlanSummary pruner
+  internal/catalog       DDL and CSV parsing, statistics model, 512 KiB input cap
+  internal/sqlparse      lexer, scoped AST, lowering to a numeric plan spec
   internal/cost          deterministic plan costs, what-if projection, DDL export
-  internal/rpc           JSON-RPC envelope and wasm_worker metrics
-  internal/proxy         Fiber app, origin guard, SSE relay
+  internal/rpc           JSON-RPC envelope, method dispatch, wasm_worker metrics
   internal/contracts     contract set validation (runs under `go test`)
+  internal/proxy         Fiber app, origin guard, SSE relay
+  internal/lambdahost    Function URL event replay for response streaming
+  internal/middleware    rate limiting, recovery, security headers
 contracts/openapi.yaml   HTTP contract for the proxy
 web/                     SvelteKit app (Vercel root directory)
-  src/lib/contracts      types for the published JSON and rpc.Meta
+  src/lib/types          types for the published JSON, rpc.Meta, and plans
   src/lib/wasm           module worker and monotonic-id bridge
-  src/lib/agent          validation, agent loop, consent, sly_data, slots
+  src/lib/agents         validation, agent loop, consent, sly_data, peer runtime
   src/lib/components     presentation components
-  static/                published contracts, presets, peers, wasm artifact
+  static/                published contracts, presets, peers, schemas, wasm artifact
   vercel.json            CORS and security headers for the static root
 deploy/                  Dockerfiles, compose file, nginx config, SAM template
 scripts/                 build, verification, smoke and end-to-end scripts
+docs/                    engine, conformance, and telemetry notes
 ```
 
 ## Contracts
 
 | File | Scope | Contents |
 | --- | --- | --- |
-| `web/static/agent-manifest.json` | Public identity, read by browsers and external agents | Network id, front agent, declared limits, local site action, BYOK storage policy, published documents |
-| `web/static/dalangs_network.json` | Agent topology and orchestration rules | Neuro SAN `tools` agent list (`function.description`, instructions, sub-tools), `actions`, schemas, limits, peers, `sly_data` |
+| `web/static/agent-manifest.json` | Public identity, read by browsers and external agents | Network id, front agent, declared limits, local site action, `model_policy`, BYOK storage policy, peer links, published CORS documents |
+| `web/static/dalangs_network.json` | Agent topology and orchestration rules | Resolved Neuro SAN `tools` agent list (`function.description`, instructions, sub-tools), `actions`, schemas, limits, peers, `sly_data` |
+| `web/static/schemas/batch-request.schema.json` | Input contract for `analyzeBatch` | `databases` (`name`, `dialect`, `schemas`), `statements`, `default_database`, `default_schema`, `search_path`, `commit` |
+| `web/static/schemas/plan-summary.schema.json` | Compact batch result summary | `statement`, `kind`, `tables`, `plan`, `cost`, `rows`, `bottleneck`, `cross_database`, `recommended_ddl`, `note` |
 | `contracts/openapi.yaml` | HTTP surface between the browser and the proxy | `/healthz`, `/api/chat`, SSE framing, status codes |
+| `web/static/schemas/local-site-action.schema.json` | Local Site Action envelope | `run_cost_model` request (`id`, `method`, `params`), response, and `meta` fields |
 | `web/static/telemetry.json` | Metric vocabulary for the worker and the runtime | Metric names, units, emitter |
 
-The files are validated as one set. `validateContractSet()` in `web/src/lib/agent/validator.ts` runs before the runtime is constructed; `checkContractSet()` in `backend/internal/contracts` runs under `go test`. Both reject the deployment when the manifest and the network disagree on the front agent, a limit, the local site action artifact or transport, or the peer list, and when the manifest stops publishing a document the app fetches. Validation failures block execution before the first model call or worker boot.
+The two batch schemas are published under `/schemas/` and covered by the `web/vercel.json` CORS rule for `/schemas/:file`. `agent-manifest.json` itself is served at the origin root with `Access-Control-Allow-Origin: *`, so an external runtime can locate the network without calling the app.
+
+The files are validated as one set. `validateContractSet()` in `web/src/lib/agents/validator.ts` runs before the runtime is constructed; `checkContractSet()` in `backend/internal/contracts` runs under `go test`. Both reject the deployment when the manifest and the network disagree on the front agent, a limit, the local site action artifact or transport, or the peer list, and when the manifest stops publishing a document the app fetches. The TypeScript validator also rejects an out-of-policy `model_policy` (`tool_calling` must be true, `min_context_tokens` positive, `supported_models` non-empty) and an unknown BYOK storage mode. Validation failures block execution before the first model call or worker boot.
 
 ## Browser runtime
 
 | Layer | Path | Behaviour |
 | --- | --- | --- |
-| Wasm bridge | `web/src/lib/wasm/` | Module worker runs `dalangs_cost.wasm`. Each request carries a monotonic id; responses older than the latest id are dropped. `ready()` resolves after `dalangsCall` exists, so the first call excludes module boot time. |
-| Agent runtime | `web/src/lib/agents/` | Contract validation, JSON Schema checks on inputs and outputs, bounded loop (`max_turns`, `max_agent_invocations`, `max_delegation_depth`, `max_remote_calls`, network-scoped `max_run_ms`), `AbortController` cancellation, `sly_data` filtering, redirect consent, and `unknown_outcome` reporting for dispatched calls that time out. |
+| Wasm bridge | `web/src/lib/wasm/` | Module worker fetches and instantiates `dalangs_cost.wasm` with `wasm_exec.js`, waits for `globalThis.dalangsCall`, and posts a `ready` message. Each request carries a monotonic id; responses older than the latest id are dropped and only one call is in flight. `ready()` resolves after boot, so the first call excludes module fetch/instantiation. |
+| Plan engine | `backend/internal/batch`, `backend/internal/cost`, `backend/internal/sqlparse` | `parseCatalog` imports DDL/CSV (512 KiB cap); `compileSql` + `computePlan` cost one statement for the editor; `analyzeBatch` runs an ordered batch over an ephemeral `Database → Schema → Table` catalog. See [`docs/engine.md`](docs/engine.md). |
+| Agent runtime | `web/src/lib/agents/` | Contract validation, JSON Schema checks on inputs and outputs, model-policy preflight, bounded loop (`max_turns`, `max_agent_invocations`, `max_delegation_depth`, `max_remote_calls`, network-scoped `max_run_ms`), an active-delegation cycle guard, `AbortController` cancellation, `sly_data` filtering, redirect consent, and `unknown_outcome` reporting for dispatched calls that time out. |
 | UI | `web/src/routes/`, `web/src/lib/components/` | Catalog and SQL editor, before/after plan comparison, agent trace, consent dialog showing target and arguments, telemetry panel rendered from `web/static/telemetry.json`. |
 
 `query_orchestrator` is the front agent. Delegation to `plan_detector` and `index_projector` is declared per agent in the network definition, and every tool call passes through the runtime for schema validation before execution.
@@ -144,14 +161,36 @@ Each of the three agents can use its own inference endpoint. In the Inference di
 
 BYOK ships provider presets for **OpenRouter** (the default), **OpenAI**, **Groq**, **Mistral**, and **Together**, plus a **Custom endpoint** option. The endpoint and model remain editable, so any OpenAI-compatible provider that permits browser CORS works; the key must belong to the selected provider.
 
+### Plan engine and batch analysis
+
+The wasm module is the only place cost math runs. Its request envelope is `{id, method, params}` and its response is `{id, result, error, meta}`; `meta` carries the `wasm_worker` metrics declared in `web/static/telemetry.json`.
+
+- **Session catalog.** `Database → Schema → Table`, with an optional dialect profile per database (`postgres`, `mysql`, `sqlite`, `clickhouse`, `bigquery`, `snowflake`). A table may be named as `table`, `schema.table`, or `db.schema.table`; the default database/schema and `search_path` resolve a short name. An ambiguous name fails closed instead of picking the first match.
+- **Stateful and ephemeral.** `analyzeBatch` applies ordered DDL (`CREATE`/`DROP TABLE`, `CREATE`/`DROP INDEX`, `CREATE`/`DROP SCHEMA`, `ALTER TABLE ADD COLUMN`) and DML (`INSERT`) to a session copy. A later statement sees the change. Nothing is returned as a catalog unless the request sets `commit: true`.
+- **Cross-database joins.** A query block that touches more than one database is multiplied by `1.5` per extra database and flagged `cross_database` with a note in its `PlanSummary`.
+- **Hard limits.** 5 MiB of SQL, 500 statements, nesting depth 16, 16 databases, 32 schemas per database, 250 tables per schema, and 32 relations per query block. Limits are checked before the bounded work and reported with `E_LIMIT_*` codes. Only the top-5 `PlanSummary` items leave the module, at most 2.5 KB each and 12 KB in total.
+
+The **Compute Plan** control uses `compileSql` + `computePlan` for one statement; the batch control runs `analyzeBatch` through `web/src/lib/agents/batchClient.ts`, which resolves the published schemas, validates the request, and rejects a sixth summary or a payload over 12 KiB instead of truncating it. [`docs/engine.md`](docs/engine.md) lists the SQL subset that is actually shipped, the join-ordering strategy, and the remaining limits (left-deep DP, no `ORDER BY`/`LIMIT`, what-if only for simple blocks).
+
+### Profile 0.3 conformance
+
+The runtime follows six stages: **discovery**, **model policy preflight**, **consent**, **local Wasm grounding**, **bounded orchestration**, and **fail-closed / `unknown_outcome` audit**. [`docs/conformance.md`](docs/conformance.md) maps each stage to its code path and maps the implementation to the 3 Tenets and the 7 MVP Interoperability Checks.
+
+### Measured local execution
+
+On the development machine (Chromium), a catalog query measured **9.5 ms** end to end: **5.7 ms** inside the Go Wasm module and **3.8 ms** of JS/Worker bridge overhead. The same run reported an **8.8 MB** footprint: **2.7 MB** Wasm linear memory, **0.5 MB** Wasm heap, and **5.6 MB** JS heap.
+
+These are one machine's measurements, reproduced from the **Telemetry & Audit** panel, not a benchmark guarantee. [`docs/telemetry.md`](docs/telemetry.md) gives the exact steps and the metric names behind each number.
+
 ## Security properties
 
 - **Origin allowlist.** The proxy rejects unlisted origins with `403` before rate limiting or any upstream call. Wildcards are rejected at boot.
 - **Consent.** MCP discovery, every MCP tool call, cross-origin peer loading, a peer redirect to another origin, and write actions each require an explicit decision. The dialog displays the target origin, tool, and arguments.
-- **`sly_data`.** Private context is deny-by-default at the peer boundary. `web/src/lib/agent/slydata.ts` rejects undeclared fields and credential-shaped names or values.
-- **BYOK credentials.** A visitor key is held in tab memory, sent only to the visitor's endpoint, excluded from `sly_data`, telemetry, and storage, and cleared on unload. The default proxy route never receives it.
+- **`sly_data`.** Private context is deny-by-default at the peer boundary. `web/src/lib/agents/slydataGuard.ts` rejects undeclared fields and credential-shaped names or values; only fields scoped `peer_allowed` are exported to a peer.
+- **Model policy.** `inference.model_policy` publishes `tool_calling: true`, `min_context_tokens: 8000`, and a `supported_models` list that includes the literal `*byok*` entry for visitor-selected endpoints. `validateManifest()` rejects a malformed policy at boot, and `preflightModel()` refuses an unlisted router model, a BYOK slot when `*byok*` is absent, or a known context window below the floor before the first model call. The default proxy enforces the same idea server-side: `ALLOWED_MODELS` is an exact list (wildcards are refused at boot), and an unlisted model gets `model_not_allowed` before any upstream request.
+- **BYOK credentials.** The manifest declares `credential_storage: origin_scoped_local_storage` with `wipe: delete_control`. Profiles, including the key, persist in origin-scoped `localStorage` (`web/src/lib/state/inferenceStore.svelte.ts`); the Inference dialog exposes **Clear keys** and **Clear key & profile**. The key is sent only to the visitor's endpoint, excluded from `sly_data`, telemetry, peer requests, and logs, and the default proxy route never receives it.
 - **Outcome reporting.** A peer call that was dispatched and then timed out is reported as `unknown_outcome` and is not retried automatically.
-- **Image boundary.** `deploy/Dockerfile.backend` copies `backend/cmd/server` plus `backend/internal/proxy`; `deploy/Dockerfile.lambda` copies `backend/cmd/lambda` plus the same proxy. The Wasm engine is absent from both images: an import of `backend/internal/cost`, `backend/internal/catalog`, `backend/internal/rpc`, or `backend/internal/sqlparse` from either entrypoint fails the image build.
+- **Image boundary.** `deploy/Dockerfile.backend` copies `backend/cmd/server` plus `backend/internal/proxy`; `deploy/Dockerfile.lambda` copies `backend/cmd/lambda` plus the same proxy. The Wasm engine is absent from both images: an import of `backend/internal/batch`, `backend/internal/cost`, `backend/internal/catalog`, `backend/internal/rpc`, or `backend/internal/sqlparse` from either entrypoint fails the image build.
 
 ### SAST (CodeQL)
 
@@ -252,9 +291,25 @@ CI runs two jobs: `verify` (Go, contracts, web tests, type check, static build) 
 
 ## Scope and limitations
 
-- Index recommendations cover single-column indexes. Composite indexes are not modelled.
-- `LEFT JOIN` and `RIGHT JOIN` parse, but are costed as inner joins.
+### SQL planner coverage
+
+Shipped in `analyzeBatch` (`backend/internal/sqlparse` + `backend/internal/planner`):
+
+- `SELECT` with a column list or `*`; `FROM` tables, aliases, and derived tables; `INNER`/`LEFT`/`RIGHT` joins with `ON`; `WHERE` with `AND`/`OR`/parentheses; comparisons, `LIKE`/`NOT LIKE`, `IN` lists, `IN (SELECT ...)`, `EXISTS`, and scalar subqueries in predicates and the select list.
+- `WITH` and `WITH RECURSIVE`, including nested CTEs, evaluated bottom-up as a query-block DAG with memoisation when a CTE is referenced more than once.
+- `UNION`, `UNION ALL`, `INTERSECT`, `EXCEPT`, `GROUP BY`, `HAVING`, `DISTINCT`, and window functions (`OVER (PARTITION BY ... ORDER BY ...)`).
+- Join ordering: left-deep subset DP for up to 10 relations, greedy + beam search (width 16) for 11–32 relations, deterministic tie-break.
+- Operator detection: hash vs sort aggregate, window, distinct, non-sargable predicates (`LOWER(col) = ?`, `col + 1 = ?`), implicit casts when a column type is declared, and partition pruning when table partitions are declared.
+- Access paths: sequential scan versus leading-column index scan; hash join versus tuple nested loop.
+
+The simple editor path (`compileSql` + `computePlan`) stays single-block. What-if index projection and `cost_after` run only for simple base-table blocks without CTEs, subqueries, set operations, aggregation, window, distinct, or partition pruning; a complex block reports `cost_after == cost_before` rather than a projection it cannot verify.
+
+Not implemented, rejected with a named error: `ORDER BY`, `LIMIT`/`OFFSET`, `CROSS`/`FULL JOIN`, and correlated predicates in `JOIN ... ON`. Join DP is left-deep rather than bushy, set operations are left-associative, and `UPDATE`/`DELETE` report the target object without a row delta.
+
+### Other limits
+
+- Index *candidates* include single-column, composite, and covering shapes, but the deterministic cost model only values an index by its leading column. A composite candidate is not fully costed.
 - The default cross-origin peer is published on GitHub Pages. The same-origin `/peers/dba-policy/` bundle remains a demo fallback; a custom URL (or the local `peer_site.cjs`) can override the default in **Peer Network URL**.
 - MCP supports multiple servers, `tools/list`, and `tools/call` from the dialog. OAuth-protected MCP servers fail closed, and the agent loop does not auto-select MCP tools; those calls are visitor-initiated.
 - The inference path is verified against a stub router and against a provider error response. No successful call to a commercial provider is part of the test suite.
-- Catalog state is not persisted across reloads.
+- Catalog state is not persisted across reloads, and an uncommitted `analyzeBatch` session is discarded.

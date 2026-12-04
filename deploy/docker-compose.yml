@@ -38,6 +38,9 @@ services:
       # paid UPSTREAM_MODEL is replaced by the free router at boot.
       OPENROUTER_FREE_ONLY: ${OPENROUTER_FREE_ONLY:-true}
       UPSTREAM_MODEL: ${UPSTREAM_MODEL:-openrouter/free}
+      # Optional model_policy allowlist (comma-separated exact ids, no
+      # wildcards). Empty keeps the free-tier rule above.
+      ALLOWED_MODELS: ${ALLOWED_MODELS:-}
       UPSTREAM_KEY: ${UPSTREAM_KEY:-}
       RATE_LIMIT_RPM: ${RATE_LIMIT_RPM:-30}
       MAX_BODY_BYTES: ${MAX_BODY_BYTES:-1048576}

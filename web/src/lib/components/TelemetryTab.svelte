@@ -2,6 +2,7 @@
 	// Telemetry & audit: the contract-declared Wasm metrics, the sly_data field
 	// policy, and every consent decision this tab has taken.
 	import { BYOK_LABEL, ROUTER_LABEL } from '#lib/agents/inference';
+	import { checkSummary, interopChecks } from '#lib/telemetry/interopChecks';
 	import type { PlaygroundSession } from '#lib/agents/session.svelte';
 	import Panel from './Panel.svelte';
 	import TelemetryPanel from './TelemetryPanel.svelte';
@@ -16,6 +17,24 @@
 					? ROUTER_LABEL
 					: 'Custom router endpoint'
 				: 'No credential · deterministic'
+	);
+
+	// Status comes from values this session emitted: an unobserved check stays
+	// 'unknown' instead of being promoted to a pass.
+	const checks = $derived(
+		interopChecks({
+			contractProblems: session.contractChecks,
+			networkLoaded: session.network !== null,
+			wasmExecMs: session.metric('wasm_exec_duration_ms'),
+			consentDecisions: session.consentLog.map(({ kind, decision }) => ({ kind, decision })),
+			peerOutcome: session.peerResult?.outcome,
+			slyDataFilteredCount: session.metric('sly_data_filtered_fields_count'),
+			operationOutcome: session.metric('operation_outcome_status'),
+			resolvedModel: session.resolvedModel,
+			inferenceTarget: session.inferenceTarget,
+			agentInvocations: session.metric('total_agent_invocations'),
+			delegationDepth: session.metric('delegation_depth')
+		})
 	);
 </script>
 
@@ -54,6 +73,27 @@
 		<b>Network (SSE):</b> LLM tokens.
 	</p>
 	<TelemetryPanel rows={session.rows} unknown={session.unknownMetrics} />
+</Panel>
+
+<Panel
+	title="MVP interoperability checks"
+	tag={checkSummary(checks)}
+	info="Each check passes only when this session observed it. Unknown means the session has not exercised that path yet, not that it is broken."
+>
+	<table class="checks">
+		<thead>
+			<tr><th>check</th><th>status</th><th>observed evidence</th></tr>
+		</thead>
+		<tbody>
+			{#each checks as check (check.id)}
+				<tr>
+					<td class="check-label">{check.label}</td>
+					<td><span class="badge {check.status}">{check.status}</span></td>
+					<td class="evidence">{check.evidence}</td>
+				</tr>
+			{/each}
+		</tbody>
+	</table>
 </Panel>
 
 <div class="audit">
@@ -103,6 +143,10 @@
 				</tbody>
 			</table>
 		{/if}
+		<p class="facts-line">
+			last consent decision <code>{session.metric('consent_decision') ?? '—'}</code> · wait
+			<code>{session.metric('user_consent_wait_ms') ?? '—'}</code>
+		</p>
 		<p class="facts-line">
 			last outcome <code>{session.metric('operation_outcome_status') ?? '—'}</code>
 		</p>
@@ -209,5 +253,43 @@
 	}
 	.small {
 		font-size: 12px;
+	}
+	.checks {
+		width: 100%;
+		border-collapse: collapse;
+		font-size: 12px;
+	}
+	.check-label {
+		white-space: nowrap;
+		font-weight: 600;
+	}
+	.evidence {
+		color: var(--text-muted);
+		font-size: 11.5px;
+		overflow-wrap: anywhere;
+	}
+	.badge {
+		display: inline-block;
+		border-radius: 999px;
+		padding: 0.1rem 0.45rem;
+		font-size: 10.5px;
+		font-weight: 700;
+		letter-spacing: 0.04em;
+		text-transform: uppercase;
+	}
+	.badge.pass {
+		color: #0f766e;
+		background: #f0fdfa;
+		border: 1px solid #99f6e4;
+	}
+	.badge.unknown {
+		color: #475569;
+		background: #f8fafc;
+		border: 1px solid var(--border-crisp);
+	}
+	.badge.fail {
+		color: var(--danger);
+		background: #fef2f2;
+		border: 1px solid #fecaca;
 	}
 </style>

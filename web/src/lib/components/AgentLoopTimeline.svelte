@@ -17,7 +17,9 @@
 		invocations,
 		toolCalls,
 		running = false,
-		fallbackReason = ''
+		fallbackReason = '',
+		stageNames = [],
+		stages = {}
 	}: {
 		agents: string[];
 		status: Record<string, 'active' | 'done' | 'failed'>;
@@ -29,6 +31,9 @@
 		toolCalls: number;
 		running?: boolean;
 		fallbackReason?: string;
+		/** Six-stage Profile 0.3 run order, rendered with the same pills. */
+		stageNames?: string[];
+		stages?: Record<string, 'active' | 'done' | 'failed'>;
 	} = $props();
 
 	// A deterministic compute leaves no trace and no invocations, so the pills
@@ -53,6 +58,9 @@
 	{tag}
 	info="One card per agent: model or fallback mode, depth, tool calls, and the exact provider error when a step degrades."
 >
+	{#if stageNames.length > 0}
+		<AgentPipeline agents={stageNames} status={stages} label="Profile 0.3 run lifecycle" />
+	{/if}
 	<AgentPipeline {agents} status={visibleStatus} {startedAt} {models} />
 	{#if running}
 		<p class="live" role="status">

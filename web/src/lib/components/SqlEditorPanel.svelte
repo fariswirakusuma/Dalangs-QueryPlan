@@ -2,6 +2,7 @@
 	// Query panel: the SQL editor, the run controls and the peer/consent notes.
 	import type { PeerResult } from '#lib/agents/orchestrator';
 	import type { RunError } from '#lib/agents/errors';
+	import type { BatchResult } from '#lib/types/plan';
 	import Panel from './Panel.svelte';
 	import SqlWorkbench from './SqlWorkbench.svelte';
 
@@ -18,10 +19,13 @@
 		scenarios,
 		agenticFallback,
 		fallbackReason,
+		batch,
+		batchError,
 		onCompute,
 		onRun,
 		onCancel,
 		onAsk,
+		onBatch,
 		onOpenSettings,
 		onSaveQuery,
 		onDeleteQuery,
@@ -39,10 +43,13 @@
 		scenarios: { label: string; sql: string }[];
 		agenticFallback: boolean;
 		fallbackReason: string;
+		batch: BatchResult | null;
+		batchError: string | null;
 		onCompute: () => void;
 		onRun: () => void;
 		onCancel: () => void;
 		onAsk: () => void;
+		onBatch: () => void;
 		onOpenSettings: () => void;
 		onSaveQuery: () => void;
 		onDeleteQuery: (index: number) => void;
@@ -64,10 +71,13 @@
 		{scenarios}
 		{agenticFallback}
 		{fallbackReason}
+		{batch}
+		{batchError}
 		{onCompute}
 		{onRun}
 		{onCancel}
 		{onAsk}
+		{onBatch}
 		{onOpenSettings}
 		{onSaveQuery}
 		{onDeleteQuery}

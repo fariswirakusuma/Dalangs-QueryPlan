@@ -2,22 +2,31 @@ package proxy
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 )
 
+// defaultHeartbeat is the idle ping interval on the SSE stream. It is well
+// under the 120 s Lambda / browser turn budget so a dead connection is noticed
+// while the model is still thinking.
+const defaultHeartbeat = 15 * time.Second
+
 // upstream is the only place that talks to the inference provider. It owns the
 // credential so handlers cannot leak it into a response or a log line.
 type upstream struct {
-	endpoint string
-	key      string
-	model    string
-	freeOnly bool
-	client   *http.Client
+	endpoint  string
+	key       string
+	model     string
+	freeOnly  bool
+	allowed   []string
+	heartbeat time.Duration
+	client    *http.Client
 }
 
 func newUpstream(cfg Config) *upstream {
@@ -36,12 +45,18 @@ func newUpstream(cfg Config) *upstream {
 			},
 		}
 	}
+	heartbeat := cfg.heartbeat
+	if heartbeat <= 0 {
+		heartbeat = defaultHeartbeat
+	}
 	return &upstream{
-		endpoint: cfg.UpstreamURL,
-		key:      cfg.UpstreamKey,
-		model:    cfg.UpstreamModel,
-		freeOnly: cfg.FreeOnly,
-		client:   client,
+		endpoint:  cfg.UpstreamURL,
+		key:       cfg.UpstreamKey,
+		model:     cfg.UpstreamModel,
+		freeOnly:  cfg.FreeOnly,
+		allowed:   cfg.AllowedModels,
+		heartbeat: heartbeat,
+		client:    client,
 	}
 }
 
@@ -62,22 +77,52 @@ func isFreeModel(model string) bool {
 	return model == defaultFreeModel || strings.HasSuffix(model, ":free")
 }
 
+// policyError is the deterministic 400 a refused model gets. Neither field
+// ever carries the model id or a credential.
+type policyError struct {
+	code string
+	hint string
+}
+
+func (e *policyError) Error() string { return e.hint }
+
 // modelFor resolves the model this request will spend the server key on and
-// refuses it, fail-closed, when it could cost money.
-func (u *upstream) modelFor(in chatRequest) (string, error) {
+// refuses it, fail-closed, before any upstream request exists.
+func (u *upstream) modelFor(in chatRequest) (string, *policyError) {
 	model := strings.TrimSpace(in.Model)
 	if model == "" {
 		model = u.model
 	}
 	if u.freeOnly && isOpenRouter(u.endpoint) && !isFreeModel(model) {
-		return "", fmt.Errorf("free_tier_only: model must be %s or end with :free", defaultFreeModel)
+		return "", &policyError{
+			code: "free_tier_only",
+			hint: "model must be " + defaultFreeModel + " or end with :free",
+		}
+	}
+	if !u.allows(model) {
+		return "", &policyError{
+			code: "model_not_allowed",
+			hint: "model is not in this deployment's allowlist",
+		}
 	}
 	return model, nil
 }
 
+// allows is the model_policy gate. An explicit ALLOWED_MODELS is exact. Without
+// one, the deployment's own model is the list -- except on a free-only
+// OpenRouter deployment, where the free-tier check above already narrowed the
+// request to the dynamic free catalogue, so there is nothing left to enumerate.
+func (u *upstream) allows(model string) bool {
+	if len(u.allowed) == 0 {
+		return (u.freeOnly && isOpenRouter(u.endpoint)) || model == u.model
+	}
+	return slices.Contains(u.allowed, model)
+}
+
 // stream posts the request and returns the live response. The caller owns the
-// body and must hand it to relay (or close it) — never buffer it.
-func (u *upstream) stream(in chatRequest, model string) (*http.Response, error) {
+// body and must hand it to relay (or close it) — never buffer it. ctx is the
+// browser's request: cancelling it aborts the upstream read immediately.
+func (u *upstream) stream(ctx context.Context, in chatRequest, model string) (*http.Response, error) {
 	payload, err := json.Marshal(struct {
 		Model       string            `json:"model"`
 		Stream      bool              `json:"stream"`
@@ -90,7 +135,7 @@ func (u *upstream) stream(in chatRequest, model string) (*http.Response, error) 
 		return nil, fmt.Errorf("encode upstream payload: %w", err)
 	}
 
-	req, err := http.NewRequest(http.MethodPost, u.endpoint, bytes.NewReader(payload))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u.endpoint, bytes.NewReader(payload))
 	if err != nil {
 		return nil, fmt.Errorf("build upstream request: %w", err)
 	}

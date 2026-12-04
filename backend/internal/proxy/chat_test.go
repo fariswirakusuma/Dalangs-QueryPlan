@@ -140,6 +140,7 @@ func TestInvalidBodiesAreRejected(t *testing.T) {
 		"temperature":       `{"messages":[{"role":"user","content":"x"}],"temperature":9}`,
 		"too many messages": `{"messages":[` + strings.Repeat(`{"role":"user","content":"x"},`, 65) + `{"role":"user","content":"x"}]}`,
 		"tool without id":   `{"messages":[{"role":"tool","content":"{}"}]}`,
+		"model too long":    `{"model":"` + strings.Repeat("a", 129) + `","messages":[{"role":"user","content":"x"}]}`,
 	}
 	for name, body := range cases {
 		resp, payload := call(t, app, http.MethodPost, "/api/chat", body, map[string]string{"Origin": testOrigin})

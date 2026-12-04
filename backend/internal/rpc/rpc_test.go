@@ -318,3 +318,62 @@ func TestCompileSqlAndStringQueryProduceAPlan(t *testing.T) {
 		t.Fatalf("computePlan (string query): %s", viaString.Error)
 	}
 }
+
+func TestAnalyzeBatchReturnsSummariesAndBatchMetrics(t *testing.T) {
+	resp := call(t, map[string]any{
+		"id":     "batch-1",
+		"method": MethodAnalyzeBatch,
+		"params": map[string]any{
+			"databases": []any{map[string]any{
+				"name": "shop", "dialect": "postgres",
+				"schemas": []any{map[string]any{
+					"name": "public",
+					"tables": []any{map[string]any{
+						"name": "orders", "rows": 1_000_000,
+						"columns": []any{map[string]any{"name": "customer_id", "distinct": 250_000}},
+					}},
+				}},
+			}},
+			"default_database": "shop",
+			"statements":       []any{map[string]any{"sql": "SELECT customer_id FROM shop.public.orders WHERE customer_id = 7"}},
+		},
+	})
+	if resp.Error != "" {
+		t.Fatalf("unexpected error: %s", resp.Error)
+	}
+	if resp.Meta == nil || resp.Meta.BatchStatementsCount != 1 || resp.Meta.PlanSummaryBytes <= 0 {
+		t.Fatalf("batch metrics not emitted: %+v", resp.Meta)
+	}
+	b, _ := json.Marshal(resp.Result)
+	var out struct {
+		Summaries []struct {
+			Plan string `json:"plan"`
+		} `json:"top_k_summaries"`
+	}
+	if err := json.Unmarshal(b, &out); err != nil {
+		t.Fatalf("result is not a batch response: %v", err)
+	}
+	if len(out.Summaries) != 1 || !strings.HasPrefix(out.Summaries[0].Plan, "SeqScan") {
+		t.Fatalf("unexpected summaries: %+v", out.Summaries)
+	}
+}
+
+func TestAnalyzeBatchLimitFailsClosed(t *testing.T) {
+	statements := make([]any, 501)
+	for i := range statements {
+		statements[i] = map[string]any{"sql": "SELECT 1"}
+	}
+	resp := call(t, map[string]any{
+		"id": "batch-2", "method": MethodAnalyzeBatch,
+		"params": map[string]any{
+			"databases":  []any{map[string]any{"name": "d", "schemas": []any{}}},
+			"statements": statements,
+		},
+	})
+	if !strings.Contains(resp.Error, "E_LIMIT_STATEMENTS") {
+		t.Fatalf("limit did not fail closed: %q", resp.Error)
+	}
+	if resp.Meta == nil || resp.Meta.BatchStatementsCount != 0 || resp.Meta.PlanSummaryBytes != 0 {
+		t.Fatalf("a rejected batch must not report processed metrics: %+v", resp.Meta)
+	}
+}

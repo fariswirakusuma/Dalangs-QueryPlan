@@ -33,13 +33,14 @@ func OriginGuard(allowed []string) fiber.Handler {
 }
 
 // CORS answers the preflight for allowlisted origins only. It runs after
-// OriginGuard, so a foreign origin never reaches the CORS handler.
+// OriginGuard, so a foreign origin never reaches the CORS handler. Widening
+// either list (origins or headers) is never the way to make a caller work.
 func CORS(allowed []string) fiber.Handler {
 	return cors.New(cors.Config{
 		AllowOrigins:  strings.Join(allowed, ","),
 		AllowMethods:  "GET,POST,OPTIONS",
-		AllowHeaders:  "Content-Type,Authorization,X-Dalangs-Peer",
-		ExposeHeaders: "X-Resolved-Model",
+		AllowHeaders:  "Content-Type,Authorization,X-Dalangs-Peer,X-Request-Id",
+		ExposeHeaders: "X-Resolved-Model,X-Request-Id",
 		MaxAge:        600,
 	})
 }

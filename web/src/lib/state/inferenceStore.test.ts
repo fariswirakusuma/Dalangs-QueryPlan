@@ -1,5 +1,22 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { InferenceStore } from './inferenceStore.svelte';
+
+class MemoryStorage {
+	#values = new Map<string, string>();
+	getItem(key: string): string | null {
+		return this.#values.get(key) ?? null;
+	}
+	setItem(key: string, value: string): void {
+		this.#values.set(key, value);
+	}
+	removeItem(key: string): void {
+		this.#values.delete(key);
+	}
+}
+
+afterEach(() => {
+	vi.unstubAllGlobals();
+});
 
 describe('agentConfig', () => {
 	it('keeps a per-agent router model and inherits the default when blank', () => {
@@ -68,5 +85,68 @@ describe('failedModels', () => {
 
 		store.clearFailedModels();
 		expect(store.failedModels).toEqual({});
+	});
+});
+
+describe('origin-scoped persistence', () => {
+	it('restores a saved BYOK profile from localStorage', () => {
+		vi.stubGlobal('localStorage', new MemoryStorage());
+		const first = new InferenceStore();
+		first.settings.mode = 'byok';
+		first.settings.byokKey = 'sk-or-v1-test';
+		first.settings.byokModel = 'openai/gpt-4o-mini';
+		first.persist();
+
+		const second = new InferenceStore();
+		second.restore();
+		expect(second.settings.mode).toBe('byok');
+		expect(second.settings.byokKey).toBe('sk-or-v1-test');
+		expect(second.settings.byokModel).toBe('openai/gpt-4o-mini');
+	});
+
+	it('restores per-agent slots without dropping their keys', () => {
+		vi.stubGlobal('localStorage', new MemoryStorage());
+		const first = new InferenceStore();
+		first.settings.agents = {
+			query_orchestrator: { mode: 'byok', endpoint: '', model: 'm', key: 'sk-slot' }
+		};
+		first.persist();
+
+		const second = new InferenceStore();
+		second.restore();
+		expect(second.settings.agents.query_orchestrator).toEqual({
+			mode: 'byok',
+			endpoint: '',
+			model: 'm',
+			key: 'sk-slot'
+		});
+	});
+
+	it('the delete control removes the persisted keys', () => {
+		vi.stubGlobal('localStorage', new MemoryStorage());
+		const store = new InferenceStore();
+		store.settings.byokKey = 'sk-delete-me';
+		store.persist();
+		store.wipeKeys();
+
+		const restored = new InferenceStore();
+		restored.restore();
+		expect(restored.settings.byokKey).toBe('');
+	});
+
+	it('ignores a corrupt stored profile instead of failing boot', () => {
+		const storage = new MemoryStorage();
+		storage.setItem('dalangs.queryplan.inference.v1', '{not json');
+		vi.stubGlobal('localStorage', storage);
+		const store = new InferenceStore();
+		expect(() => store.restore()).not.toThrow();
+		expect(store.settings.mode).toBe('router');
+	});
+
+	it('records context windows for the capability preflight', () => {
+		const store = new InferenceStore();
+		store.rememberModels([{ id: 'gpt-4o-mini', contextLength: 128_000 }]);
+		expect(store.contextTokensFor('gpt-4o-mini')).toBe(128_000);
+		expect(store.contextTokensFor('')).toBeUndefined();
 	});
 });

@@ -30,7 +30,7 @@ func SuggestIndexes(cat catalog.Catalog, spec PlanSpec) []catalog.Index {
 			}
 		}
 		out = append(out, catalog.Index{
-			Name:    "idx_" + tbl.Name + "_" + column,
+			Name:    indexName(tbl.Name, column),
 			Table:   tbl.Name,
 			Columns: []string{column},
 		})
@@ -51,6 +51,12 @@ func estimateIndexSizeKb(t catalog.Table, cols int) float64 {
 		kb = 1
 	}
 	return math.Round(kb*10) / 10
+}
+
+// indexName keeps a generated identifier valid when the table name is qualified
+// (db.schema.table); a dot cannot appear in a CREATE INDEX identifier.
+func indexName(parts ...string) string {
+	return strings.NewReplacer(".", "_", " ", "_", "-", "_").Replace("idx_" + strings.Join(parts, "_"))
 }
 
 func writeOverheadPct(cols int, covering bool) float64 {
@@ -109,18 +115,18 @@ func buildCandidates(cat catalog.Catalog, spec PlanSpec, before Plan) []Candidat
 	var raw []cand
 	// 1) Single-column filter index.
 	if spec.FilterColumn != "" {
-		add(&raw, cand{idx: catalog.Index{Name: "idx_" + spec.Table + "_" + spec.FilterColumn, Table: spec.Table, Columns: []string{spec.FilterColumn}}})
+		add(&raw, cand{idx: catalog.Index{Name: indexName(spec.Table, spec.FilterColumn), Table: spec.Table, Columns: []string{spec.FilterColumn}}})
 	}
 	// 2) Composite join+filter index when join exists.
 	if len(spec.Joins) > 0 && spec.FilterColumn != "" {
 		j := spec.Joins[0]
 		if j.Column != "" {
-			add(&raw, cand{idx: catalog.Index{Name: "idx_" + spec.Table + "_" + spec.FilterColumn + "_" + j.Column, Table: spec.Table, Columns: []string{spec.FilterColumn, j.Column}}})
-			add(&raw, cand{idx: catalog.Index{Name: "idx_" + j.Table + "_" + j.Column + "_" + spec.FilterColumn, Table: j.Table, Columns: []string{j.Column, spec.FilterColumn}}})
+			add(&raw, cand{idx: catalog.Index{Name: indexName(spec.Table, spec.FilterColumn, j.Column), Table: spec.Table, Columns: []string{spec.FilterColumn, j.Column}}})
+			add(&raw, cand{idx: catalog.Index{Name: indexName(j.Table, j.Column, spec.FilterColumn), Table: j.Table, Columns: []string{j.Column, spec.FilterColumn}}})
 		}
 		// Single-column join key on joined table.
 		if j.Column != "" {
-			add(&raw, cand{idx: catalog.Index{Name: "idx_" + j.Table + "_" + j.Column, Table: j.Table, Columns: []string{j.Column}}})
+			add(&raw, cand{idx: catalog.Index{Name: indexName(j.Table, j.Column), Table: j.Table, Columns: []string{j.Column}}})
 		}
 	}
 	// 3) Covering index: filter + join key (if any) as included-ish leading columns.
@@ -154,7 +160,7 @@ func buildCandidates(cat catalog.Catalog, spec PlanSpec, before Plan) []Candidat
 				}
 			}
 		}
-		name := "idx_" + spec.Table + "_" + strings.Join(cols, "_") + "_cover"
+		name := indexName(spec.Table, strings.Join(cols, "_"), "cover")
 		add(&raw, cand{idx: catalog.Index{Name: name, Table: spec.Table, Columns: cols}, covering: len(cols) > 2 || (len(cols) > 1 && len(spec.Joins) == 0)})
 	}
 

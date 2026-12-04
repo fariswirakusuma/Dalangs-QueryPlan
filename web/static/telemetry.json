@@ -4,7 +4,14 @@
   "rules": {
     "credentials": "never recorded as a value \u2014 at most a boolean such as byok_present",
     "pii": "durations and counts only; no SQL text, table names, peer payloads, or visitor identity",
-    "panel": "values are rendered as reported by the emitter, never recomputed in the UI"
+    "panel": "values are rendered as reported by the emitter, never recomputed in the UI",
+    "aliases": "an alternate name maps to the one published key; emit the key, never the alias"
+  },
+  "aliases": {
+    "wasm_compute_ms": "wasm_exec_duration_ms",
+    "js_wasm_bridge_ms": "js_wasm_bridge_overhead_ms",
+    "wasm_heap_bytes": "wasm_heap_alloc_bytes",
+    "js_heap_bytes": "js_heap_used_bytes"
   },
   "metrics": [
     {
@@ -186,6 +193,30 @@
       "unit": "bytes",
       "emitted_by": "runtime",
       "phase": "io_network"
+    },
+    {
+      "name": "batch_statements_count",
+      "unit": "count",
+      "emitted_by": "wasm_worker",
+      "phase": "local_site_action"
+    },
+    {
+      "name": "plan_summary_bytes",
+      "unit": "bytes",
+      "emitted_by": "wasm_worker",
+      "phase": "local_site_action"
+    },
+    {
+      "name": "llm_inference_ms",
+      "unit": "ms",
+      "emitted_by": "runtime",
+      "phase": "agent_loop"
+    },
+    {
+      "name": "orchestration_overhead_ms",
+      "unit": "ms",
+      "emitted_by": "runtime",
+      "phase": "agent_loop"
     }
   ]
 }

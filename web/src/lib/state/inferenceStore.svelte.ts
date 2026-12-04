@@ -1,9 +1,9 @@
 // Inference state: the default router, the visitor's BYOK slot, and the
 // per-agent overrides.
 //
-// A key lives in this tab's memory only. It is never persisted, never put in
-// sly_data, and wiped on unload. Nothing here builds an AgentRuntime; the
-// session does that from the config these methods return.
+// BYOK profiles persist in origin-scoped localStorage so a visitor does not
+// retype them; the Settings dialog can delete them. A key is never put in
+// sly_data, telemetry, peer requests, or logs.
 
 import {
 	buildApiUrl,
@@ -20,6 +20,8 @@ export type InferenceTarget = InferenceMode | 'none';
 // which is the default. A static deployment sets VITE_API_BASE to the proxy
 // origin. VITE_* is public by design: it is a Config value, never a secret.
 const apiBase = import.meta.env.VITE_API_BASE ?? '';
+
+const STORAGE_KEY = 'dalangs.queryplan.inference.v1';
 
 const DEFAULT_SETTINGS: InferenceSettings = {
 	mode: 'router',
@@ -39,6 +41,8 @@ export class InferenceStore {
 	agentSlotCount = $state(0);
 	/** Model ids that failed this session, with the reason the picker shows. */
 	failedModels = $state<Record<string, string>>({});
+	/** Context windows the free-model picker learned; used by the preflight. */
+	modelContexts = $state<Record<string, number>>({});
 
 	/** The site default, for the dialog's "Use default" action. */
 	get defaultRouterEndpoint(): string {
@@ -131,13 +135,59 @@ export class InferenceStore {
 		return out;
 	}
 
-	/** Drops every key from memory. Called on unload. */
+	/** Drops every key from memory and from this origin's stored profile. */
 	wipeKeys(): void {
 		const clearedAgents: InferenceSettings['agents'] = {};
 		for (const [name, slot] of Object.entries(this.settings.agents ?? {})) {
 			clearedAgents[name] = { ...slot, key: '' };
 		}
 		this.settings = { ...this.settings, byokKey: '', agents: clearedAgents };
+		this.persist();
+	}
+
+	/** Rehydrates the origin-scoped profile; corrupt or foreign data is ignored. */
+	restore(): void {
+		const store = browserStorage();
+		if (!store) return;
+		let raw: string | null = null;
+		try {
+			raw = store.getItem(STORAGE_KEY);
+		} catch {
+			return;
+		}
+		if (!raw) return;
+		try {
+			const parsed = JSON.parse(raw) as Partial<InferenceSettings>;
+			if (!parsed || typeof parsed !== 'object') return;
+			this.settings = restoreSettings(parsed);
+		} catch {
+			// A corrupt entry must not break boot; the defaults stay in place.
+		}
+	}
+
+	/** Writes the profile to origin-scoped localStorage. Never logs the key. */
+	persist(): void {
+		const store = browserStorage();
+		if (!store) return;
+		try {
+			store.setItem(STORAGE_KEY, JSON.stringify(this.settings));
+		} catch {
+			// Private mode or a full quota: the in-memory slot still works.
+		}
+	}
+
+	/** Records the catalog's context windows so the preflight can check them. */
+	rememberModels(models: { id: string; contextLength: number }[]): void {
+		const next = { ...this.modelContexts };
+		for (const model of models) {
+			if (model.contextLength > 0) next[model.id] = model.contextLength;
+		}
+		this.modelContexts = next;
+	}
+
+	contextTokensFor(model?: string): number | undefined {
+		const id = (model ?? '').trim();
+		return id === '' ? undefined : this.modelContexts[id];
 	}
 
 	/** The router answers /healthz with upstream=configured when it holds a key. */
@@ -152,4 +202,45 @@ export class InferenceStore {
 			return false;
 		}
 	}
+}
+
+function browserStorage(): Storage | null {
+	try {
+		return typeof localStorage === 'undefined' ? null : localStorage;
+	} catch {
+		// A blocked storage accessor must not crash boot.
+		return null;
+	}
+}
+
+function restoreSettings(raw: Partial<InferenceSettings>): InferenceSettings {
+	const agents: InferenceSettings['agents'] = {};
+	const stored = raw.agents && typeof raw.agents === 'object' ? raw.agents : {};
+	for (const [name, slot] of Object.entries(stored)) {
+		if (!slot || typeof slot !== 'object') continue;
+		agents[name] = {
+			mode: slot.mode === 'router' || slot.mode === 'byok' ? slot.mode : 'inherit',
+			endpoint: typeof slot.endpoint === 'string' ? slot.endpoint : '',
+			model: typeof slot.model === 'string' ? slot.model : '',
+			key: typeof slot.key === 'string' ? slot.key : ''
+		};
+	}
+	return {
+		mode: raw.mode === 'byok' ? 'byok' : 'router',
+		routerEndpoint:
+			typeof raw.routerEndpoint === 'string' && raw.routerEndpoint.trim() !== ''
+				? raw.routerEndpoint
+				: DEFAULT_SETTINGS.routerEndpoint,
+		routerModel: typeof raw.routerModel === 'string' ? raw.routerModel : '',
+		byokEndpoint:
+			typeof raw.byokEndpoint === 'string' && raw.byokEndpoint.trim() !== ''
+				? raw.byokEndpoint
+				: DEFAULT_SETTINGS.byokEndpoint,
+		byokModel:
+			typeof raw.byokModel === 'string' && raw.byokModel.trim() !== ''
+				? raw.byokModel
+				: DEFAULT_SETTINGS.byokModel,
+		byokKey: typeof raw.byokKey === 'string' ? raw.byokKey : '',
+		agents
+	};
 }

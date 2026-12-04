@@ -17,6 +17,8 @@ var coreMetrics = []string{
 	"js_wasm_bridge_overhead_ms",
 	"wasm_linear_memory_pages",
 	"agent_loop_total_ms",
+	"batch_statements_count",
+	"plan_summary_bytes",
 	"operation_outcome_status",
 }
 
@@ -44,6 +46,11 @@ type manifest struct {
 		BYOK struct {
 			CredentialStorage string `json:"credential_storage"`
 		} `json:"byok"`
+		ModelPolicy struct {
+			ToolCalling      bool     `json:"tool_calling"`
+			MinContextTokens int      `json:"min_context_tokens"`
+			SupportedModels  []string `json:"supported_models"`
+		} `json:"model_policy"`
 	} `json:"inference"`
 	Cors struct {
 		AllowOrigin string   `json:"access_control_allow_origin"`

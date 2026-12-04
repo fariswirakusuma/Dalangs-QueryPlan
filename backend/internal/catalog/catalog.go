@@ -12,6 +12,9 @@ type Column struct {
 	Name     string `json:"name"`
 	Distinct int    `json:"distinct"`
 	Indexed  bool   `json:"indexed"`
+	// Type is optional: when a preset or DDL declares it, the batch planner can
+	// detect a comparison that forces an implicit cast.
+	Type string `json:"type,omitempty"`
 }
 
 // Index belongs to the table it is nested under. Table is only set when an
@@ -29,6 +32,9 @@ type Table struct {
 	PageSize int      `json:"pageSize"`
 	Columns  []Column `json:"columns"`
 	Indexes  []Index  `json:"indexes"`
+	// Partitions lists the partition-key columns. A predicate on one of them
+	// prunes the scan to the surviving partitions; omitted means unpartitioned.
+	Partitions []string `json:"partitions,omitempty"`
 }
 
 type Catalog struct {

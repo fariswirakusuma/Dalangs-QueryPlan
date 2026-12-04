@@ -15,6 +15,7 @@
 		agents,
 		unavailable = {},
 		onClearUnavailable,
+		onModelsLoaded,
 		onSave,
 		onClose
 	}: {
@@ -26,6 +27,7 @@
 		agents: string[];
 		unavailable?: Record<string, string>;
 		onClearUnavailable?: () => void;
+		onModelsLoaded?: (models: FreeModelOption[]) => void;
 		onSave: (settings: InferenceSettings) => void;
 		onClose: () => void;
 	} = $props();
@@ -109,6 +111,7 @@
 			catalogNote = `${error instanceof Error ? error.message : String(error)} — built-in list`;
 		} finally {
 			loading = false;
+			onModelsLoaded?.(models);
 		}
 	}
 
@@ -203,8 +206,9 @@
 		<form onsubmit={save}>
 			<h2 id="settings-title">Inference</h2>
 			<p class="detail">
-				The default router holds the server key. BYOK keeps the visitor's key in this tab's memory only: it is
-				never written to storage, sly_data, or telemetry, and it is wiped on unload.
+				The default router holds the server key. BYOK stores the visitor's key and endpoints in this origin's
+				localStorage so the profile survives a reload: keys never enter sly_data, telemetry, peer requests, or
+				logs, and the delete controls below remove them from this browser.
 			</p>
 
 			<fieldset class="modes">
@@ -307,7 +311,7 @@
 					<p class="hint warn">This looks like a Groq key. Select Groq above, or the provider will reject it.</p>
 				{/if}
 				<div class="field">
-					<label for="byok-key">API key (memory only)</label>
+					<label for="byok-key">API key (stored in this origin's localStorage)</label>
 					<input id="byok-key" type="password" autocomplete="off" spellcheck="false" bind:value={form.byokKey} />
 				</div>
 			{/if}
@@ -363,7 +367,7 @@
 								</div>
 								{#if form.agents[agent].mode === 'byok'}
 									<div class="field">
-										<label for={`slot-key-${agent}`}>API key (memory only)</label>
+										<label for={`slot-key-${agent}`}>API key (stored in this origin's localStorage)</label>
 										<input
 											id={`slot-key-${agent}`}
 											type="password"
@@ -381,12 +385,12 @@
 
 			<div class="actions">
 				<span class="left">
-					<button type="button" class="ghost" onclick={wipeAllKeys}>Clear keys</button>
+					<button type="button" class="ghost" onclick={wipeAllKeys}>Delete stored keys</button>
 					<button
 						type="button"
 						class="ghost"
 						onclick={resetProfile}
-						title="Wipe memory-only keys and return to the proxy default"
+						title="Delete the stored keys and return to the proxy default"
 					>
 						Clear key &amp; profile
 					</button>

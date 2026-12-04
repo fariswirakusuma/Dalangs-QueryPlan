@@ -93,8 +93,31 @@ func (sc *scope) resolve(col ColumnRef) (catalog.Table, error) {
 	return catalog.Table{}, fmt.Errorf("%s: column %q is ambiguous, qualify it with a table or alias", col.Pos, col.Name)
 }
 
-// Lower turns the AST into the numeric plan spec the cost model consumes.
+// Lower turns the AST into the numeric plan spec the cost model consumes. It
+// only accepts a single simple block: WITH/UNION and derived tables need the
+// batch planner, which resolves their columns across query blocks.
 func Lower(stmt *SelectStmt, cat catalog.Catalog) (cost.PlanSpec, error) {
+	if len(stmt.CTEs) > 0 || len(stmt.SetOps) > 0 {
+		return cost.PlanSpec{}, errors.New("sqlparse: multi-block query (WITH/UNION) needs the batch planner")
+	}
+	if stmt.From.Subquery != nil {
+		return cost.PlanSpec{}, errors.New("sqlparse: derived tables need the batch planner")
+	}
+	for _, join := range stmt.Joins {
+		if join.Table.Subquery != nil {
+			return cost.PlanSpec{}, errors.New("sqlparse: derived tables need the batch planner")
+		}
+	}
+	if HasSubquery(stmt.Where) {
+		return cost.PlanSpec{}, errors.New("sqlparse: subqueries need the batch planner")
+	}
+	return LowerBlock(stmt, cat)
+}
+
+// LowerBlock lowers one SELECT block whose sources are already present in cat,
+// keyed by the name written in the FROM/JOIN clause. The batch planner
+// synthesises that local catalog for CTEs and derived tables.
+func LowerBlock(stmt *SelectStmt, cat catalog.Catalog) (cost.PlanSpec, error) {
 	sc, err := newScope(stmt, cat)
 	if err != nil {
 		return cost.PlanSpec{}, err

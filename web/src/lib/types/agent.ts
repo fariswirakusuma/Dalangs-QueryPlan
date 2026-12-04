@@ -29,6 +29,13 @@ export interface ManifestPeer {
 	};
 }
 
+/** Fail-closed capability gate evaluated before any model call. */
+export interface ModelPolicy {
+	tool_calling: boolean;
+	min_context_tokens: number;
+	supported_models: string[];
+}
+
 export interface AgentManifest {
 	manifest_version: string;
 	spec_profile: string;
@@ -53,6 +60,7 @@ export interface AgentManifest {
 		default_router: string | null;
 		protocol: string;
 		byok: { supported: boolean; credential_storage: string; wipe: string };
+		model_policy: ModelPolicy;
 	};
 	peers: ManifestPeer[];
 	consent: Record<string, string>;

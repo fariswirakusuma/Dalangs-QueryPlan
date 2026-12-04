@@ -145,6 +145,7 @@
 		agents={session.agentNames}
 		unavailable={session.failedModels}
 		onClearUnavailable={() => session.clearFailedModels()}
+		onModelsLoaded={(models) => session.inference.rememberModels(models)}
 		onSave={(next) => {
 			settingsOpen = false;
 			void session.saveSettings(next);

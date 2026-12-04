@@ -191,7 +191,7 @@ func (l *lexer) next() (Token, error) {
 	case '*':
 		l.advance()
 		return Token{Kind: KindStar, Text: "*", Pos: start}, nil
-	case '=', '<', '>', '!':
+	case '=', '<', '>', '!', '+':
 		return l.lexOperator()
 	}
 
@@ -278,7 +278,7 @@ func (l *lexer) lexOperator() (Token, error) {
 		}
 	}
 	switch first {
-	case '=', '<', '>':
+	case '=', '<', '>', '+':
 		return Token{Kind: KindOperator, Text: string(first), Pos: start}, nil
 	}
 	return Token{}, fmt.Errorf("%s: unexpected operator %q", start, string(first))

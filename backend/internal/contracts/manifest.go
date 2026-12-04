@@ -115,8 +115,17 @@ func checkContractSet(staticDir string) []string {
 		}
 	}
 
-	if doc.Inference.BYOK.CredentialStorage != "memory_only" {
-		problems = append(problems, `inference.byok.credential_storage must be "memory_only"`)
+	if doc.Inference.BYOK.CredentialStorage != "memory_only" && doc.Inference.BYOK.CredentialStorage != "origin_scoped_local_storage" {
+		problems = append(problems, "inference.byok.credential_storage must be memory_only or origin_scoped_local_storage")
+	}
+	if !doc.Inference.ModelPolicy.ToolCalling {
+		problems = append(problems, "inference.model_policy.tool_calling must be true")
+	}
+	if doc.Inference.ModelPolicy.MinContextTokens <= 0 {
+		problems = append(problems, "inference.model_policy.min_context_tokens must be positive")
+	}
+	if len(doc.Inference.ModelPolicy.SupportedModels) == 0 {
+		problems = append(problems, "inference.model_policy.supported_models must not be empty")
 	}
 
 	return problems

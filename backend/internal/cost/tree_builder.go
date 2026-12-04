@@ -112,6 +112,10 @@ func selfCost(n Node) float64 {
 	return sum
 }
 
+// MarkBottleneck marks the highest self-cost node so a planner outside this
+// package can label the summary without duplicating the tie-break rule.
+func MarkBottleneck(n *Node) { markBottleneck(n) }
+
 func markBottleneck(n *Node) {
 	// Mark the highest self-cost node; ties prefer scans over joins.
 	var best *Node

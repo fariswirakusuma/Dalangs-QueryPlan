@@ -78,8 +78,65 @@ func estimate(sc *scope, table catalog.Table, expr Expr) (float64, bool, error) 
 			sel = 1 - sel
 		}
 		return clampSelectivity(sel), true, nil
+	case *InExpr:
+		// A subquery-driven IN is a semi-join; the planner prices it.
+		if node.Subquery != nil {
+			return 0, false, nil
+		}
+		tbl, err := sc.resolve(node.Column)
+		if err != nil {
+			return 0, false, err
+		}
+		if tbl.Name != table.Name {
+			return 0, false, nil
+		}
+		column, ok := tbl.Column(node.Column.Name)
+		if !ok {
+			return 0, false, nil
+		}
+		sel := 0.0
+		for range node.Values {
+			eq := equalitySelectivity(column)
+			sel = sel + eq - sel*eq
+		}
+		if node.Not {
+			sel = 1 - sel
+		}
+		return clampSelectivity(sel), true, nil
+	case *FuncCompareExpr:
+		// A function blocks the index but still filters rows. Fall back to the
+		// generic selectivity instead of pretending the predicate is free.
+		tbl, err := sc.resolve(node.Column)
+		if err != nil {
+			return 0, false, err
+		}
+		if tbl.Name != table.Name {
+			return 0, false, nil
+		}
+		return cost.DefaultSelectivity, true, nil
+	case *ArithExpr:
+		tbl, err := sc.resolve(node.Column)
+		if err != nil {
+			return 0, false, err
+		}
+		if tbl.Name != table.Name {
+			return 0, false, nil
+		}
+		return cost.DefaultSelectivity, true, nil
 	}
 	return 0, false, nil
+}
+
+// PredicateSelectivity exposes the deterministic selectivity heuristic so the
+// batch planner can apply partition pruning and implicit-cast detection without
+// duplicating the constants.
+func PredicateSelectivity(column catalog.Column, op string) float64 {
+	return predicateSelectivity(column, op)
+}
+
+// LikeSelectivity exposes the LIKE heuristic to the batch planner.
+func LikeSelectivity(column catalog.Column, pattern string) float64 {
+	return likeSelectivity(column, pattern)
 }
 
 // predicateSelectivity derives the fraction of rows a predicate keeps, using

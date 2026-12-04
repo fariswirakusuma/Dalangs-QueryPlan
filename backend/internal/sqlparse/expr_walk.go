@@ -46,9 +46,42 @@ func collectColumns(expr Expr, out map[string]bool) {
 		collectColumns(node.Right, out)
 	case *CompareExpr:
 		out[node.Column.Name] = true
+		if node.Other != nil {
+			out[node.Other.Name] = true
+		}
 	case *LikeExpr:
 		out[node.Column.Name] = true
+	case *InExpr:
+		out[node.Column.Name] = true
+	case *FuncCompareExpr:
+		// Non-sargable: a function prevents any index on the column, so it must
+		// not become the FilterColumn.
+	case *ArithExpr:
+		// Same as above: `col + 1` is not indexable.
 	}
+}
+
+// HasSubquery reports whether an expression carries a subquery. The single-block
+// Compile path cannot cost one, so it fails closed and the batch planner handles
+// the statement instead.
+func HasSubquery(expr Expr) bool {
+	switch node := expr.(type) {
+	case *AndExpr:
+		return HasSubquery(node.Left) || HasSubquery(node.Right)
+	case *OrExpr:
+		return HasSubquery(node.Left) || HasSubquery(node.Right)
+	case *CompareExpr:
+		return node.Subquery != nil
+	case *InExpr:
+		return node.Subquery != nil
+	case *ExistsExpr:
+		return true
+	case *FuncCompareExpr:
+		return false
+	case *ArithExpr:
+		return false
+	}
+	return false
 }
 
 func sortedKeys(set map[string]bool) []string {

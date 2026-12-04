@@ -161,3 +161,20 @@ func TestParseCSVAllowsShortRowsAndStripsBOM(t *testing.T) {
 		t.Fatalf("want 1 row, got %d", tbl.Rows)
 	}
 }
+
+func TestColumnTypeIsCapturedForCastDetection(t *testing.T) {
+	cat, err := Parse("sql", "", []byte(`CREATE TABLE t (
+		id INTEGER PRIMARY KEY,
+		name VARCHAR(20),
+		"total amount" NUMERIC(10,2)
+	);`))
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	want := map[string]string{"id": "integer", "name": "varchar", "total amount": "numeric"}
+	for _, col := range cat.Tables[0].Columns {
+		if got := col.Type; got != want[col.Name] {
+			t.Fatalf("column %q type: want %q, got %q", col.Name, want[col.Name], got)
+		}
+	}
+}

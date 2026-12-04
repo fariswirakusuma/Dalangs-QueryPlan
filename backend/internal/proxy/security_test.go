@@ -15,8 +15,55 @@ func TestAllowedOriginGetsCORSHeaders(t *testing.T) {
 	if got := resp.Header.Get("Access-Control-Allow-Origin"); got != testOrigin {
 		t.Fatalf("allow-origin: %q", got)
 	}
+	if strings.Contains(resp.Header.Get("Access-Control-Allow-Origin"), "*") {
+		t.Fatal("the allowlist must never become a wildcard")
+	}
 	if !strings.Contains(strings.ToLower(resp.Header.Get("Vary")), "origin") {
 		t.Fatalf("Vary must include Origin, got %q", resp.Header.Get("Vary"))
+	}
+	if !strings.Contains(resp.Header.Get("Access-Control-Expose-Headers"), "X-Request-Id") {
+		t.Fatalf("the browser must be able to read the request id, got %q", resp.Header.Get("Access-Control-Expose-Headers"))
+	}
+}
+
+// Every response, including a refusal, carries the static headers and a
+// correlation id the browser can quote.
+func TestSecurityHeadersAndRequestID(t *testing.T) {
+	app := New(testConfig())
+	for name, headers := range map[string]map[string]string{
+		"allowed": {"Origin": testOrigin},
+		"refused": {"Origin": "https://evil.example"},
+	} {
+		resp, _ := call(t, app, http.MethodGet, "/healthz", "", headers)
+		for header, want := range map[string]string{
+			"X-Content-Type-Options": "nosniff",
+			"X-Frame-Options":        "DENY",
+			"Referrer-Policy":        "no-referrer",
+		} {
+			if got := resp.Header.Get(header); got != want {
+				t.Errorf("%s: %s = %q, want %q", name, header, got, want)
+			}
+		}
+		if got := resp.Header.Get("Content-Security-Policy"); !strings.Contains(got, "frame-ancestors 'none'") {
+			t.Errorf("%s: CSP = %q", name, got)
+		}
+		if id := resp.Header.Get("X-Request-Id"); len(id) != 32 {
+			t.Errorf("%s: request id %q is not a generated token", name, id)
+		}
+	}
+}
+
+// A request id supplied by the caller is accepted by the strict header guard
+// and echoed; it is validated as a short token, so it cannot smuggle anything.
+func TestCallerRequestIDIsAcceptedAndEchoed(t *testing.T) {
+	resp, body := call(t, New(testConfig()), http.MethodPost, "/api/chat",
+		`{"messages":[{"role":"user","content":"hi"}]}`,
+		map[string]string{"Origin": testOrigin, "X-Request-Id": "trace-1234"})
+	if resp.StatusCode == http.StatusBadRequest && strings.Contains(body, "invalid_headers") {
+		t.Fatalf("X-Request-Id was rejected by the header guard: %s", body)
+	}
+	if got := resp.Header.Get("X-Request-Id"); got != "trace-1234" {
+		t.Fatalf("request id: %q", got)
 	}
 }
 

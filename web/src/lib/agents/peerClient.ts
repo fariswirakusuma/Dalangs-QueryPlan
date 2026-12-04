@@ -66,27 +66,25 @@ export class PeerClient {
 		const customPeer = input.peerUrl?.trim();
 		if (customPeer) {
 			const ref = parsePeerReference(customPeer);
-			const peerFields = this.#network.sly_data.fields
-				.filter((field) => field.scope === 'peer_allowed')
-				.map((field) => field.name);
 			const decision = await this.#consent.request({
 				kind: 'peer_network_load',
 				title: 'Load cross-origin peer network?',
 				detail:
-					'This fetches agent-manifest.json without credentials, validates its network fail-closed, and executes its front agent locally in this browser. Only peer_allowed sly_data fields are shared; local_only stats and BYOK keys never leave this tab.',
+					'This fetches agent-manifest.json without credentials, validates its network fail-closed, and executes its front agent locally in this browser. The delegated request text is forwarded; no private sly_data field is shared unless the loaded peer identity exactly matches a peer declared with an allow rule. BYOK keys never leave this tab.',
 				target: ref.manifestUrl,
 				arguments: {
 					manifest_url: ref.manifestUrl,
 					network: ref.networkName ?? '(single)',
-					sly_data_in: peerFields
+					sly_data: 'destination-scoped allow rule, deny by default'
 				}
 			});
 			if (decision === 'denied') {
 				return { outcome: 'refused', source: 'consent', detail: 'visitor declined', keySent: false };
 			}
 
-			const exported = this.#preparePeerSlyData(input);
-			return this.#loadAndExecutePeer(ref, exported);
+			// The destination identity is not known until the manifest loads, so
+			// the allow-list is resolved there. An undeclared peer gets nothing.
+			return this.#loadAndExecutePeer(ref, input, null);
 		}
 
 		const peer = this.#network.peers[0];
@@ -110,12 +108,13 @@ export class PeerClient {
 
 		// The caller's per-peer allow-list is the destination-scoped policy;
 		// the peer manifest may narrow it further but never widen it.
-		const exported = this.#preparePeerSlyData(input, peer.sly_data_in);
-		const direct = await this.#loadAndExecutePeer(ref, exported);
+		const direct = await this.#loadAndExecutePeer(ref, input, peer.sly_data_in);
 		// Falling back is only safe when the connection never opened: a request
 		// that was dispatched and then timed out reports unknown_outcome and is
 		// never retried, because a retry could repeat a write.
 		if (direct.outcome === 'unreachable' && this.#fallback) {
+			// The demo document is same-origin and read-only: nothing private crossed.
+			this.#metrics.record('sly_data_filtered_fields_count', 0);
 			return { ...(await this.#transport.readDemo(this.#fallback)), keySent: false };
 		}
 		return direct;
@@ -181,9 +180,14 @@ export class PeerClient {
 		}
 	}
 
+	/** Exact identity only: a near-miss id gets no fields, never a fallback list. */
+	#destinationAllowList(peerId: string): readonly string[] {
+		return this.#network.peers.find((entry) => entry.id === peerId)?.sly_data_in ?? [];
+	}
+
 	#preparePeerSlyData(
 		input: { query: string; planSummary: string; catalogStats?: unknown },
-		allowed?: readonly string[]
+		allowed: readonly string[]
 	): Record<string, unknown> {
 		const sly = SlyData.fromNetwork(this.#network.sly_data.fields);
 		sly.put('query_text', input.query);
@@ -192,10 +196,6 @@ export class PeerClient {
 			sly.put('catalog_stats', input.catalogStats);
 		}
 		const exported = sly.exportForPeer();
-		if (!allowed) {
-			this.#metrics.record('sly_data_filtered_fields_count', exported.filtered);
-			return exported.data;
-		}
 		const allow = new Set(allowed);
 		const data = Object.fromEntries(Object.entries(exported.data).filter(([name]) => allow.has(name)));
 		const dropped = Object.keys(exported.data).length - Object.keys(data).length;
@@ -247,7 +247,11 @@ export class PeerClient {
 		};
 	}
 
-	async #loadAndExecutePeer(ref: PeerReference, slyData: Record<string, unknown>): Promise<PeerResult> {
+	async #loadAndExecutePeer(
+		ref: PeerReference,
+		input: { query: string; planSummary: string; catalogStats?: unknown },
+		allowedFields: readonly string[] | null
+	): Promise<PeerResult> {
 		const source = 'peer_local_runtime';
 
 		let manifestUrl = ref.manifestUrl;
@@ -278,13 +282,19 @@ export class PeerClient {
 		}
 		const { definitionRef, declaredFront, peerId } = selected;
 
+		// Destination-scoped: a custom URL's allow-list comes from the exact
+		// loaded network identity, never from this network's global peer_allowed
+		// fields. Undeclared identity means no private field travels.
+		const allowed = allowedFields ?? this.#destinationAllowList(peerId);
+		const exported = this.#preparePeerSlyData(input, allowed);
+
 		const peerSly =
 			isRecord(manifest.sly_data) && Array.isArray(manifest.sly_data.accepts)
 				? new Set(manifest.sly_data.accepts.filter((f): f is string => typeof f === 'string'))
 				: null;
 		const peerScopedData = peerSly
-			? Object.fromEntries(Object.entries(slyData).filter(([key]) => peerSly.has(key)))
-			: slyData;
+			? Object.fromEntries(Object.entries(exported).filter(([key]) => peerSly.has(key)))
+			: exported;
 
 		let definitionUrl: string;
 		try {
@@ -338,6 +348,7 @@ export class PeerClient {
 			slot,
 			peerId,
 			frontAgent: validated.frontAgent,
+			requestText: input.query,
 			slyData: peerScopedData,
 			policy: manifest.policy,
 			metrics: this.#metrics,

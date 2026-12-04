@@ -34,17 +34,535 @@ var reserved = map[string]bool{
 	"group": true, "having": true, "union": true, "limit": true, "offset": true,
 	"select": true, "into": true, "intersect": true, "except": true,
 	"with": true, "distinct": true,
+	// Query features added by ParseQuery. They still end an implicit alias.
+	"by": true, "all": true, "exists": true, "in": true, "recursive": true,
+	"over": true, "partition": true, "window": true, "asc": true, "desc": true,
+	"nulls": true, "first": true, "last": true, "rows": true, "range": true,
+	"groups": true,
 }
 
-// Parse is a recursive descent parser over tokens. Precedence: AND binds
-// tighter than OR, and parentheses group.
+// maxQueryDepth bounds CTE/derived/subquery nesting for ParseQuery. The batch
+// layer enforces the same 16-level cap lexically before parsing.
+const maxQueryDepth = 16
+
+// Parse is the single-block entry point kept by the compileSql contract. It
+// rejects WITH, set operations, derived tables and the advanced clauses; the
+// batch analyzer uses ParseQuery instead.
 func Parse(tokens []Token) (*SelectStmt, error) {
 	p := &parser{tokens: tokens}
 	stmt := &SelectStmt{}
 	if err := p.parseSelect(stmt); err != nil {
 		return nil, err
 	}
+	// The single-block compileSql ABI cannot cost a subquery; the batch planner
+	// (ParseQuery + internal/planner) handles those statements.
+	if HasSubquery(stmt.Where) {
+		return nil, p.errorf(Token{Pos: stmt.From.Pos}, "subqueries need the batch analyzer")
+	}
+	for _, join := range stmt.Joins {
+		if HasSubquery(join.On) {
+			return nil, p.errorf(Token{Pos: join.Pos}, "subqueries need the batch analyzer")
+		}
+	}
 	return stmt, nil
+}
+
+// ParseQuery parses a full query: optional WITH [RECURSIVE], set operations,
+// derived tables, subqueries, and the block clauses the batch planner costs.
+func ParseQuery(tokens []Token) (*SelectStmt, error) {
+	p := &parser{tokens: tokens}
+	stmt, err := p.parseQuery()
+	if err != nil {
+		return nil, err
+	}
+	if tok := p.peek(); tok.Kind != KindEOF {
+		return nil, p.unsupportedToken(tok)
+	}
+	return stmt, nil
+}
+
+func (p *parser) parseQuery() (*SelectStmt, error) {
+	p.qdepth++
+	defer func() { p.qdepth-- }()
+	if p.qdepth > maxQueryDepth {
+		return nil, p.errorf(p.peek(), "query nesting exceeds %d levels", maxQueryDepth)
+	}
+
+	var ctes []CTE
+	recursive := false
+	if p.peek().IsKeyword("with") {
+		p.next()
+		if p.peek().IsKeyword("recursive") {
+			p.next()
+			recursive = true
+		}
+		for {
+			cte, err := p.parseCTE()
+			if err != nil {
+				return nil, err
+			}
+			ctes = append(ctes, cte)
+			if p.peek().Kind != KindComma {
+				break
+			}
+			p.next()
+		}
+	}
+
+	body, err := p.parseSetExpr()
+	if err != nil {
+		return nil, err
+	}
+	body.CTEs = ctes
+	body.Recursive = recursive
+	return body, nil
+}
+
+func (p *parser) parseCTE() (CTE, error) {
+	name := p.peek()
+	if name.Kind != KindIdent {
+		return CTE{}, p.errorf(name, "expected a CTE name, found %s", name.describe())
+	}
+	p.next()
+	cte := CTE{Name: name.Text, Pos: name.Pos}
+
+	if p.peek().Kind == KindLParen {
+		p.next()
+		for {
+			col := p.peek()
+			if col.Kind != KindIdent {
+				return CTE{}, p.errorf(col, "expected a column name, found %s", col.describe())
+			}
+			p.next()
+			cte.Columns = append(cte.Columns, col.Text)
+			if p.peek().Kind != KindComma {
+				break
+			}
+			p.next()
+		}
+		if close := p.peek(); close.Kind != KindRParen {
+			return CTE{}, p.errorf(close, "expected ), found %s", close.describe())
+		}
+		p.next()
+	}
+
+	if tok := p.peek(); !tok.IsKeyword("as") {
+		return CTE{}, p.errorf(tok, "expected AS after CTE %s, found %s", cte.Name, tok.describe())
+	}
+	p.next()
+	if tok := p.peek(); tok.Kind != KindLParen {
+		return CTE{}, p.errorf(tok, "expected ( after CTE AS, found %s", tok.describe())
+	}
+	p.next()
+	body, err := p.parseQuery()
+	if err != nil {
+		return CTE{}, err
+	}
+	if close := p.peek(); close.Kind != KindRParen {
+		return CTE{}, p.errorf(close, "expected ) to close CTE %s, found %s", cte.Name, close.describe())
+	}
+	p.next()
+	cte.Body = body
+	return cte, nil
+}
+
+func (p *parser) parseSetExpr() (*SelectStmt, error) {
+	left, err := p.parseSelectBlock()
+	if err != nil {
+		return nil, err
+	}
+	for {
+		tok := p.peek()
+		kind := ""
+		switch {
+		case tok.IsKeyword("union"):
+			kind = "UNION"
+		case tok.IsKeyword("intersect"):
+			kind = "INTERSECT"
+		case tok.IsKeyword("except"):
+			kind = "EXCEPT"
+		}
+		if kind == "" {
+			return left, nil
+		}
+		p.next()
+		all := false
+		if p.peek().IsKeyword("all") {
+			all = true
+			p.next()
+		} else if p.peek().IsKeyword("distinct") {
+			p.next()
+		}
+		right, err := p.parseSelectBlock()
+		if err != nil {
+			return nil, err
+		}
+		left.SetOps = append(left.SetOps, SetOp{Kind: kind, All: all, Right: right, Pos: tok.Pos})
+	}
+}
+
+func (p *parser) parseSelectBlock() (*SelectStmt, error) {
+	tok := p.peek()
+	if !tok.IsKeyword("select") {
+		return nil, p.errorf(tok, "expected SELECT, found %s", tok.describe())
+	}
+	p.next()
+
+	stmt := &SelectStmt{}
+	if p.peek().IsKeyword("distinct") {
+		stmt.Distinct = true
+		p.next()
+	}
+
+	if p.peek().Kind == KindStar {
+		p.next()
+	} else {
+		for {
+			if err := p.parseSelectItem(stmt); err != nil {
+				return nil, err
+			}
+			if p.peek().Kind != KindComma {
+				break
+			}
+			p.next()
+		}
+	}
+
+	if p.peek().IsKeyword("from") {
+		p.next()
+		from, err := p.parseTableSource()
+		if err != nil {
+			return nil, err
+		}
+		stmt.From = from
+		for {
+			next := p.peek()
+			switch {
+			case next.IsKeyword("join"), next.IsKeyword("inner"), next.IsKeyword("left"), next.IsKeyword("right"):
+				join, err := p.parseJoinSource()
+				if err != nil {
+					return nil, err
+				}
+				stmt.Joins = append(stmt.Joins, join)
+				continue
+			case next.IsKeyword("cross"), next.IsKeyword("full"), next.IsKeyword("outer"):
+				return nil, p.errorf(next, "%s joins are not supported", strings.ToUpper(next.Text))
+			}
+			break
+		}
+	}
+
+	if p.peek().IsKeyword("where") {
+		p.next()
+		where, err := p.parseExpr()
+		if err != nil {
+			return nil, err
+		}
+		stmt.Where = where
+	}
+
+	if p.peek().IsKeyword("group") {
+		p.next()
+		if tok := p.peek(); !tok.IsKeyword("by") {
+			return nil, p.errorf(tok, "expected BY after GROUP, found %s", tok.describe())
+		}
+		p.next()
+		for {
+			ref, err := p.parseColumnRef()
+			if err != nil {
+				return nil, err
+			}
+			stmt.GroupBy = append(stmt.GroupBy, ref)
+			if p.peek().Kind != KindComma {
+				break
+			}
+			p.next()
+		}
+	}
+
+	if p.peek().IsKeyword("having") {
+		p.next()
+		having, err := p.parseExpr()
+		if err != nil {
+			return nil, err
+		}
+		stmt.Having = having
+	}
+	return stmt, nil
+}
+
+func (p *parser) parseSelectItem(stmt *SelectStmt) error {
+	tok := p.peek()
+	if tok.Kind == KindLParen && p.looksLikeQueryParen() {
+		sub, err := p.parseSubqueryParen()
+		if err != nil {
+			return err
+		}
+		stmt.Scalars = append(stmt.Scalars, SelectScalar{
+			Subquery: sub,
+			Alias:    p.parseOptionalAlias(),
+			Pos:      tok.Pos,
+		})
+		return nil
+	}
+	switch tok.Kind {
+	case KindNumber, KindString:
+		p.next()
+		stmt.Consts = append(stmt.Consts, SelectConst{Alias: p.parseOptionalAlias(), Pos: tok.Pos})
+		return nil
+	case KindIdent:
+	default:
+		return p.errorf(tok, "expected a column, literal, or function in the SELECT list, found %s", tok.describe())
+	}
+
+	if p.i+1 < len(p.tokens) && p.tokens[p.i+1].Kind == KindLParen {
+		return p.parseSelectFunction(stmt)
+	}
+
+	ref, err := p.parseColumnRef()
+	if err != nil {
+		return err
+	}
+	ref.Alias = p.parseOptionalAlias()
+	stmt.Select = append(stmt.Select, ref)
+	return nil
+}
+
+func (p *parser) parseSelectFunction(stmt *SelectStmt) error {
+	name := p.next() // function name
+	p.next()         // (
+	fn := FuncCall{Name: name.Text, Pos: name.Pos}
+
+	if p.peek().Kind == KindStar {
+		p.next()
+		fn.Star = true
+	} else if p.peek().Kind != KindRParen {
+		if p.peek().Kind == KindIdent {
+			ref, err := p.parseColumnRef()
+			if err != nil {
+				return err
+			}
+			fn.Column = ref
+			fn.HasArg = true
+		}
+		if err := p.skipArgs(); err != nil {
+			return err
+		}
+	}
+	if close := p.peek(); close.Kind != KindRParen {
+		return p.errorf(close, "expected ) after %s, found %s", fn.Name, close.describe())
+	}
+	p.next()
+
+	if p.peek().IsKeyword("over") {
+		win, err := p.parseWindow(fn)
+		if err != nil {
+			return err
+		}
+		win.Alias = p.parseOptionalAlias()
+		stmt.Windows = append(stmt.Windows, win)
+		return nil
+	}
+
+	if isAggregate(fn.Name) {
+		fn.Alias = p.parseOptionalAlias()
+		stmt.Aggregates = append(stmt.Aggregates, fn)
+		return nil
+	}
+	// A scalar function in the SELECT list does not change the row estimate.
+	_ = p.parseOptionalAlias()
+	return nil
+}
+
+// skipArgs consumes function arguments after the first one. It balances
+// parentheses so `coalesce(a, lower(b))` cannot desynchronise the parser.
+func (p *parser) skipArgs() error {
+	depth := 0
+	for {
+		tok := p.peek()
+		switch tok.Kind {
+		case KindEOF:
+			return p.errorf(tok, "unterminated function call")
+		case KindLParen:
+			depth++
+		case KindRParen:
+			if depth == 0 {
+				return nil
+			}
+			depth--
+		}
+		p.next()
+	}
+}
+
+func (p *parser) parseWindow(fn FuncCall) (WindowExpr, error) {
+	p.next() // OVER
+	win := WindowExpr{Name: fn.Name, Column: fn.Column, HasArg: fn.HasArg, Star: fn.Star, Pos: fn.Pos}
+	if tok := p.peek(); tok.Kind != KindLParen {
+		return WindowExpr{}, p.errorf(tok, "expected ( after OVER, found %s", tok.describe())
+	}
+	p.next()
+	for p.peek().Kind != KindRParen {
+		switch tok := p.peek(); {
+		case tok.IsKeyword("partition"):
+			p.next()
+			if tok := p.peek(); !tok.IsKeyword("by") {
+				return WindowExpr{}, p.errorf(tok, "expected BY after PARTITION, found %s", tok.describe())
+			}
+			p.next()
+			for {
+				ref, err := p.parseColumnRef()
+				if err != nil {
+					return WindowExpr{}, err
+				}
+				win.PartitionBy = append(win.PartitionBy, ref)
+				if p.peek().Kind != KindComma {
+					break
+				}
+				p.next()
+			}
+		case tok.IsKeyword("order"):
+			p.next()
+			if tok := p.peek(); !tok.IsKeyword("by") {
+				return WindowExpr{}, p.errorf(tok, "expected BY after ORDER, found %s", tok.describe())
+			}
+			p.next()
+			for {
+				ref, err := p.parseColumnRef()
+				if err != nil {
+					return WindowExpr{}, err
+				}
+				win.OrderBy = append(win.OrderBy, ref)
+				if p.peek().IsKeyword("asc") || p.peek().IsKeyword("desc") {
+					p.next()
+				}
+				if p.peek().IsKeyword("nulls") {
+					p.next()
+					if p.peek().IsKeyword("first") || p.peek().IsKeyword("last") {
+						p.next()
+					}
+				}
+				if p.peek().Kind != KindComma {
+					break
+				}
+				p.next()
+			}
+		case tok.IsKeyword("rows"), tok.IsKeyword("range"), tok.IsKeyword("groups"):
+			if err := p.skipFrame(); err != nil {
+				return WindowExpr{}, err
+			}
+		default:
+			return WindowExpr{}, p.errorf(tok, "unsupported window clause %s", tok.describe())
+		}
+	}
+	p.next() // )
+	return win, nil
+}
+
+func (p *parser) skipFrame() error {
+	depth := 0
+	for {
+		tok := p.peek()
+		switch tok.Kind {
+		case KindEOF:
+			return p.errorf(tok, "unterminated window frame")
+		case KindLParen:
+			depth++
+		case KindRParen:
+			if depth == 0 {
+				return nil
+			}
+			depth--
+		}
+		p.next()
+	}
+}
+
+func (p *parser) parseOptionalAlias() string {
+	next := p.peek()
+	if next.IsKeyword("as") {
+		p.next()
+		alias := p.peek()
+		if alias.Kind != KindIdent {
+			return ""
+		}
+		p.next()
+		return alias.Text
+	}
+	if next.Kind == KindIdent && !reserved[strings.ToLower(next.Text)] {
+		p.next()
+		return next.Text
+	}
+	return ""
+}
+
+// parseTableSource accepts a base/CTE name or a derived table.
+func (p *parser) parseTableSource() (TableRef, error) {
+	tok := p.peek()
+	if tok.Kind == KindLParen {
+		p.next()
+		sub, err := p.parseQuery()
+		if err != nil {
+			return TableRef{}, err
+		}
+		if close := p.peek(); close.Kind != KindRParen {
+			return TableRef{}, p.errorf(close, "expected ) after derived table, found %s", close.describe())
+		}
+		p.next()
+		alias := p.parseOptionalAlias()
+		if alias == "" {
+			return TableRef{}, p.errorf(tok, "a derived table needs an alias")
+		}
+		return TableRef{Name: alias, Alias: alias, Subquery: sub, Pos: tok.Pos}, nil
+	}
+	return p.parseTableRef()
+}
+
+func (p *parser) parseJoinSource() (JoinClause, error) {
+	tok := p.peek()
+	join := JoinClause{Type: "INNER", Pos: tok.Pos}
+
+	switch {
+	case tok.IsKeyword("inner"):
+		p.next()
+	case tok.IsKeyword("left"):
+		p.next()
+		join.Type = "LEFT"
+	case tok.IsKeyword("right"):
+		p.next()
+		join.Type = "RIGHT"
+	}
+	if outer := p.peek(); outer.IsKeyword("outer") {
+		p.next()
+	}
+	if tok := p.peek(); !tok.IsKeyword("join") {
+		return JoinClause{}, p.errorf(tok, "expected JOIN, found %s", tok.describe())
+	}
+	p.next()
+	table, err := p.parseTableSource()
+	if err != nil {
+		return JoinClause{}, err
+	}
+	join.Table = table
+	if tok := p.peek(); !tok.IsKeyword("on") {
+		return JoinClause{}, p.errorf(tok, "expected ON after JOIN %s, found %s", table.Name, tok.describe())
+	}
+	p.next()
+	on, err := p.parseExpr()
+	if err != nil {
+		return JoinClause{}, err
+	}
+	join.On = on
+	return join, nil
+}
+
+func isAggregate(name string) bool {
+	switch strings.ToLower(name) {
+	case "count", "sum", "avg", "min", "max", "stddev", "stddev_pop", "stddev_samp",
+		"variance", "var_pop", "var_samp", "array_agg", "string_agg", "bool_and", "bool_or":
+		return true
+	}
+	return false
 }
 
 // maxNestDepth bounds parenthesised expressions. A pathological query like
@@ -56,6 +574,7 @@ type parser struct {
 	tokens []Token
 	i      int
 	depth  int
+	qdepth int
 }
 
 func (p *parser) peek() Token {
@@ -171,6 +690,18 @@ func (p *parser) parseTableRef() (TableRef, error) {
 	p.next()
 	ref := TableRef{Name: tok.Text, Pos: tok.Pos}
 
+	// db.schema.table: join the dotted identifier chain so the multi-database
+	// resolver receives the name exactly as written.
+	for p.peek().Kind == KindDot {
+		p.next()
+		part := p.peek()
+		if part.Kind != KindIdent {
+			return TableRef{}, p.errorf(part, "expected a table name after '.', found %s", part.describe())
+		}
+		p.next()
+		ref.Name += "." + part.Text
+	}
+
 	if next := p.peek(); next.IsKeyword("as") {
 		p.next()
 		alias := p.peek()
@@ -265,6 +796,28 @@ func (p *parser) parseAnd() (Expr, error) {
 
 func (p *parser) parsePredicate() (Expr, error) {
 	tok := p.peek()
+	if tok.IsKeyword("not") {
+		p.next()
+		switch next := p.peek(); {
+		case next.IsKeyword("exists"):
+			p.next()
+			sub, err := p.parseSubqueryParen()
+			if err != nil {
+				return nil, err
+			}
+			return &ExistsExpr{Not: true, Subquery: sub, Pos: tok.Pos}, nil
+		default:
+			return nil, p.errorf(tok, "only NOT EXISTS and NOT LIKE are supported")
+		}
+	}
+	if tok.IsKeyword("exists") {
+		p.next()
+		sub, err := p.parseSubqueryParen()
+		if err != nil {
+			return nil, err
+		}
+		return &ExistsExpr{Subquery: sub, Pos: tok.Pos}, nil
+	}
 	if tok.Kind == KindLParen {
 		p.depth++
 		if p.depth > maxNestDepth {
@@ -286,6 +839,11 @@ func (p *parser) parsePredicate() (Expr, error) {
 		return inner, nil
 	}
 
+	// A function call on the left is a non-sargable predicate: LOWER(status) = 'x'.
+	if tok.Kind == KindIdent && p.i+1 < len(p.tokens) && p.tokens[p.i+1].Kind == KindLParen {
+		return p.parseFuncPredicate()
+	}
+
 	column, err := p.parseColumnRef()
 	if err != nil {
 		return nil, err
@@ -298,13 +856,44 @@ func (p *parser) parsePredicate() (Expr, error) {
 		return p.parseLike(column, false)
 	case tok.IsKeyword("not"):
 		p.next()
-		if next := p.peek(); !next.IsKeyword("like") {
-			return nil, p.errorf(next, "only NOT LIKE is supported, found %s", next.describe())
+		next := p.peek()
+		switch {
+		case next.IsKeyword("like"):
+			p.next()
+			return p.parseLike(column, true)
+		case next.IsKeyword("in"):
+			p.next()
+			return p.parseIn(column, true, tok.Pos)
+		}
+		return nil, p.errorf(next, "only NOT LIKE and NOT IN are supported, found %s", next.describe())
+	case tok.IsKeyword("in"):
+		p.next()
+		return p.parseIn(column, false, tok.Pos)
+	case tok.Kind == KindOperator && (tok.Text == "+" || tok.Text == "-"):
+		p.next()
+		amount, err := p.parseLiteral()
+		if err != nil {
+			return nil, err
+		}
+		opTok := p.peek()
+		if opTok.Kind != KindOperator {
+			return nil, p.errorf(opTok, "expected a comparison operator after arithmetic, found %s", opTok.describe())
 		}
 		p.next()
-		return p.parseLike(column, true)
+		value, err := p.parseLiteral()
+		if err != nil {
+			return nil, err
+		}
+		return &ArithExpr{Column: column, ArithOp: tok.Text, Amount: amount, Op: opTok.Text, Literal: &value, Pos: tok.Pos}, nil
 	case tok.Kind == KindOperator:
 		p.next()
+		if p.looksLikeQueryParen() {
+			sub, err := p.parseSubqueryParen()
+			if err != nil {
+				return nil, err
+			}
+			return &CompareExpr{Column: column, Op: tok.Text, Subquery: sub}, nil
+		}
 		// `col = other_col` is a join predicate; `col = value` is a filter.
 		if next := p.peek(); next.Kind == KindIdent && !next.IsKeyword("null") {
 			other, err := p.parseColumnRef()
@@ -320,6 +909,101 @@ func (p *parser) parsePredicate() (Expr, error) {
 		return &CompareExpr{Column: column, Op: tok.Text, Literal: &value}, nil
 	}
 	return nil, p.errorf(tok, "expected a comparison operator after %s, found %s", column.Name, tok.describe())
+}
+
+func (p *parser) parseFuncPredicate() (Expr, error) {
+	name := p.next()
+	p.next() // (
+	fn := FuncCall{Name: name.Text, Pos: name.Pos}
+	if p.peek().Kind == KindStar {
+		p.next()
+		fn.Star = true
+	} else if p.peek().Kind != KindRParen {
+		if p.peek().Kind == KindIdent {
+			ref, err := p.parseColumnRef()
+			if err != nil {
+				return nil, err
+			}
+			fn.Column = ref
+			fn.HasArg = true
+		}
+		if err := p.skipArgs(); err != nil {
+			return nil, err
+		}
+	}
+	if close := p.peek(); close.Kind != KindRParen {
+		return nil, p.errorf(close, "expected ) after %s, found %s", fn.Name, close.describe())
+	}
+	p.next()
+
+	op := p.peek()
+	if op.Kind != KindOperator {
+		return nil, p.errorf(op, "expected a comparison operator after %s(), found %s", fn.Name, op.describe())
+	}
+	p.next()
+	value, err := p.parseLiteral()
+	if err != nil {
+		return nil, err
+	}
+	return &FuncCompareExpr{Function: fn.Name, Column: fn.Column, Op: op.Text, Literal: &value, Pos: name.Pos}, nil
+}
+
+func (p *parser) parseIn(column ColumnRef, negated bool, pos Position) (Expr, error) {
+	if tok := p.peek(); tok.Kind != KindLParen {
+		return nil, p.errorf(tok, "expected ( after IN, found %s", tok.describe())
+	}
+	p.next()
+	if p.peek().IsKeyword("select") || p.peek().IsKeyword("with") {
+		sub, err := p.parseQuery()
+		if err != nil {
+			return nil, err
+		}
+		if close := p.peek(); close.Kind != KindRParen {
+			return nil, p.errorf(close, "expected ) after IN subquery, found %s", close.describe())
+		}
+		p.next()
+		return &InExpr{Column: column, Not: negated, Subquery: sub, Pos: pos}, nil
+	}
+	var values []Literal
+	for {
+		value, err := p.parseLiteral()
+		if err != nil {
+			return nil, err
+		}
+		values = append(values, value)
+		if p.peek().Kind != KindComma {
+			break
+		}
+		p.next()
+	}
+	if close := p.peek(); close.Kind != KindRParen {
+		return nil, p.errorf(close, "expected ) after IN list, found %s", close.describe())
+	}
+	p.next()
+	return &InExpr{Column: column, Not: negated, Values: values, Pos: pos}, nil
+}
+
+func (p *parser) looksLikeQueryParen() bool {
+	if p.peek().Kind != KindLParen || p.i+1 >= len(p.tokens) {
+		return false
+	}
+	return p.tokens[p.i+1].IsKeyword("select") || p.tokens[p.i+1].IsKeyword("with")
+}
+
+func (p *parser) parseSubqueryParen() (*SelectStmt, error) {
+	if tok := p.peek(); tok.Kind != KindLParen {
+		return nil, p.errorf(tok, "expected ( before subquery, found %s", tok.describe())
+	}
+	p.next()
+	sub, err := p.parseQuery()
+	if err != nil {
+		return nil, err
+	}
+	if close := p.peek(); close.Kind != KindRParen {
+		return nil, p.errorf(close, "expected ) after subquery, found %s", close.describe())
+	}
+	p.next()
+	return sub, nil
 }
 
 func (p *parser) parseLike(column ColumnRef, negated bool) (Expr, error) {

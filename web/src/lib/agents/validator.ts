@@ -58,8 +58,20 @@ export function validateManifest(manifest: unknown): string[] {
 	}
 	if (!isObject(doc.inference)) {
 		problems.push('agent-manifest.json is missing the inference block');
-	} else if (doc.inference.byok?.credential_storage !== 'memory_only') {
-		problems.push('inference.byok.credential_storage must be "memory_only"');
+	} else {
+		if (!['memory_only', 'origin_scoped_local_storage'].includes(doc.inference.byok?.credential_storage ?? '')) {
+			problems.push('inference.byok.credential_storage must be memory_only or origin_scoped_local_storage');
+		}
+		const policy = doc.inference.model_policy;
+		if (!policy || typeof policy !== 'object') {
+			problems.push('inference.model_policy is required');
+		} else {
+			if (policy.tool_calling !== true) problems.push('inference.model_policy.tool_calling must be true');
+			if (!positiveInt(policy.min_context_tokens)) problems.push('inference.model_policy.min_context_tokens must be a positive integer');
+			if (!Array.isArray(policy.supported_models) || policy.supported_models.length === 0) {
+				problems.push('inference.model_policy.supported_models must be a non-empty array');
+			}
+		}
 	}
 	if (!Array.isArray(doc.cors?.documents)) {
 		problems.push('cors.documents must list the published documents');

@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://dalangs-queryplan-agentic.vercel.app/schemas/local-site-action.schema.json",
+  "$id": "https://dalangs-query-plan.vercel.app/schemas/local-site-action.schema.json",
   "title": "Local Site Action envelope",
   "description": "Validated before any call reaches dalangs_cost.wasm. The browser runtime rejects a payload that fails this schema and never posts it to the worker.",
   "oneOf": [
@@ -31,7 +31,8 @@
           "enum": [
             "parseCatalog",
             "compileSql",
-            "computePlan"
+            "computePlan",
+            "analyzeBatch"
           ]
         },
         "params": {

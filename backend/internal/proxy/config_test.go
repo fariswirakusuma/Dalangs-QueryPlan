@@ -8,6 +8,7 @@ func TestFromEnvDefaultsAreUsable(t *testing.T) {
 	t.Setenv("UPSTREAM_URL", "")
 	t.Setenv("UPSTREAM_KEY", "")
 	t.Setenv("UPSTREAM_MODEL", "")
+	t.Setenv("ALLOWED_MODELS", "")
 	t.Setenv("ALLOWED_ORIGINS", "")
 	t.Setenv("MAX_BODY_BYTES", "")
 	t.Setenv("RATE_LIMIT_RPM", "")
@@ -27,15 +28,17 @@ func TestFromEnvDefaultsAreUsable(t *testing.T) {
 
 func TestFromEnvFailsFast(t *testing.T) {
 	cases := map[string]map[string]string{
-		"wildcard origin":   {"ALLOWED_ORIGINS": "*"},
-		"nested wildcard":   {"ALLOWED_ORIGINS": "https://*.example.com"},
-		"origin with path":  {"ALLOWED_ORIGINS": "https://example.com/app"},
-		"origin no scheme":  {"ALLOWED_ORIGINS": "example.com"},
-		"empty allowlist":   {"ALLOWED_ORIGINS": " , "},
-		"bad upstream url":  {"UPSTREAM_URL": "not-a-url"},
-		"zero body limit":   {"MAX_BODY_BYTES": "0"},
-		"negative rpm":      {"RATE_LIMIT_RPM": "-1"},
-		"port out of range": {"PORT": "70000"},
+		"wildcard origin":               {"ALLOWED_ORIGINS": "*"},
+		"nested wildcard":               {"ALLOWED_ORIGINS": "https://*.example.com"},
+		"origin with path":              {"ALLOWED_ORIGINS": "https://example.com/app"},
+		"origin no scheme":              {"ALLOWED_ORIGINS": "example.com"},
+		"empty allowlist":               {"ALLOWED_ORIGINS": " , "},
+		"model wildcard":                {"ALLOWED_MODELS": "gpt-*"},
+		"allowed without default model": {"ALLOWED_MODELS": "other-model"},
+		"bad upstream url":              {"UPSTREAM_URL": "not-a-url"},
+		"zero body limit":               {"MAX_BODY_BYTES": "0"},
+		"negative rpm":                  {"RATE_LIMIT_RPM": "-1"},
+		"port out of range":             {"PORT": "70000"},
 	}
 	for name, env := range cases {
 		t.Run(name, func(t *testing.T) {

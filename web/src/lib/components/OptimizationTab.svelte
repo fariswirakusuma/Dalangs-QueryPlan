@@ -41,10 +41,13 @@
 			scenarios={session.scenarios}
 			agenticFallback={session.agenticFallback}
 			fallbackReason={session.fallbackReason}
+			batch={session.batch}
+			batchError={session.batchError}
 			onCompute={() => session.computePlan()}
 			onRun={() => session.runAgentic()}
 			onCancel={() => session.cancel()}
 			onAsk={() => session.askPeer()}
+			onBatch={() => session.analyzeBatch()}
 			{onOpenSettings}
 			onSaveQuery={() => session.saveQuery()}
 			onDeleteQuery={(index) => session.deleteQuery(index)}
@@ -79,6 +82,8 @@
 			toolCalls={session.result?.metrics.toolCalls ?? 0}
 			running={session.running}
 			fallbackReason={session.fallbackReason}
+			stageNames={[...session.lifecycleStages]}
+			stages={session.lifecycleStatus}
 		/>
 	</div>
 </main>

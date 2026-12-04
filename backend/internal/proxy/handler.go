@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -12,7 +13,8 @@ import (
 )
 
 // New builds the app described by contracts/openapi.yaml. Middleware order is
-// deliberate: recovery wraps everything, the origin guard runs before the
+// deliberate: recovery wraps everything, the request id and static headers are
+// set on every response (including a refusal), the origin guard runs before the
 // limiter (a foreign origin must not consume a rate-limit slot) and before any
 // upstream credential is touched.
 func New(cfg Config) *fiber.App {
@@ -31,6 +33,8 @@ func New(cfg Config) *fiber.App {
 	})
 
 	app.Use(middleware.Recover())
+	app.Use(middleware.RequestID())
+	app.Use(middleware.SecurityHeaders())
 	app.Use(middleware.OriginGuard(cfg.AllowedOrigins))
 	app.Use(middleware.CORS(cfg.AllowedOrigins))
 	if cfg.RateLimitRPM > 0 {
@@ -101,23 +105,37 @@ func chat(client *upstream) fiber.Handler {
 			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "invalid_body", "hint": err.Error()})
 		}
 
-		// Free-tier enforcement lives here, not in the browser: the model that
-		// decides what the server key pays for is settled before any upstream call.
-		model, err := client.modelFor(in)
-		if err != nil {
+		// Free-tier and model_policy enforcement live here, not in the browser:
+		// what the server key may spend is settled before any upstream request.
+		model, policyErr := client.modelFor(in)
+		if policyErr != nil {
 			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
-				"error": "free_tier_only",
-				"hint":  err.Error(),
+				"error": policyErr.code,
+				"hint":  policyErr.hint,
 			})
 		}
 
 		// The browser must see which concrete model the server key spent, even
 		// when the request left UPSTREAM_MODEL to decide. CORS must expose it.
 		c.Set("X-Resolved-Model", model)
-		resp, err := client.stream(in, model)
+		// A shutdown must cancel in-flight completions. fasthttp's RequestCtx
+		// is pooled and reset once this handler returns, so the shutdown
+		// channel is captured now and bridged onto an independent context;
+		// relay cancels it as soon as a write to a closed browser socket fails.
+		serverDone := c.Context().Done()
+		ctx, cancel := context.WithCancel(context.Background())
+		go func() {
+			select {
+			case <-serverDone:
+				cancel()
+			case <-ctx.Done():
+			}
+		}()
+		resp, err := client.stream(ctx, in, model)
 		if err != nil {
+			cancel()
 			return c.Status(fiber.StatusBadGateway).JSON(fiber.Map{"error": "upstream_unreachable"})
 		}
-		return client.relay(c, resp)
+		return client.relay(ctx, cancel, c, resp)
 	}
 }

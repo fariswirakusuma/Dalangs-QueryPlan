@@ -2,7 +2,10 @@ package proxy
 
 import (
 	"bufio"
+	"context"
 	"net/http"
+	"strings"
+	"time"
 
 	"github.com/gofiber/fiber/v2"
 )
@@ -14,7 +17,13 @@ import (
 // The body is read after this handler returns, so it is closed here by the
 // writer. A deferred Close in the handler would shut the source before fasthttp
 // drains it, which kills the connection with EOF.
-func (u *upstream) relay(c *fiber.Ctx, resp *http.Response) error {
+//
+// Cancellation: the read runs in its own goroutine so the writer can stay
+// responsive to ctx.Done() (server shutdown) and an idle heartbeat. A failed
+// write means the browser is gone, so returning cancels ctx and closes the body,
+// which aborts the upstream read immediately. Heartbeats exist to make that
+// detection happen on a silent stream too.
+func (u *upstream) relay(ctx context.Context, cancel context.CancelFunc, c *fiber.Ctx, resp *http.Response) error {
 	contentType := resp.Header.Get("Content-Type")
 	if contentType == "" {
 		contentType = "text/event-stream"
@@ -27,21 +36,66 @@ func (u *upstream) relay(c *fiber.Ctx, resp *http.Response) error {
 	c.Status(resp.StatusCode)
 
 	c.Response().SetBodyStreamWriter(func(w *bufio.Writer) {
+		defer cancel()
+		// Close first (LIFO), so a blocked Read is unblocked before the
+		// context watcher goroutine exits.
 		defer resp.Body.Close()
-		buf := make([]byte, 2048)
+
+		chunks := make(chan []byte)
+		go func() {
+			defer close(chunks)
+			buf := make([]byte, 2048)
+			for {
+				n, readErr := resp.Body.Read(buf)
+				if n > 0 {
+					// The writer consumes the slice asynchronously; send a copy
+					// so the next Read cannot overwrite a chunk in flight.
+					chunk := append([]byte(nil), buf[:n]...)
+					select {
+					case chunks <- chunk:
+					case <-ctx.Done():
+						return
+					}
+				}
+				if readErr != nil {
+					return
+				}
+			}
+		}()
+
+		// Ping only an event stream: a JSON error body must not get comment
+		// lines mixed into it.
+		var beat <-chan time.Time
+		if strings.HasPrefix(contentType, "text/event-stream") {
+			ticker := time.NewTicker(u.heartbeat)
+			defer ticker.Stop()
+			beat = ticker.C
+		}
+
 		for {
-			n, readErr := resp.Body.Read(buf)
-			if n > 0 {
-				if _, writeErr := w.Write(buf[:n]); writeErr != nil {
+			select {
+			case chunk, ok := <-chunks:
+				if !ok {
+					return
+				}
+				if _, err := w.Write(chunk); err != nil {
 					return
 				}
 				// SSE frames are small: flush per chunk instead of waiting for
 				// the 4 KiB fasthttp buffer to fill.
-				if flushErr := w.Flush(); flushErr != nil {
+				if err := w.Flush(); err != nil {
 					return
 				}
-			}
-			if readErr != nil {
+			case <-beat:
+				// A comment frame keeps the connection honest for proxies and
+				// makes a dead browser socket fail the next write.
+				if _, err := w.WriteString(": ping\n\n"); err != nil {
+					return
+				}
+				if err := w.Flush(); err != nil {
+					return
+				}
+			case <-ctx.Done():
 				return
 			}
 		}

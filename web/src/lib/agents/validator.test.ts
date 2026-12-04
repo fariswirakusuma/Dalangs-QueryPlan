@@ -173,7 +173,7 @@ describe('the contract set gate', () => {
 	it('rejects a manifest that claims the credential leaves memory', () => {
 		const doc = publishedManifest();
 		doc.inference.byok.credential_storage = 'local_storage';
-		expect(validateContractSet(doc, published()).join()).toContain('credential_storage must be "memory_only"');
+		expect(validateContractSet(doc, published()).join()).toContain('credential_storage must be');
 	});
 });
 

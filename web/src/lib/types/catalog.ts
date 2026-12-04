@@ -7,6 +7,8 @@ export interface CatalogColumn {
 	name: string;
 	distinct?: number;
 	indexed?: boolean;
+	/** Declared SQL type, when known; enables implicit-cast detection. */
+	type?: string;
 }
 
 export interface CatalogIndex {
@@ -22,6 +24,8 @@ export interface CatalogTable {
 	pageSize?: number;
 	columns: CatalogColumn[];
 	indexes?: CatalogIndex[];
+	/** Partition-key columns; a predicate on one prunes the scan. */
+	partitions?: string[];
 }
 
 export interface Catalog {

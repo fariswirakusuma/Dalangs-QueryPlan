@@ -1,0 +1,438 @@
+package batch
+
+import (
+	"encoding/json"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/fariswirakusuma/Dalangs-QueryPlan-Agentic/internal/catalog"
+)
+
+func table(name string, rows int, cols ...catalog.Column) catalog.Table {
+	return catalog.Table{Name: name, Rows: rows, PageSize: 8192, Columns: cols}
+}
+
+func singleShard() []Database {
+	return []Database{{Name: "shop", Dialect: "postgres", Schemas: []Schema{{Name: "public", Tables: []catalog.Table{
+		table("orders", 1_000_000,
+			catalog.Column{Name: "id", Distinct: 1_000_000, Indexed: true, Type: "integer"},
+			catalog.Column{Name: "customer_id", Distinct: 250_000, Type: "integer"},
+			catalog.Column{Name: "status", Distinct: 5, Type: "text"},
+			catalog.Column{Name: "created_at", Distinct: 365, Type: "date"}),
+		table("customers", 500_000,
+			catalog.Column{Name: "id", Distinct: 500_000, Indexed: true, Type: "integer"},
+			catalog.Column{Name: "country", Distinct: 40, Type: "text"}),
+		table("items", 50_000,
+			catalog.Column{Name: "id", Distinct: 50_000, Indexed: true, Type: "integer"},
+			catalog.Column{Name: "order_id", Distinct: 40_000, Type: "integer"},
+			catalog.Column{Name: "qty", Distinct: 100, Type: "integer"}),
+	}}}}}
+}
+
+func hasFeaturePrefix(features []string, prefix string) bool {
+	for _, feature := range features {
+		if strings.HasPrefix(feature, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+func twoDatabases() []Database {
+	return []Database{
+		{Name: "shop", Dialect: "postgres", Schemas: []Schema{{Name: "public", Tables: []catalog.Table{
+			table("orders", 1_000_000,
+				catalog.Column{Name: "id", Distinct: 1_000_000, Indexed: true},
+				catalog.Column{Name: "customer_id", Distinct: 250_000},
+				catalog.Column{Name: "status", Distinct: 5}),
+		}}}},
+		{Name: "crm", Dialect: "mysql", Schemas: []Schema{{Name: "public", Tables: []catalog.Table{
+			table("customers", 500_000,
+				catalog.Column{Name: "id", Distinct: 500_000, Indexed: true},
+				catalog.Column{Name: "country", Distinct: 40}),
+		}}}},
+	}
+}
+
+func run(t *testing.T, req Request) Response {
+	t.Helper()
+	resp, _, err := Analyze(req)
+	if err != nil {
+		t.Fatalf("analyze: %v", err)
+	}
+	return resp
+}
+
+func TestThreePartJoinIsResolvedAndPenalised(t *testing.T) {
+	dbs := twoDatabases()
+	// Same two tables in one database for the baseline comparison.
+	single := []Database{{Name: "shop", Dialect: "postgres", Schemas: []Schema{{Name: "public",
+		Tables: append(append([]catalog.Table{}, dbs[0].Schemas[0].Tables...), dbs[1].Schemas[0].Tables...)}}}}
+
+	cross := run(t, Request{Databases: dbs, Statements: []Statement{{SQL: "SELECT o.id FROM shop.public.orders o JOIN crm.public.customers c ON c.id = o.customer_id"}}})
+	if len(cross.TopSummaries) != 1 {
+		t.Fatalf("want one summary, got %+v", cross.TopSummaries)
+	}
+	if !cross.TopSummaries[0].CrossDatabase || cross.CrossDatabaseJoins != 1 {
+		t.Fatalf("cross-database join not flagged: %+v", cross.TopSummaries[0])
+	}
+	if !strings.Contains(cross.TopSummaries[0].Note, "cross-database") {
+		t.Fatalf("penalty note missing: %q", cross.TopSummaries[0].Note)
+	}
+
+	one := run(t, Request{Databases: single, Statements: []Statement{{SQL: "SELECT o.id FROM shop.public.orders o JOIN shop.public.customers c ON c.id = o.customer_id"}}})
+	if one.TopSummaries[0].Cost >= cross.TopSummaries[0].Cost {
+		t.Fatalf("cross-db cost %.2f should exceed same-db cost %.2f", cross.TopSummaries[0].Cost, one.TopSummaries[0].Cost)
+	}
+}
+
+func TestAmbiguousBareNameFailsClosed(t *testing.T) {
+	dbs := []Database{
+		{Name: "a", Schemas: []Schema{{Name: "public", Tables: []catalog.Table{table("orders", 100, catalog.Column{Name: "id", Distinct: 100})}}}},
+		{Name: "b", Schemas: []Schema{{Name: "public", Tables: []catalog.Table{table("orders", 100, catalog.Column{Name: "id", Distinct: 100})}}}},
+	}
+	resp := run(t, Request{Databases: dbs, DefaultDatabase: "a", Statements: []Statement{{SQL: "SELECT id FROM orders"}}})
+	if resp.Statements[0].Error == "" || !strings.Contains(resp.Statements[0].Error, "ambiguous") {
+		t.Fatalf("want ambiguous failure, got %+v", resp.Statements[0])
+	}
+}
+
+func TestQualifiedNameResolvesTheAmbiguity(t *testing.T) {
+	dbs := []Database{
+		{Name: "a", Schemas: []Schema{{Name: "public", Tables: []catalog.Table{table("orders", 100, catalog.Column{Name: "id", Distinct: 100})}}}},
+		{Name: "b", Schemas: []Schema{{Name: "public", Tables: []catalog.Table{table("orders", 10_000, catalog.Column{Name: "id", Distinct: 10_000})}}}},
+	}
+	resp := run(t, Request{Databases: dbs, Statements: []Statement{{SQL: "SELECT id FROM b.public.orders"}}})
+	if resp.Statements[0].Error != "" {
+		t.Fatalf("qualified name failed: %s", resp.Statements[0].Error)
+	}
+	if resp.TopSummaries[0].Rows != 10_000 {
+		t.Fatalf("resolved the wrong table: %+v", resp.TopSummaries[0])
+	}
+}
+
+func TestDDLChangesLaterStatementsInTheSameBatch(t *testing.T) {
+	dbs := twoDatabases()
+	before := run(t, Request{Databases: dbs, Statements: []Statement{{SQL: "SELECT id FROM shop.public.orders WHERE customer_id = 7"}}})
+	if !strings.HasPrefix(before.TopSummaries[0].Plan, "SeqScan") {
+		t.Fatalf("expected a seq scan before the index: %s", before.TopSummaries[0].Plan)
+	}
+
+	after := run(t, Request{Databases: dbs, Statements: []Statement{
+		{SQL: "CREATE INDEX idx_orders_customer ON shop.public.orders (customer_id)"},
+		{SQL: "SELECT id FROM shop.public.orders WHERE customer_id = 7"},
+	}})
+	if strings.Contains(after.Statements[0].Error, "unsupported") || len(after.Statements[0].Affected) == 0 {
+		t.Fatalf("DDL did not apply: %+v", after.Statements[0])
+	}
+	if !strings.Contains(after.TopSummaries[0].Plan, "IndexScan") {
+		t.Fatalf("later SELECT did not see the new index: %s", after.TopSummaries[0].Plan)
+	}
+	if after.TopSummaries[0].Cost >= before.TopSummaries[0].Cost {
+		t.Fatalf("index did not reduce cost: before %.2f after %.2f", before.TopSummaries[0].Cost, after.TopSummaries[0].Cost)
+	}
+}
+
+func TestDropTableMakesLaterQueryFail(t *testing.T) {
+	resp := run(t, Request{Databases: twoDatabases(), Statements: []Statement{
+		{SQL: "DROP TABLE shop.public.orders"},
+		{SQL: "SELECT id FROM shop.public.orders"},
+	}})
+	if resp.Statements[0].Error != "" {
+		t.Fatalf("drop failed: %s", resp.Statements[0].Error)
+	}
+	if !strings.Contains(resp.Statements[1].Error, "not in the catalog") {
+		t.Fatalf("select after drop should fail closed: %+v", resp.Statements[1])
+	}
+}
+
+func TestCommitReturnsTheSessionCatalog(t *testing.T) {
+	ephemeral := run(t, Request{Databases: twoDatabases(), Statements: []Statement{{SQL: "CREATE INDEX idx ON shop.public.orders (status)"}}})
+	if ephemeral.Committed || len(ephemeral.Catalog) != 0 {
+		t.Fatalf("an uncommitted batch must not leak catalog changes: %+v", ephemeral.Catalog)
+	}
+	committed := run(t, Request{Commit: true, Databases: twoDatabases(), Statements: []Statement{{SQL: "CREATE INDEX idx ON shop.public.orders (status)"}}})
+	if !committed.Committed || len(committed.Catalog) != 2 {
+		t.Fatalf("commit did not return the session catalog: committed=%v dbs=%d", committed.Committed, len(committed.Catalog))
+	}
+}
+
+func TestLimitsFailClosedBeforeWork(t *testing.T) {
+	dbs := twoDatabases()
+	cases := []struct {
+		name string
+		req  Request
+		want string
+	}{
+		{"statements", Request{Databases: dbs, Statements: make([]Statement, MaxStatements+1)}, "E_LIMIT_STATEMENTS"},
+		{"databases", Request{Databases: make([]Database, MaxDatabases+1)}, "E_LIMIT_DATABASES"},
+		{"schemas", Request{Databases: []Database{{Name: "d", Schemas: make([]Schema, MaxSchemasPerDB+1)}}}, "E_LIMIT_SCHEMAS"},
+		{"tables", Request{Databases: []Database{{Name: "d", Schemas: []Schema{{Name: "s", Tables: make([]catalog.Table, MaxTablesPerSchema+1)}}}}}, "E_LIMIT_TABLES"},
+		{"nesting", Request{Databases: dbs, Statements: []Statement{{SQL: strings.Repeat("SELECT * FROM (", MaxNestingDepth+1)}}}, "E_LIMIT_NESTING"},
+	}
+	for _, tc := range cases {
+		if _, _, err := Analyze(tc.req); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Fatalf("%s limit: want %s, got %v", tc.name, tc.want, err)
+		}
+	}
+}
+
+func TestTopKAndPayloadCaps(t *testing.T) {
+	tables := make([]catalog.Table, 0, 8)
+	stmts := make([]Statement, 0, 8)
+	for i := 0; i < 8; i++ {
+		name := "t" + string(rune('a'+i))
+		tables = append(tables, table(name, 1_000*(i+1), catalog.Column{Name: "id", Distinct: 1000}))
+		stmts = append(stmts, Statement{SQL: "SELECT id FROM " + name})
+	}
+	resp := run(t, Request{Databases: []Database{{Name: "d", Schemas: []Schema{{Name: "public", Tables: tables}}}}, Statements: stmts})
+	if len(resp.TopSummaries) != TopKSummaries {
+		t.Fatalf("want %d summaries, got %d", TopKSummaries, len(resp.TopSummaries))
+	}
+	for i := 1; i < len(resp.TopSummaries); i++ {
+		if resp.TopSummaries[i-1].Cost < resp.TopSummaries[i].Cost {
+			t.Fatalf("summaries are not sorted by cost: %+v", resp.TopSummaries)
+		}
+	}
+	for _, summary := range resp.TopSummaries {
+		b, _ := json.Marshal(summary)
+		if len(b) > MaxSummaryBytes {
+			t.Fatalf("summary exceeds %d bytes: %d", MaxSummaryBytes, len(b))
+		}
+	}
+	if resp.SummaryBytes > MaxLLMPayloadBytes || resp.SummaryBytes != payloadLen(resp.TopSummaries) {
+		t.Fatalf("payload %d exceeds %d or is misreported", resp.SummaryBytes, MaxLLMPayloadBytes)
+	}
+}
+
+func payloadLen(summaries []PlanSummary) int {
+	total := 0
+	for _, summary := range summaries {
+		b, _ := json.Marshal(summary)
+		total += len(b)
+	}
+	return total
+}
+
+func TestInsertGrowsLaterSelect(t *testing.T) {
+	dbs := twoDatabases()
+	resp := run(t, Request{Databases: dbs, Statements: []Statement{
+		{SQL: "SELECT id FROM shop.public.orders"},
+		{SQL: "INSERT INTO shop.public.orders (id) VALUES (1), (2), (3)"},
+		{SQL: "SELECT id FROM shop.public.orders"},
+	}})
+	if len(resp.Statements[1].Affected) == 0 {
+		t.Fatalf("insert did not report an affected object: %+v", resp.Statements[1])
+	}
+	if resp.Statements[2].CostBefore <= resp.Statements[0].CostBefore {
+		t.Fatalf("insert did not grow the table: %.2f -> %.2f", resp.Statements[0].CostBefore, resp.Statements[2].CostBefore)
+	}
+}
+
+func TestNestedCTEIsEvaluatedBottomUp(t *testing.T) {
+	resp := run(t, Request{Databases: singleShard(), Statements: []Statement{{SQL: `
+WITH recent AS (
+	SELECT id, customer_id FROM shop.public.orders WHERE status = 'paid'
+), totals AS (
+	SELECT customer_id, count(*) AS n FROM recent GROUP BY customer_id
+)
+SELECT customer_id, n FROM totals`}}})
+	if resp.Statements[0].Error != "" {
+		t.Fatalf("nested CTE failed: %s", resp.Statements[0].Error)
+	}
+	if len(resp.TopSummaries) != 1 {
+		t.Fatalf("want one summary, got %+v", resp.TopSummaries)
+	}
+	summary := resp.TopSummaries[0]
+	if !strings.Contains(summary.Plan, "Aggregate") {
+		t.Fatalf("group-by aggregate missing from the plan: %s", summary.Plan)
+	}
+	if !hasFeaturePrefix(resp.Statements[0].Features, "group_by:") {
+		t.Fatalf("group-by feature missing: %+v", resp.Statements[0].Features)
+	}
+	if !strings.Contains(summary.Note, "features:") {
+		t.Fatalf("PlanSummary note must carry the features: %q", summary.Note)
+	}
+	if len(summary.Tables) == 0 || summary.Tables[0] != "shop.public.orders" {
+		t.Fatalf("CTE base table not attributed: %+v", summary.Tables)
+	}
+}
+
+func TestUnionAllBlockIsCosted(t *testing.T) {
+	resp := run(t, Request{Databases: singleShard(), Statements: []Statement{{SQL: `
+SELECT id FROM shop.public.orders
+UNION ALL
+SELECT id FROM shop.public.items`}}})
+	if resp.Statements[0].Error != "" {
+		t.Fatalf("UNION ALL failed: %s", resp.Statements[0].Error)
+	}
+	summary := resp.TopSummaries[0]
+	if !strings.Contains(summary.Plan, "UnionAll") {
+		t.Fatalf("set operation missing from the plan: %s", summary.Plan)
+	}
+	if !hasFeaturePrefix(resp.Statements[0].Features, "setop:") {
+		t.Fatalf("set-op feature missing: %+v", resp.Statements[0].Features)
+	}
+	if summary.Rows < 1_000_001 {
+		t.Fatalf("union rows should sum both sides, got %.0f", summary.Rows)
+	}
+}
+
+func TestCorrelatedExistsIsRepresented(t *testing.T) {
+	resp := run(t, Request{Databases: singleShard(), Statements: []Statement{{SQL: `
+SELECT o.id
+FROM shop.public.orders o
+WHERE EXISTS (
+	SELECT 1 FROM shop.public.customers c WHERE c.id = o.customer_id
+)`}}})
+	if resp.Statements[0].Error != "" {
+		t.Fatalf("correlated EXISTS failed: %s", resp.Statements[0].Error)
+	}
+	if !hasFeaturePrefix(resp.Statements[0].Features, "correlated_exists") {
+		t.Fatalf("correlation not detected: %+v", resp.Statements[0].Features)
+	}
+	if !strings.Contains(resp.TopSummaries[0].Plan, "SemiJoin") {
+		t.Fatalf("EXISTS must be planned as a semi join: %s", resp.TopSummaries[0].Plan)
+	}
+}
+
+func TestRecursiveCTETerminates(t *testing.T) {
+	resp := run(t, Request{Databases: singleShard(), Statements: []Statement{{SQL: `
+WITH RECURSIVE reach AS (
+	SELECT id FROM shop.public.orders
+	UNION ALL
+	SELECT o.id FROM shop.public.orders o JOIN reach r ON o.customer_id = r.id
+)
+SELECT id FROM reach`}}})
+	if resp.Statements[0].Error != "" {
+		t.Fatalf("recursive CTE failed: %s", resp.Statements[0].Error)
+	}
+	if !hasFeaturePrefix(resp.Statements[0].Features, "recursive_cte") {
+		t.Fatalf("recursion not reported: %+v", resp.Statements[0].Features)
+	}
+	if !strings.Contains(resp.TopSummaries[0].Plan, "UnionAll") {
+		t.Fatalf("recursive member plan missing: %s", resp.TopSummaries[0].Plan)
+	}
+}
+
+func TestDerivedTableAndSetOperators(t *testing.T) {
+	resp := run(t, Request{Databases: singleShard(), Statements: []Statement{
+		{SQL: `SELECT x.id FROM (SELECT id, customer_id FROM shop.public.orders WHERE status = 'paid') x
+WHERE x.customer_id = 7`},
+		{SQL: `SELECT id FROM shop.public.orders INTERSECT SELECT id FROM shop.public.items`},
+		{SQL: `SELECT id FROM shop.public.orders EXCEPT SELECT id FROM shop.public.items`},
+		{SQL: `SELECT id FROM shop.public.orders WHERE id = (SELECT max(id) FROM shop.public.items)`},
+	}})
+	if resp.Statements[0].Error != "" {
+		t.Fatalf("derived table failed: %s", resp.Statements[0].Error)
+	}
+	derived := summaryFor(t, resp, 0)
+	intersect := summaryFor(t, resp, 1)
+	except := summaryFor(t, resp, 2)
+	if !strings.Contains(derived.Plan, "CTEScan") {
+		t.Fatalf("derived plan not nested: %s", derived.Plan)
+	}
+	if resp.Statements[1].Error != "" || !strings.Contains(intersect.Plan, "IntersectDistinct") {
+		t.Fatalf("INTERSECT not planned: %+v", resp.Statements[1])
+	}
+	if resp.Statements[2].Error != "" || !strings.Contains(except.Plan, "ExceptDistinct") {
+		t.Fatalf("EXCEPT not planned: %+v", resp.Statements[2])
+	}
+	if resp.Statements[3].Error != "" {
+		t.Fatalf("scalar subquery failed: %s", resp.Statements[3].Error)
+	}
+	if !hasFeaturePrefix(resp.Statements[3].Features, "subquery:scalar") {
+		t.Fatalf("scalar subquery not detected: %+v", resp.Statements[3].Features)
+	}
+}
+
+func summaryFor(t *testing.T, resp Response, statement int) PlanSummary {
+	t.Helper()
+	for _, summary := range resp.TopSummaries {
+		if summary.Statement == statement {
+			return summary
+		}
+	}
+	t.Fatalf("statement %d has no summary: %+v", statement, resp.TopSummaries)
+	return PlanSummary{}
+}
+
+func TestCorrelatedScalarSubqueryInSelectList(t *testing.T) {
+	resp := run(t, Request{Databases: singleShard(), Statements: []Statement{{SQL: `
+SELECT c.id,
+	(SELECT max(o.id) FROM shop.public.orders o WHERE o.customer_id = c.id) AS last_order
+FROM shop.public.customers c`}}})
+	if resp.Statements[0].Error != "" {
+		t.Fatalf("scalar subquery in SELECT failed: %s", resp.Statements[0].Error)
+	}
+	for _, prefix := range []string{"subquery:scalar_select", "correlated_subquery"} {
+		if !hasFeaturePrefix(resp.Statements[0].Features, prefix) {
+			t.Fatalf("%s feature missing: %+v", prefix, resp.Statements[0].Features)
+		}
+	}
+	if !strings.Contains(summaryFor(t, resp, 0).Plan, "Subquery") {
+		t.Fatalf("scalar subquery missing from the plan: %s", summaryFor(t, resp, 0).Plan)
+	}
+}
+
+func TestAdvancedOperatorsAndPredicatesAreDetected(t *testing.T) {
+	dbs := singleShard()
+	dbs[0].Schemas[0].Tables[0].Partitions = []string{"created_at"}
+	resp := run(t, Request{Databases: dbs, Statements: []Statement{
+		{SQL: `SELECT DISTINCT customer_id, row_number() OVER (PARTITION BY customer_id ORDER BY id) AS rn
+FROM shop.public.orders
+GROUP BY customer_id
+HAVING count(*) > 1`},
+		{SQL: `SELECT id FROM shop.public.orders
+WHERE LOWER(status) = 'paid' AND id = '42' AND created_at = '2024-01-01'
+	AND customer_id + 1 = 7`},
+	}})
+	if resp.Statements[0].Error != "" {
+		t.Fatalf("advanced operators failed: %s", resp.Statements[0].Error)
+	}
+	for _, prefix := range []string{"group_by:", "having", "window:", "distinct"} {
+		if !hasFeaturePrefix(resp.Statements[0].Features, prefix) {
+			t.Fatalf("%s feature missing: %+v", prefix, resp.Statements[0].Features)
+		}
+	}
+	if resp.Statements[1].Error != "" {
+		t.Fatalf("advanced predicates failed: %s", resp.Statements[1].Error)
+	}
+	for _, prefix := range []string{"non_sargable:lower(", "non_sargable:customer_id+1", "implicit_cast:", "partition_pruning:"} {
+		if !hasFeaturePrefix(resp.Statements[1].Features, prefix) {
+			t.Fatalf("%s feature missing: %+v", prefix, resp.Statements[1].Features)
+		}
+	}
+}
+
+func TestTwelveRelationJoinStaysFastAndDeterministic(t *testing.T) {
+	tables := make([]catalog.Table, 0, 12)
+	for i := 0; i < 12; i++ {
+		name := fmt.Sprintf("t%d", i)
+		tables = append(tables, table(name, 100_000+i*1000,
+			catalog.Column{Name: "id", Distinct: 100_000 + i*1000, Indexed: i == 0, Type: "integer"},
+			catalog.Column{Name: "k", Distinct: 1000, Type: "integer"}))
+	}
+	sql := "SELECT t0.id FROM d.public.t0 t0"
+	for i := 1; i < 12; i++ {
+		sql += fmt.Sprintf(" JOIN d.public.t%d t%d ON t%d.k = t0.k", i, i, i)
+	}
+	req := Request{Databases: []Database{{Name: "d", Schemas: []Schema{{Name: "public", Tables: tables}}}},
+		Statements: []Statement{{SQL: sql}}}
+
+	started := time.Now()
+	first := run(t, req)
+	elapsed := time.Since(started)
+	if first.Statements[0].Error != "" {
+		t.Fatalf("12-relation join failed: %s", first.Statements[0].Error)
+	}
+	if elapsed > 50*time.Millisecond {
+		t.Fatalf("12-relation planning took %s, want a few milliseconds", elapsed)
+	}
+	second := run(t, req)
+	if first.TopSummaries[0].Cost != second.TopSummaries[0].Cost || first.TopSummaries[0].Plan != second.TopSummaries[0].Plan {
+		t.Fatalf("join order is not deterministic:\n%s\n%s", first.TopSummaries[0].Plan, second.TopSummaries[0].Plan)
+	}
+}

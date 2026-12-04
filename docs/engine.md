@@ -1,0 +1,246 @@
+# Execution plan engine
+
+This note describes what the shipped Go Wasm engine does. It is written from
+`backend/internal/batch`, `backend/internal/rpc`, `backend/internal/sqlparse`,
+`backend/internal/cost`, and `backend/internal/catalog`; it is not a roadmap of
+what the engine might do later. Deferred planner work is named explicitly at the
+end.
+
+## Artifact and worker
+
+- The engine is Go, built with `CGO_ENABLED=0 GOOS=js GOARCH=wasm` by
+  `./scripts/build_wasm.sh`.
+- The published pair is `web/static/dalangs_cost.wasm` and
+  `web/static/wasm_exec.js` from the same Go toolchain. `scripts/verify.sh`
+  refuses a `wasm_exec.js` that does not match the local toolchain.
+- `web/src/lib/wasm/worker.ts` is a module Web Worker. It fetches the module,
+  instantiates it, waits for `globalThis.dalangsCall`, and posts `{ ready: true }`.
+  The main thread never compiles or runs the module.
+- `web/src/lib/wasm/workerClient.ts` keeps one request in flight, stamps every
+  request with a monotonic id, and drops a response that is older than the latest
+  id. `ready()` resolves after boot, so the first measured call excludes module
+  fetch and instantiation.
+- `backend/cmd/wasm/main.go` is only a `syscall/js` shim: it exposes
+  `rpc.Handle(string) string` as `globalThis.dalangsCall`. The bridge is one
+  string in, one string out, which keeps the JS/Wasm overhead measurable.
+
+## Protocol
+
+Request: `{ "id": string, "method": string, "params": object }`
+Response: `{ "id": string, "result": object, "error": string, "meta": object }`
+
+`meta` is emitted by the module on every call. It carries the metrics that
+`web/static/telemetry.json` declares as `emitted_by: wasm_worker`:
+`wasm_exec_duration_ms`, `wasm_linear_memory_pages`, `wasm_heap_alloc_bytes`,
+`wasm_gc_pause_ms`, `wasm_cold_boot_ms`, `wasm_parse_lower_ms`,
+`wasm_cost_solve_ms`, `go_heap_inuse_bytes`, `go_gc_cycles`, `go_goroutines`,
+`batch_statements_count`, and `plan_summary_bytes`.
+
+### Methods shipped
+
+| Method | Input | Output | Used by |
+| --- | --- | --- | --- |
+| `parseCatalog` | `format` (`sql`/`csv`), optional `table`, `content` | A flat `Catalog` of tables | The editor's DDL/CSV import; `catalog.MaxInputBytes` caps the payload at 512 KiB |
+| `compileSql` | `sql`, `catalog` | A numeric `PlanSpec` (no SQL text, no AST) | The editor and `run_cost_model` |
+| `computePlan` | `catalog`, `query` (a `PlanSpec` or SQL string) or `sql`, optional `candidates` | Before/after plans, delta, recommended index, DDL export, plan trees, candidates | The editor and `run_cost_model` |
+| `analyzeBatch` | A batch request (see below) | Per-statement results plus top-k summaries | The batch control via `web/src/lib/agents/batchClient.ts`; the ABI is published by `web/static/schemas/batch-request.schema.json` |
+
+The first three methods share the default `512 KiB` envelope cap. `analyzeBatch`
+is allowed up to `8 MiB`, because a 5 MiB SQL budget plus the session catalog
+travels in one request. Any other method above 512 KiB fails before unmarshalling.
+
+Two call paths exist in the shipped app: the **Compute Plan** control uses
+`compileSql` + `computePlan` for one statement, and the batch control calls
+`analyzeBatch` through `batchClient.ts`. The batch client loads both published
+schemas before the module runs, validates the request, and rejects a result with
+more than five summaries or a serialized payload over 12 KiB instead of
+truncating it.
+
+Every callable agent in `web/static/dalangs_network.json` carries an
+`input_schema` and an `output_schema`; the `run_cost_model` action carries its
+own input/output schemas plus `web/static/schemas/local-site-action.schema.json`.
+The runtime validates tool arguments and agent delegations against those schemas
+before dispatch.
+
+## Session catalog
+
+The batch request is:
+
+```json
+{
+  "databases": [
+    {
+      "name": "shop",
+      "dialect": "postgres",
+      "schemas": [
+        { "name": "public", "tables": [{ "name": "orders", "rows": 1000000, "columns": [{ "name": "id", "distinct": 1000000 }] }] }
+      ]
+    }
+  ],
+  "default_database": "shop",
+  "default_schema": "public",
+  "search_path": ["public"],
+  "statements": [{ "sql": "SELECT id FROM orders" }],
+  "commit": false
+}
+```
+
+The hierarchy is `Database -> Schema -> Table`. A database may carry a dialect
+profile (`postgres`, `mysql`, `sqlite`, `clickhouse`, `bigquery`, `snowflake`);
+the dialect is metadata for the caller and does not change the deterministic
+cost constants.
+
+### Name resolution
+
+- A table may be written as `table`, `schema.table`, or
+  `db.schema.table`.
+- Short names are resolved with `default_database`, `default_schema` (default
+  `public`), and `search_path`. The default database is the first entry when
+  none is given.
+- If more than one table matches and the defaults cannot choose exactly one, the
+  statement fails with `table "..." is ambiguous, qualify it with schema or
+  database`. The engine never picks the first candidate.
+- The same resolution applies inside `join` targets and DDL/DML targets.
+
+### Stateful, ordered, ephemeral
+
+`analyzeBatch` applies statements in order to a cloned session catalog:
+
+- `SELECT` is compiled and costed against the catalog as it exists at that
+  point in the batch.
+- DDL: `CREATE TABLE`, `DROP TABLE`, `CREATE INDEX`, `DROP INDEX`,
+  `CREATE SCHEMA`, `DROP SCHEMA`, `ALTER TABLE ... ADD COLUMN`.
+- DML: `INSERT` adds the number of top-level `VALUES` tuples to the table's row
+  estimate. `UPDATE` and `DELETE` validate and report the target object but do
+  not estimate a row delta or a `WHERE` selectivity yet.
+- A bad individual statement is reported in its slot and the batch continues,
+  which is what a session would do. A hard-limit violation aborts the whole
+  request before the bounded work starts.
+- Nothing is returned as a catalog unless the request sets `commit: true`. An
+  uncommitted batch is discarded, so analysis never mutates the visitor's
+  catalog store.
+
+### Cross-database joins
+
+A query block that reads tables from more than one database is multiplied by
+`1.5` per extra database. The factor is applied to the before and after totals
+and to both plan trees. The affected `PlanSummary` sets `cross_database: true`
+and carries a note naming the databases and the factor.
+
+## Hard limits
+
+Every limit is checked before the work it bounds, so an oversized request is
+rejected before it allocates inside the tab.
+
+| Limit | Value | Failure |
+| --- | --- | --- |
+| SQL text per batch | 5 MiB (5,242,880 bytes) | `E_LIMIT_SQL_BYTES` |
+| Statements per batch | 500 | `E_LIMIT_STATEMENTS` |
+| Nesting depth | 16 | `E_LIMIT_NESTING` |
+| Databases per batch | 16 | `E_LIMIT_DATABASES` |
+| Schemas per database | 32 | `E_LIMIT_SCHEMAS` |
+| Tables per schema | 250 | `E_LIMIT_TABLES` |
+| Relations per query block | 32 | `E_LIMIT_JOINS` |
+| Summaries returned | 5 | Truncated to the five most expensive |
+| Bytes per summary | 2,500 | Field trimming (note, DDL, tables, plan) |
+| Total summary payload | 12,288 bytes (12 KiB) | DDL/note dropped, then the item is skipped |
+| `analyzeBatch` envelope | 8 MiB | `payload exceeds 8 MiB` |
+| Other envelopes | 512 KiB | `payload exceeds 512 KiB` |
+
+Nesting depth is a lexical parenthesis count that ignores quoted strings. The
+parser rejects the constructs it cannot cost before lowering, so the bound is a
+cheap denial-of-service guard rather than a second parser.
+
+## PlanSummary
+
+`PlanSummary` is the compact batch result shape published for the model
+boundary. Raw SQL, the AST, the full catalog, and credentials do not appear in
+it. The published schema is `web/static/schemas/plan-summary.schema.json`.
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `statement` | integer | Zero-based index in the request |
+| `kind` | string | Statement kind (`select` for a costed query) |
+| `tables` | string[] | The `FROM` table followed by join tables |
+| `plan` | string | Compact operator tree, e.g. `HashJoin(SeqScan(orders), IndexScan(customers))` |
+| `cost` | number | Baseline total cost |
+| `rows` | number | Baseline root row estimate |
+| `bottleneck` | string, optional | Highest self-cost node, with index name when present |
+| `cross_database` | boolean, optional | Set when the block spans databases |
+| `recommended_ddl` | string[], optional | Up to two `CREATE INDEX` lines |
+| `note` | string, optional | Human-readable caveat, such as the cross-database penalty |
+
+Pruning is deterministic:
+
+1. Sort summaries by descending `cost` and keep at most five.
+2. For each item, drop the note, then the DDL lines from the end, then tables
+   beyond the first two, then halve the plan text until the item is at most
+   2,500 bytes.
+3. If the running total would exceed 12 KiB, drop the note and DDL; if it still
+   would, skip that item.
+
+The response also carries `statements` (per-slot `index`, `kind`,
+`cost_before`, `cost_after`, `affected_objects`, `bottleneck`, `error`),
+`plan_summary_bytes`, `cross_database_joins`, `limits`, `committed`, and — only
+when committed — `catalog`.
+
+## Planner coverage
+
+Verified against `backend/internal/sqlparse`, `backend/internal/planner`, and
+`backend/internal/cost`; the parser's rejection list is the authoritative
+boundary. `analyzeBatch` uses the multi-block planner. `compileSql` /
+`computePlan` stay single-block for the editor and `run_cost_model`.
+
+### Shipped in `analyzeBatch`
+
+- `SELECT` with `*` or a column list; tables, aliases, derived tables;
+  `INNER`/`LEFT`/`RIGHT` joins with `ON`; `WHERE` with `AND`/`OR` and
+  parentheses.
+- Predicates: `=`, `!=`, `<>`, `<`, `<=`, `>`, `>=`, `LIKE`, `NOT LIKE`,
+  `IN (...)`, `IN (SELECT ...)`, `EXISTS`, and scalar subqueries in the select
+  list or a predicate.
+- `WITH` / `WITH RECURSIVE` with nested CTEs, evaluated as a DAG of query blocks
+  bottom-up; a CTE referenced more than once is memoised, and recursion is
+  solved to a fixed point.
+- `UNION` / `UNION ALL` / `INTERSECT` / `EXCEPT`; `GROUP BY` / `HAVING`;
+  `DISTINCT`; window functions.
+- Join ordering: left-deep subset DP for `N <= 10` relations; greedy + beam
+  search with width 16 for `11..32`; deterministic tie-break. A 12-relation
+  plan is covered by a timing test.
+- Operators: `HashAggregate`/`SortAggregate`, `Having`, `WindowAgg`,
+  `HashDistinct`/`SortDistinct`, set-operation nodes, `SemiJoin`, `Subquery`,
+  and `CTEScan`.
+- Detection surfaced on the summary note: hash vs sort aggregate, window,
+  distinct, non-sargable predicates (`LOWER(col) = ?`, `col + 1 = ?`), implicit
+  cast when a column `type` is declared, and partition pruning when a table
+  declares `partitions`.
+- Access paths: `SeqScan` versus `IndexScan` (leading column only); `HashJoin`
+  versus tuple `NestedLoop`, with the fixed hash build penalty.
+
+Index *candidates* include single-column, composite, and covering shapes, with a
+deterministic size estimate and write-overhead heuristic. The cost model values a
+candidate only through its leading column, so a composite index is proposed and
+scored but not fully costed. What-if projection (`cost_after`,
+`recommended_ddl`) runs only for a single-block, all-base-table query without
+CTEs, subqueries, set operations, aggregation, window, distinct, or partition
+pruning. Other blocks report `cost_after == cost_before` instead of an
+unverified projection.
+
+### Deferred (roadmap)
+
+These are not implemented and the parser or batch classifier rejects them with a
+named error:
+
+- `ORDER BY`, `LIMIT`, `OFFSET`.
+- `CROSS` and `FULL` joins.
+- Correlated predicates inside `JOIN ... ON` (correlated `WHERE` and select-list
+  scalar subqueries work).
+- Bushy join enumeration: the DP and beam search are left-deep, so a plan that
+  needs a bushy shape is not considered.
+- `INTERSECT` precedence inside a mixed set-operation chain; chains are
+  left-associative.
+- `UPDATE`/`DELETE` selectivity and row deltas (the target object is reported).
+- Recursive CTEs that anchor with `SELECT *` require an explicit CTE column list.
+
+Keep the roadmap in this section instead of describing the deferred pieces as
+shipped behaviour in the README or in a diagram.

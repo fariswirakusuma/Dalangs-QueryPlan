@@ -112,7 +112,10 @@ func buildTable(name, body string) Table {
 			continue
 		}
 		inlinePK := strings.Contains(strings.ToLower(part), "primary key")
-		t.Columns = append(t.Columns, Column{Name: columnName, Distinct: DefaultRows / 10, Indexed: inlinePK})
+		t.Columns = append(t.Columns, Column{
+			Name: columnName, Distinct: DefaultRows / 10, Indexed: inlinePK,
+			Type: columnType(part),
+		})
 		if inlinePK {
 			t.Indexes = append(t.Indexes, Index{Name: "pk_" + name, Columns: []string{columnName}, Unique: true})
 		}
@@ -257,4 +260,34 @@ func lastPart(s string) string {
 		return strings.Trim(s[i+1:], "`\"[] ")
 	}
 	return s
+}
+
+// columnType reads the declared type that follows a column name, so the planner
+// can detect a comparison that forces an implicit cast. Unknown is "".
+func columnType(part string) string {
+	s := strings.TrimSpace(part)
+	if s == "" {
+		return ""
+	}
+	switch s[0] {
+	case '"', '`':
+		if i := strings.IndexByte(s[1:], s[0]); i >= 0 {
+			s = s[i+2:]
+		}
+	case '[':
+		if i := strings.IndexByte(s, ']'); i > 0 {
+			s = s[i+1:]
+		}
+	default:
+		if i := strings.IndexAny(s, " \t"); i >= 0 {
+			s = s[i:]
+		} else {
+			return ""
+		}
+	}
+	s = strings.TrimSpace(s)
+	if i := strings.IndexAny(s, " \t("); i >= 0 {
+		s = s[:i]
+	}
+	return strings.ToLower(strings.Trim(s, "`,;"))
 }

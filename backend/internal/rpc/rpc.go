@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/fariswirakusuma/Dalangs-QueryPlan-Agentic/internal/batch"
 	"github.com/fariswirakusuma/Dalangs-QueryPlan-Agentic/internal/catalog"
 	"github.com/fariswirakusuma/Dalangs-QueryPlan-Agentic/internal/cost"
 	"github.com/fariswirakusuma/Dalangs-QueryPlan-Agentic/internal/sqlparse"
@@ -22,11 +23,16 @@ const (
 	MethodParseCatalog = "parseCatalog"
 	MethodCompileSQL   = "compileSql"
 	MethodComputePlan  = "computePlan"
+	MethodAnalyzeBatch = "analyzeBatch"
 )
 
 // MaxPayloadBytes bounds the whole envelope before it is parsed, so a huge
 // request is rejected before it allocates inside the visitor's browser tab.
 const MaxPayloadBytes = 512 * 1024
+
+// MaxBatchPayloadBytes leaves room for the 5 MiB SQL budget plus the session
+// catalog that travels with the statements.
+const MaxBatchPayloadBytes = 8 << 20
 
 type Request struct {
 	ID     string          `json:"id"`
@@ -51,6 +57,10 @@ type Meta struct {
 	GoHeapInuseBytes uint64  `json:"go_heap_inuse_bytes"`
 	GoGCCycles       uint64  `json:"go_gc_cycles"`
 	GoGoroutines     int64   `json:"go_goroutines"`
+	// Batch metrics stay next to the module timings so telemetry.json can
+	// declare them wasm_worker-emitted without a second channel.
+	BatchStatementsCount int `json:"batch_statements_count"`
+	PlanSummaryBytes     int `json:"plan_summary_bytes"`
 }
 
 type Response struct {
@@ -85,8 +95,10 @@ type planParams struct {
 // dispatchTiming carries phase durations from dispatch back to readMeta without
 // touching package state, so Handle stays safe to call concurrently.
 type dispatchTiming struct {
-	parseLowerMS float64
-	costSolveMS  float64
+	parseLowerMS    float64
+	costSolveMS     float64
+	batchStatements int
+	summaryBytes    int
 }
 
 // Handle maps one raw request string to one raw response string. One string in,
@@ -102,8 +114,10 @@ func Handle(payload string) string {
 	switch {
 	case payload == "":
 		resp.Error = "missing request"
-	case len(payload) > MaxPayloadBytes:
+	case len(payload) > MaxPayloadBytes && !isBatch(payload):
 		resp.Error = "payload exceeds 512 KiB"
+	case len(payload) > MaxBatchPayloadBytes:
+		resp.Error = "payload exceeds 8 MiB"
 	default:
 		var req Request
 		if err := json.Unmarshal([]byte(payload), &req); err != nil {
@@ -152,6 +166,9 @@ func readMeta(elapsed time.Duration, before *runtime.MemStats, timing *dispatchT
 		GoHeapInuseBytes: after.HeapInuse,
 		GoGCCycles:       uint64(after.NumGC - before.NumGC),
 		GoGoroutines:     int64(runtime.NumGoroutine()),
+
+		BatchStatementsCount: timing.batchStatements,
+		PlanSummaryBytes:     timing.summaryBytes,
 	}
 }
 
@@ -175,6 +192,20 @@ func dispatch(req Request, timing *dispatchTiming) (any, error) {
 			return nil, err
 		}
 		return spec, nil
+	case MethodAnalyzeBatch:
+		var p batch.Request
+		if err := json.Unmarshal(req.Params, &p); err != nil {
+			return nil, fmt.Errorf("invalid params: %w", err)
+		}
+		result, trace, err := batch.Analyze(p)
+		timing.parseLowerMS += trace.ParseMS
+		timing.costSolveMS += trace.CostMS
+		timing.batchStatements = trace.Statements
+		timing.summaryBytes = trace.SummaryBytes
+		if err != nil {
+			return nil, err
+		}
+		return result, nil
 	case MethodComputePlan:
 		var p planParams
 		if err := json.Unmarshal(req.Params, &p); err != nil {
@@ -220,6 +251,14 @@ func dispatch(req Request, timing *dispatchTiming) (any, error) {
 	default:
 		return nil, fmt.Errorf("unknown method %q", req.Method)
 	}
+}
+
+// isBatch peeks the method so only analyzeBatch may carry the larger envelope.
+func isBatch(payload string) bool {
+	var head struct {
+		Method string `json:"method"`
+	}
+	return json.Unmarshal([]byte(payload), &head) == nil && head.Method == MethodAnalyzeBatch
 }
 
 func encode(r Response) string {

@@ -5,12 +5,14 @@
 		agents,
 		status,
 		startedAt = {},
-		models = {}
+		models = {},
+		label = 'Agent pipeline'
 	}: {
 		agents: string[];
 		status: Record<string, 'active' | 'done' | 'failed'>;
 		startedAt?: Record<string, number>;
 		models?: Record<string, string>;
+		label?: string;
 	} = $props();
 
 	// A model turn can stream for a minute; show that it is still moving.
@@ -27,7 +29,7 @@
 	};
 </script>
 
-<ol class="pipeline" aria-label="Agent pipeline">
+<ol class="pipeline" aria-label={label}>
 	{#each agents as agent, index (agent)}
 		{@const seconds = status[agent] === 'active' ? elapsed(agent) : null}
 		<li class="node" data-status={status[agent] ?? 'pending'}>

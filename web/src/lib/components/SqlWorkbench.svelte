@@ -1,6 +1,7 @@
 <script lang="ts">
 	import type { PeerResult } from '#lib/agents/orchestrator';
 	import type { RunError } from '#lib/agents/errors';
+	import type { BatchResult } from '#lib/types/plan';
 
 	let {
 		value,
@@ -15,10 +16,13 @@
 		scenarios,
 		agenticFallback = false,
 		fallbackReason = '',
+		batch = null,
+		batchError = null,
 		onCompute,
 		onRun,
 		onCancel,
 		onAsk,
+		onBatch,
 		onOpenSettings,
 		onSaveQuery,
 		onDeleteQuery,
@@ -36,10 +40,13 @@
 		scenarios: { label: string; sql: string }[];
 		agenticFallback?: boolean;
 		fallbackReason?: string;
+		batch?: BatchResult | null;
+		batchError?: string | null;
 		onCompute: () => void;
 		onRun: () => void;
 		onCancel: () => void;
 		onAsk: () => void | Promise<void>;
+		onBatch: () => void;
 		onOpenSettings: () => void;
 		onSaveQuery: () => void;
 		onDeleteQuery: (index: number) => void;
@@ -108,6 +115,9 @@
 	</button>
 	<button class="btn-agentic" onclick={onRun} disabled={running}>
 		Run Agent Optimization
+	</button>
+	<button class="btn-batch" onclick={onBatch} disabled={running}>
+		Analyze Batch (1 statement)
 	</button>
 	{#if running}
 		<button class="btn-stop" onclick={onCancel}>Stop Run</button>
@@ -194,6 +204,17 @@
 
 {#if mcpNote}
 	<p class="note">{mcpNote}</p>
+{/if}
+
+{#if batchError}
+	<p class="note batch-error" role="alert">Batch rejected: {batchError}</p>
+{/if}
+{#if batch}
+	<p class="note">
+		Batch: {batch.statements.length} statement(s), {batch.top_k_summaries.length} summary(ies),
+		{batch.plan_summary_bytes} summary bytes.
+	</p>
+	<pre class="batch-output">{JSON.stringify(batch.top_k_summaries, null, 2)}</pre>
 {/if}
 
 <style>
@@ -375,6 +396,33 @@
 
 	.btn-peer:hover:not(:disabled) {
 		background-color: #f1f5f9;
+	}
+
+	.btn-batch {
+		background-color: #ffffff;
+		color: #1e293b;
+		border: 1px solid #cbd5e1;
+	}
+
+	.btn-batch:hover:not(:disabled) {
+		background-color: #f1f5f9;
+	}
+
+	.batch-output {
+		margin: 0.35rem 0 0;
+		max-height: 15rem;
+		overflow: auto;
+		border: 1px solid var(--border-crisp);
+		border-radius: 6px;
+		background: var(--bg-subtle);
+		padding: 0.7rem;
+		font-size: 11.5px;
+	}
+
+	.batch-error {
+		color: var(--danger);
+		font-family: var(--mono);
+		white-space: pre-wrap;
 	}
 
 	.shortcut-hint {

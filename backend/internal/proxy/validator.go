@@ -75,6 +75,7 @@ var allowedRequestHeaders = map[string]bool{
 	"priority":                       true,
 	"user-agent":                     true,
 	"x-dalangs-peer":                 true,
+	"x-request-id":                   true,
 	// Set by the Lambda entrypoint from the Function URL source IP; only the
 	// loopback peer is trusted, so it cannot be spoofed from a browser.
 	"x-forwarded-for": true,
@@ -133,6 +134,9 @@ func parseChatRequest(body []byte) (chatRequest, error) {
 	var in chatRequest
 	if err := json.Unmarshal(body, &in); err != nil {
 		return chatRequest{}, fmt.Errorf("messages must be an array of {role, content}")
+	}
+	if len(in.Model) > 128 {
+		return chatRequest{}, fmt.Errorf("model exceeds 128 characters")
 	}
 	if len(in.Messages) == 0 || len(in.Messages) > MaxMessages {
 		return chatRequest{}, fmt.Errorf("messages must hold 1..%d entries", MaxMessages)

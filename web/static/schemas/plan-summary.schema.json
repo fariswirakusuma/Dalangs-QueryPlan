@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://dalangs-query-plan.vercel.app/schemas/plan-summary.schema.json",
+  "title": "Dalangs PlanSummary (the only LLM-facing batch shape)",
+  "type": "object",
+  "required": ["statement", "kind", "tables", "plan", "cost", "rows"],
+  "additionalProperties": false,
+  "properties": {
+    "statement": { "type": "integer", "minimum": 0, "maximum": 499 },
+    "kind": { "type": "string" },
+    "tables": { "type": "array", "minItems": 1, "maxItems": 33, "items": { "type": "string" } },
+    "plan": { "type": "string", "minLength": 1, "maxLength": 512 },
+    "cost": { "type": "number", "minimum": 0 },
+    "rows": { "type": "number", "minimum": 0 },
+    "bottleneck": { "type": "string", "maxLength": 256 },
+    "cross_database": { "type": "boolean" },
+    "recommended_ddl": { "type": "array", "maxItems": 2, "items": { "type": "string", "maxLength": 1024 } },
+    "note": { "type": "string", "maxLength": 512 }
+  }
+}

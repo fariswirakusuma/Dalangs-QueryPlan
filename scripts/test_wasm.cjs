@@ -75,6 +75,59 @@ async function main() {
   check("computePlan exports DDL", String(plan.result?.exportSql || "").includes("CREATE INDEX"),
     plan.result?.exportSql);
 
+  // analyzeBatch: two databases, an index DDL, then a query that must see it.
+  const batch = call({
+    id: "batch",
+    method: "analyzeBatch",
+    params: {
+      default_database: "shop",
+      databases: [
+        {
+          name: "shop", dialect: "postgres",
+          schemas: [{ name: "public", tables: [{
+            name: "orders", rows: 1000000, pageSize: 8192,
+            columns: [{ name: "id", distinct: 1000000 }, { name: "customer_id", distinct: 250000 }],
+            indexes: [],
+          }] }],
+        },
+        {
+          name: "crm", dialect: "mysql",
+          schemas: [{ name: "public", tables: [{
+            name: "customers", rows: 500000, pageSize: 8192,
+            columns: [{ name: "id", distinct: 500000 }, { name: "country", distinct: 40 }],
+            indexes: [],
+          }] }],
+        },
+      ],
+      statements: [
+        { sql: "CREATE INDEX idx_orders_customer ON shop.public.orders (customer_id)" },
+        { sql: "SELECT o.id FROM shop.public.orders o JOIN crm.public.customers c ON c.id = o.customer_id WHERE o.customer_id = 42" },
+      ],
+    },
+  });
+  check("analyzeBatch returns top-k summaries",
+    batch.error === undefined && batch.result?.top_k_summaries?.length === 1,
+    JSON.stringify(batch.result?.top_k_summaries || batch.error));
+  check("analyzeBatch applies DDL before the later statement",
+    batch.result?.statements?.[1]?.cost_before > 0 && Number(batch.result?.statements?.[0]?.index) === 0,
+    JSON.stringify(batch.result?.statements));
+  check("analyzeBatch flags the cross-database join",
+    batch.result?.top_k_summaries?.[0]?.cross_database === true && batch.result?.cross_database_joins === 1,
+    JSON.stringify(batch.result?.top_k_summaries?.[0]));
+  check("analyzeBatch reports its module metrics",
+    batch.meta?.batch_statements_count === 2 && batch.meta?.plan_summary_bytes > 0,
+    JSON.stringify(batch.meta));
+
+  const tooMany = call({
+    id: "batch-limit",
+    method: "analyzeBatch",
+    params: {
+      databases: [{ name: "d", schemas: [{ name: "public", tables: [] }] }],
+      statements: Array.from({ length: 501 }, () => ({ sql: "SELECT 1" })),
+    },
+  });
+  check("analyzeBatch fails closed above 500 statements", /E_LIMIT_STATEMENTS/.test(tooMany.error || ""), tooMany.error);
+
   const shop = {
     tables: [
       { name: "orders", rows: 1000000, pageSize: 8192, columns: [{ name: "id", distinct: 1000000 }, { name: "customer_id", distinct: 250000 }], indexes: [] },
