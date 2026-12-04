@@ -1,0 +1,211 @@
+{
+  "warehouse_mesh": {
+    "databases": [
+      {
+        "name": "oltp_pg",
+        "dialect": "postgres",
+        "schemas": [
+          {
+            "name": "public",
+            "tables": [
+              {
+                "name": "customers",
+                "rows": 2000000,
+                "pageSize": 8192,
+                "columns": [
+                  { "name": "id", "distinct": 2000000, "type": "bigint" },
+                  { "name": "email", "distinct": 1950000, "type": "text" },
+                  { "name": "country_code", "distinct": 48, "type": "char(2)" },
+                  { "name": "created_at", "distinct": 1900000, "type": "timestamptz" }
+                ],
+                "indexes": [
+                  { "name": "pk_customers", "columns": ["id"], "unique": true },
+                  { "name": "idx_customers_email", "columns": ["email"], "unique": true }
+                ]
+              },
+              {
+                "name": "orders",
+                "rows": 25000000,
+                "pageSize": 8192,
+                "columns": [
+                  { "name": "id", "distinct": 25000000, "type": "bigint" },
+                  { "name": "customer_id", "distinct": 1800000, "type": "bigint" },
+                  { "name": "status", "distinct": 9, "type": "text" },
+                  { "name": "total_cents", "distinct": 2400000, "type": "integer" },
+                  { "name": "created_at", "distinct": 24000000, "type": "timestamptz" }
+                ],
+                "indexes": [
+                  { "name": "pk_orders", "columns": ["id"], "unique": true },
+                  { "name": "idx_orders_customer", "columns": ["customer_id", "created_at"], "unique": false }
+                ]
+              }
+            ]
+          },
+          {
+            "name": "finance",
+            "tables": [
+              {
+                "name": "invoices",
+                "rows": 3000000,
+                "pageSize": 8192,
+                "columns": [
+                  { "name": "id", "distinct": 3000000, "type": "bigint" },
+                  { "name": "order_id", "distinct": 2900000, "type": "bigint" },
+                  { "name": "amount_cents", "distinct": 2800000, "type": "integer" },
+                  { "name": "due_date", "distinct": 1400, "type": "date" }
+                ],
+                "indexes": [
+                  { "name": "pk_invoices", "columns": ["id"], "unique": true }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "name": "dw_duckdb",
+        "dialect": "duckdb",
+        "schemas": [
+          {
+            "name": "analytics",
+            "tables": [
+              {
+                "name": "sales_order_lines",
+                "rows": 80000000,
+                "pageSize": 8192,
+                "columns": [
+                  { "name": "id", "distinct": 80000000, "type": "bigint" },
+                  { "name": "order_id", "distinct": 20000000, "type": "bigint" },
+                  { "name": "product_id", "distinct": 2400000, "type": "bigint" },
+                  { "name": "quantity", "distinct": 12, "type": "integer" },
+                  { "name": "amount_cents", "distinct": 3100000, "type": "bigint" }
+                ],
+                "indexes": [
+                  { "name": "idx_lines_order", "columns": ["order_id"], "unique": false },
+                  { "name": "idx_lines_product", "columns": ["product_id"], "unique": false }
+                ]
+              },
+              {
+                "name": "web_events",
+                "rows": 95000000,
+                "pageSize": 8192,
+                "columns": [
+                  { "name": "id", "distinct": 95000000, "type": "bigint" },
+                  { "name": "session_id", "distinct": 60000000, "type": "text" },
+                  { "name": "customer_id", "distinct": 5000000, "type": "bigint" },
+                  { "name": "event_type", "distinct": 42, "type": "text" },
+                  { "name": "page_id", "distinct": 180000, "type": "bigint" }
+                ],
+                "indexes": [
+                  { "name": "idx_events_session", "columns": ["session_id"], "unique": false }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "name": "parquet_lake",
+        "dialect": "duckdb",
+        "schemas": [
+          {
+            "name": "lake",
+            "tables": [
+              {
+                "name": "events_parquet",
+                "rows": 120000000,
+                "pageSize": 16384,
+                "columns": [
+                  { "name": "event_id", "distinct": 120000000, "type": "bigint" },
+                  { "name": "event_date", "distinct": 1100, "type": "date" },
+                  { "name": "session_id", "distinct": 70000000, "type": "text" },
+                  { "name": "payload_bytes", "distinct": 99000000, "type": "integer" }
+                ],
+                "indexes": [
+                  { "name": "idx_parquet_session", "columns": ["session_id"], "unique": false }
+                ],
+                "partitions": ["event_date"]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "ecommerce": {
+    "databases": [
+      {
+        "name": "ecommerce",
+        "dialect": "postgres",
+        "schemas": [
+          {
+            "name": "public",
+            "tables": [
+              {
+                "name": "orders",
+                "rows": 5000000,
+                "pageSize": 8192,
+                "columns": [
+                  { "name": "id", "distinct": 5000000, "type": "bigint" },
+                  { "name": "customer_id", "distinct": 800000, "type": "bigint" },
+                  { "name": "status", "distinct": 7, "type": "text" },
+                  { "name": "total_cents", "distinct": 1900000, "type": "integer" },
+                  { "name": "created_at", "distinct": 4800000, "type": "timestamptz" }
+                ],
+                "indexes": [
+                  { "name": "pk_orders", "columns": ["id"], "unique": true },
+                  { "name": "idx_orders_customer", "columns": ["customer_id"], "unique": false }
+                ]
+              },
+              {
+                "name": "customers",
+                "rows": 800000,
+                "pageSize": 8192,
+                "columns": [
+                  { "name": "id", "distinct": 800000, "type": "bigint" },
+                  { "name": "email", "distinct": 795000, "type": "text" },
+                  { "name": "country_code", "distinct": 32, "type": "char(2)" },
+                  { "name": "created_at", "distinct": 780000, "type": "timestamptz" }
+                ],
+                "indexes": [
+                  { "name": "pk_customers", "columns": ["id"], "unique": true }
+                ]
+              },
+              {
+                "name": "order_items",
+                "rows": 14000000,
+                "pageSize": 8192,
+                "columns": [
+                  { "name": "id", "distinct": 14000000, "type": "bigint" },
+                  { "name": "order_id", "distinct": 5000000, "type": "bigint" },
+                  { "name": "product_id", "distinct": 120000, "type": "bigint" },
+                  { "name": "quantity", "distinct": 8, "type": "integer" },
+                  { "name": "amount_cents", "distinct": 1400000, "type": "integer" }
+                ],
+                "indexes": [
+                  { "name": "idx_items_order", "columns": ["order_id"], "unique": false },
+                  { "name": "idx_items_product", "columns": ["product_id"], "unique": false }
+                ]
+              },
+              {
+                "name": "products",
+                "rows": 120000,
+                "pageSize": 8192,
+                "columns": [
+                  { "name": "id", "distinct": 120000, "type": "bigint" },
+                  { "name": "sku", "distinct": 120000, "type": "text" },
+                  { "name": "category_id", "distinct": 240, "type": "integer" },
+                  { "name": "price_cents", "distinct": 46000, "type": "integer" }
+                ],
+                "indexes": [
+                  { "name": "pk_products", "columns": ["id"], "unique": true },
+                  { "name": "idx_products_category", "columns": ["category_id"], "unique": false }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

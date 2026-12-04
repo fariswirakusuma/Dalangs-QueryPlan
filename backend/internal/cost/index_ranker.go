@@ -181,10 +181,16 @@ func buildCandidates(cat catalog.Catalog, spec PlanSpec, before Plan) []Candidat
 		if before.Total > 0 {
 			reduction = (before.Total - after.Total) / before.Total * 100
 		}
+		reduction = math.Round(reduction*100) / 100
+		// A recommendation that does not lower cost must not exist: it would
+		// offer the UI a 0.0% index whose addition only removes the suggestion.
+		if reduction <= 0 {
+			continue
+		}
 		scoredOut = append(scoredOut, scored{candidate: Candidate{
 			DDL:              IndexDDL(tbl, c.idx),
 			ProjectedCost:    math.Round(after.Total*100) / 100,
-			CostReductionPct: math.Round(reduction*100) / 100,
+			CostReductionPct: reduction,
 			EstimatedSizeKb:  estimateIndexSizeKb(tbl, len(c.idx.Columns)),
 			WriteOverheadPct: writeOverheadPct(len(c.idx.Columns), c.covering),
 			Index:            c.idx,

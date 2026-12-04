@@ -49,6 +49,43 @@ describe('buildExportBundle', () => {
 		expect(bundle['migration_down.sql']).toContain('DROP INDEX IF EXISTS idx_orders_customer;');
 	});
 
+	it('never emits a 0% or negative-gain index into the migration', () => {
+		const bundle = buildExportBundle({
+			plan: { ...plan, deltaPercent: 0, recommended: [] },
+			projection: {
+				candidates_evaluated: [
+					{
+						status: 'Accepted',
+						costReductionPct: 0,
+						index: { name: 'idx_orders_created', table: 'orders', columns: ['created_at'] }
+					},
+					{
+						status: 'Accepted',
+						costReductionPct: -2,
+						index: { name: 'idx_orders_status', table: 'orders', columns: ['status'] }
+					},
+					{
+						status: 'Accepted',
+						costReductionPct: 12,
+						index: { name: 'idx_orders_customer', table: 'orders', columns: ['customer_id'] }
+					}
+				]
+			},
+			generatedAt: '2026-01-01T00:00:00.000Z'
+		});
+		expect(bundle['migration_up.sql']).not.toContain('idx_orders_created');
+		expect(bundle['migration_up.sql']).not.toContain('idx_orders_status');
+		expect(bundle['migration_up.sql']).toContain('CREATE INDEX idx_orders_customer ON orders (customer_id);');
+	});
+
+	it('does not fall back to a recommendation when the plan barely improves', () => {
+		const bundle = buildExportBundle({
+			plan: { ...plan, deltaPercent: 0 },
+			generatedAt: '2026-01-01T00:00:00.000Z'
+		});
+		expect(bundle['migration_up.sql']).not.toContain('CREATE INDEX');
+	});
+
 	it('builds a receipt with the required keys and no credentials', () => {
 		const bundle = buildExportBundle({
 			plan,

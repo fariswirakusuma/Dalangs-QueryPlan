@@ -151,6 +151,95 @@ paths:
               schema: { $ref: "#/components/schemas/Error" }
         default:
           description: Passed through from the upstream provider
+  /api/mcp:
+    post:
+      summary: Stateless demo MCP endpoint (JSON-RPC 2.0, read-only fixture)
+      description: |
+        A same-origin example MCP server so a judge can exercise the browser
+        consent gate with nothing to trust: it answers from an embedded catalog
+        fixture and forwards nowhere. It reads no URL from the request or the
+        environment, dials no upstream, executes no SQL, and reads, echoes, or
+        logs no credential. It advertises exactly one tool, `introspect_catalog`;
+        `explain_plan` is not served because the proxy has no SQL engine and must
+        not fabricate plan data (the browser client still allowlists it for real
+        third-party servers).
+
+        A malformed or unknown JSON-RPC message is HTTP 200 with an `error`
+        envelope, never a 500: `-32600` invalid request, `-32601` method not
+        found, `-32602` invalid params (unknown tool or preset). A message with
+        no `id` is a notification and answers 202 with no body.
+
+        The same origin allowlist, per-IP rate limit, and body limit apply as on
+        `/api/chat`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [jsonrpc, method]
+              properties:
+                jsonrpc: { type: string, const: "2.0" }
+                id:
+                  description: Absent on a notification; echoed unchanged in the reply
+                  oneOf:
+                    - { type: string, maxLength: 128 }
+                    - { type: integer }
+                method:
+                  type: string
+                  description: initialize, tools/list, tools/call, or a notifications/* message
+                params:
+                  type: object
+                  properties:
+                    name:
+                      type: string
+                      description: Required by tools/call; must be introspect_catalog
+                    arguments:
+                      type: object
+                      additionalProperties: false
+                      properties:
+                        preset:
+                          type: string
+                          enum: [warehouse_mesh, ecommerce]
+                          default: warehouse_mesh
+      responses:
+        "200":
+          description: |
+            JSON-RPC 2.0 envelope. A success carries `result`; a rejected message
+            carries `error.code` in {-32600, -32601, -32602} and there is no
+            `result`. `tools/call` returns `content[0].text` (the catalog JSON)
+            plus `structuredContent` (the same catalog object).
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [jsonrpc]
+                properties:
+                  jsonrpc: { type: string, const: "2.0" }
+                  id: {}
+                  result: {}
+                  error:
+                    type: object
+                    required: [code, message]
+                    properties:
+                      code:
+                        type: integer
+                        enum: [-32600, -32601, -32602, -32603]
+                      message: { type: string }
+        "202":
+          description: Notification (no id) accepted; no body
+        "403":
+          description: Origin is outside the allowlist
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "413":
+          description: Body exceeds the configured limit
+        "429":
+          description: Rate limited
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
 components:
   schemas:
     Error:

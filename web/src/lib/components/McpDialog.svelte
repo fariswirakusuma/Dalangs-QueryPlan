@@ -106,9 +106,15 @@
 			{:else}
 				<ul>
 					{#each declaredServers as server (server)}
-						<li><code>{server}</code></li>
+						<li>
+							<code>{server}</code>
+							<button type="button" class="connect" onclick={() => void onAllow(server)} disabled={busy}>
+								Connect
+							</button>
+						</li>
 					{/each}
 				</ul>
+				<p class="hint">Connecting still opens the explicit consent dialog naming the origin and allowed tools.</p>
 			{/if}
 		</div>
 
@@ -300,6 +306,27 @@
 	.empty { margin: 0; font-size: 13px; color: var(--text-muted); }
 	ul { margin: 0; padding-left: 1rem; }
 	li { font-size: 13px; }
+	.declared li {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.5rem;
+		margin: 0.15rem 0;
+	}
+	.connect {
+		flex: 0 0 auto;
+		border: 1px solid #0d9488;
+		border-radius: 6px;
+		background: #ecfdf5;
+		padding: 0.2rem 0.55rem;
+		color: #0f766e;
+		font: inherit;
+		font-size: 11px;
+		font-weight: 600;
+		cursor: pointer;
+	}
+	.connect:hover:not(:disabled) { background: #ccfbf1; }
+	.connect:disabled { opacity: 0.5; cursor: not-allowed; }
 	code { font-family: var(--mono); font-size: 12px; overflow-wrap: anywhere; }
 	form { display: grid; gap: 0.35rem; }
 	input,

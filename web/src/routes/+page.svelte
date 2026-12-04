@@ -82,7 +82,12 @@
 		</section>
 	{:else}
 		<div class="action-row">
-			<ExportBundleButton disabled={!session.result} onExport={() => session.exportFiles()} />
+			<ExportBundleButton
+				disabled={!session.result}
+				onExport={() => session.exportFiles()}
+				onExportSchema={() => session.exportSchemaFile()}
+				schemaAvailable={session.catalog.tables.length > 0}
+			/>
 		</div>
 
 		<WorkspaceTabs {tabs} {tab} onSelect={(id) => (tab = id as Tab)} />

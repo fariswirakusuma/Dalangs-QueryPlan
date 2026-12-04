@@ -189,6 +189,84 @@ func TestIndexNameIsValidForQualifiedTable(t *testing.T) {
 	}
 }
 
+func TestProjectDropsNonImprovingCandidates(t *testing.T) {
+	// Selectivity 1 keeps every row, so the scan already satisfies the filter
+	// and an index can only add B-tree descent on top of it.
+	cat := catalog.Catalog{Tables: []catalog.Table{bigTable("orders", 1_000_000, false)}}
+	q := PlanSpec{Table: "orders", FilterColumn: "customer_id", Selectivity: 1}
+
+	res, err := Project(cat, q, nil)
+	if err != nil {
+		t.Fatalf("project: %v", err)
+	}
+	if len(res.Candidates) != 0 {
+		t.Fatalf("non-improving candidates must not exist: %+v", res.Candidates)
+	}
+	if len(res.Recommended) != 0 {
+		t.Fatalf("nothing helps, want no recommendation: %+v", res.Recommended)
+	}
+	if res.DeltaPercent != 0 {
+		t.Fatalf("want delta 0, got %.2f", res.DeltaPercent)
+	}
+	if res.ExportSQL != "" {
+		t.Fatalf("want empty export, got %q", res.ExportSQL)
+	}
+}
+
+func TestProjectCandidatesAllImproveAndExportOnlyThem(t *testing.T) {
+	cat := catalog.Catalog{Tables: []catalog.Table{bigTable("orders", 1_000_000, false)}}
+	q := PlanSpec{Table: "orders", FilterColumn: "customer_id", Selectivity: 0.001}
+
+	res, err := Project(cat, q, nil)
+	if err != nil {
+		t.Fatalf("project: %v", err)
+	}
+	if len(res.Candidates) == 0 {
+		t.Fatal("index helps here, want candidates")
+	}
+	improving := map[string]bool{}
+	for _, c := range res.Candidates {
+		if c.CostReductionPct <= 0 {
+			t.Fatalf("candidate does not lower cost: %+v", c)
+		}
+		improving[c.DDL] = true
+	}
+	if len(res.Recommended) == 0 {
+		t.Fatal("want a recommendation")
+	}
+	for _, line := range strings.Split(strings.TrimSpace(res.ExportSQL), "\n") {
+		if line != "" && !improving[line] {
+			t.Fatalf("export carries a non-improving statement: %q", line)
+		}
+	}
+}
+
+func TestCandidatesVanishOnceWinnerExists(t *testing.T) {
+	cat := catalog.Catalog{Tables: []catalog.Table{bigTable("orders", 1_000_000, false)}}
+	q := PlanSpec{Table: "orders", FilterColumn: "customer_id", Selectivity: 0.001}
+
+	first, err := Project(cat, q, nil)
+	if err != nil || len(first.Recommended) == 0 {
+		t.Fatalf("setup: want a winning index, got %+v (err %v)", first.Recommended, err)
+	}
+	tbl, ok := cat.Table("orders")
+	if !ok {
+		t.Fatal("orders missing")
+	}
+	withIdx := cat.WithTable(tbl.EnsureIndex(first.Recommended[0]))
+
+	res, err := Project(withIdx, q, nil)
+	if err != nil {
+		t.Fatalf("project: %v", err)
+	}
+	if len(res.Candidates) != 0 {
+		t.Fatalf("already-indexed column must not be re-offered: %+v", res.Candidates)
+	}
+	if res.DeltaPercent != 0 {
+		t.Fatalf("want delta 0 once the index exists, got %.2f", res.DeltaPercent)
+	}
+}
+
 func TestColumnarPagesScaleWithReferencedWidth(t *testing.T) {
 	tbl := bigTable("events", 1_000_000, false)
 	full := SeqScan(tbl, 1)

@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { openTab, panel, ready, runPlan } from './support';
+import { expandTableList, openTab, panel, ready, runPlan } from './support';
 
 // End-to-end coverage of the published app: the contracts load and validate,
 // the Wasm module runs in its worker, a plan is projected, a catalog is parsed,
@@ -16,9 +16,16 @@ test('loads the published network and reports the inference mode', async ({ page
 	const configured = await (await page.request.get('http://localhost:9090/healthz')).json().then((b: { upstream?: string }) => b.upstream === 'configured');
 	if (configured) await expect(page.getByText('inference · router')).toBeVisible();
 	else await expect(page.getByText('deterministic · no credential')).toBeVisible();
-	await expect(page.locator('section.panel')).toHaveCount(5);
+	// Named panels, not a total: the workspace owns the primary ones and the
+	// telemetry tab adds more that stay mounted, so a count is brittle.
+	for (const heading of ['Catalog', 'Query', 'Plan cost', 'Agent loop']) {
+		await expect(panel(page, heading)).toBeVisible();
+	}
 
 	const catalog = panel(page, 'Catalog');
+	await expect(catalog.getByText('ecommerce.public.orders')).toBeVisible();
+	// The tree is the primary view; the flat list stays for per-table delete.
+	await expandTableList(catalog);
 	await expect(catalog.getByRole('row', { name: /orders/ })).toContainText('5,000,000');
 });
 
@@ -110,6 +117,7 @@ test('parses DDL into the catalog inside the worker', async ({ page }) => {
 	await page.getByRole('button', { name: 'Parse catalog' }).click();
 
 	const catalog = panel(page, 'Catalog');
+	await expandTableList(catalog);
 	await expect(catalog.getByRole('row', { name: /events/ })).toBeVisible();
 	await expect(catalog).not.toContainText('orders');
 });
@@ -126,7 +134,9 @@ test('refuses the cross-site peer call when consent is denied', async ({ page })
 	const dialog = page.getByRole('alertdialog');
 	await expect(dialog).toBeVisible();
 	await expect(dialog).toContainText('localhost:3031/agent-manifest.json');
-	await expect(dialog).toContainText('sly_data_in');
+	// Destination-scoped sly_data: an undeclared peer matches no allow rule, so
+	// the dialog says deny-by-default instead of listing fields that travel.
+	await expect(dialog).toContainText('deny by default');
 
 	await dialog.getByRole('button', { name: 'Deny' }).click();
 

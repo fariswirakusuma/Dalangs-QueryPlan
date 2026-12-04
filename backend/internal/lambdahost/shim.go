@@ -91,6 +91,13 @@ func (s *host) Handle(ctx context.Context, event *events.LambdaFunctionURLReques
 			return reply(http.StatusMethodNotAllowed, `{"error":"method_not_allowed"}`), nil
 		}
 		path, method = "/api/chat", requested
+	case "/api/mcp":
+		// Fixture-backed and stateless: the path never reaches an upstream, and
+		// the tool arguments cannot choose one.
+		if requested != http.MethodPost && requested != http.MethodOptions {
+			return reply(http.StatusMethodNotAllowed, `{"error":"method_not_allowed"}`), nil
+		}
+		path, method = "/api/mcp", requested
 	default:
 		return reply(http.StatusNotFound, `{"error":"not_found"}`), nil
 	}

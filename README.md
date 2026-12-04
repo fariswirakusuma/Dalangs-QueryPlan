@@ -103,17 +103,27 @@ The MCP bridge is a **metadata-only** JSON-RPC client for a local or remote MCP 
 
 `Apply via MCP (Requires Confirmation)` shows the exact DDL, its classification, and the destination origin, and defaults to `DRY-RUN EXPLAIN`, which calls `explain_plan` with `dry_run: true` and executes nothing. The bridge exposes no write tool: confirming a `write` or `destructive` statement is refused and counted in `destructive_statements_blocked_count`; nothing is dispatched. A call that left the browser and then timed out is reported as `unknown_outcome` and is never retried automatically. OAuth-protected servers fail closed because this build does not acquire MCP credentials. A discovered metadata tool is registered with the agent loop, and every model-initiated call still passes through the same schema check and consent gate; cost reasoning remains grounded in the local site action `run_cost_model`.
 
+**Demo endpoint.** The network declares a built-in server at the relative path `/api/mcp` (`mcp.servers`), which the browser resolves against the same API base it uses for `/api/chat`, so the demo works on Vercel and against the local proxy. `POST /api/mcp` is a stateless JSON-RPC 2.0 endpoint served by the app's proxy on the same origin as `/api/chat`, answering `initialize`, `tools/list`, and `tools/call` for `introspect_catalog` from `backend/internal/proxy/mcp_fixture.json` (presets `warehouse_mesh` and `ecommerce`). It deliberately does not advertise `explain_plan`, because the proxy has no SQL engine and will not fabricate plan data; the browser client still allowlists `explain_plan` for real third-party servers. It forwards nothing upstream, reads no URL or credential from the request or the environment, executes no SQL, and adds no SSRF surface. Discovery and every call still require explicit consent through the same dialog. A real third-party MCP server can still be entered by URL and stays behind that same gate.
+
 ### Safe Migration & Audit Export Bundle
 
-The **Export SQL & Audit Bundle** control builds three files in the browser and downloads them together. There is no server round trip and no credential in any file.
+The **Export SQL & Audit Bundle** control opens a menu; every choice is built in the browser. There is no server round trip and no credential in any file.
+
+| Menu choice | Download |
+| --- | --- |
+| **Bundle (.zip)** (first and recommended) | One `dalangs-sql-audit.zip` holding all three files. `web/src/lib/export/zip.ts` writes a store-only ZIP (method 0, CRC32) with no dependency and no compression, so the archive stays inspectable and one download avoids the browser blocking three sequential downloads. |
+| **Separate files** | `migration_up.sql`, `migration_down.sql`, and `audit_receipt.json` as three individual downloads. |
+| **`migration_up.sql`**, **`migration_down.sql`**, **`audit_receipt.json`** | Any one file on its own. |
+| **`schema.sql`** | DDL regenerated from the active catalog, honouring each database's dialect — explicitly **not** the original imported DDL text. |
 
 | File | Contents |
 | --- | --- |
-| `migration_up.sql` | Accepted `CREATE INDEX` statements (or the candidate's own DDL), in the order the plan recommends |
+| `migration_up.sql` | Accepted `CREATE INDEX` statements (or the candidate's own DDL), in the order the plan recommends. Only candidates that measurably reduce cost are included: Go Wasm drops every `<= 0` reduction, so a 0% candidate can never reach a migration file |
 | `migration_down.sql` | The inverse of `migration_up.sql` (`DROP INDEX`), in reverse order |
 | `audit_receipt.json` | `bundle_version`, `profile`, `generated_at`, `dialect`, `plan_summary`, `plan` (`before_cost`, `after_cost`, `delta_percent`, access paths), accepted and rejected candidates, the two migration filenames, `model` (`mode`, `model`, `router`), `audit_trail`, and `credentials_included: false` |
+| `schema.sql` | `CREATE DATABASE` / `CREATE SCHEMA` / `CREATE TABLE` plus indexes, built in the browser from the active session catalog — the same statistics the Wasm engine costed (`web/src/lib/export/schema.ts`). Declared column types are copied; an undeclared type gets the dialect default (`text`, `TEXT`, `String`), and identifiers are quoted per dialect |
 
-The receipt picks explicit fields only and redacts credential-shaped keys and values, so a key or token cannot be carried out even if a caller passes a larger audit object. There is no key, token, raw `sly_data`, or catalog statistic beyond what `PlanSummary` already publishes.
+The receipt picks explicit fields only and redacts credential-shaped keys and values, so a key or token cannot be carried out even if a caller passes a larger audit object. There is no key, token, raw `sly_data`, or catalog statistic beyond what `PlanSummary` already publishes. `schema.sql` is a semantic reconstruction, not a byte-for-byte copy: the original imported DDL text is not retained in the session.
 
 ## Repository layout
 
@@ -148,11 +158,11 @@ docs/                    engine, conformance, and telemetry notes
 
 | File | Scope | Contents |
 | --- | --- | --- |
-| `web/static/agent-manifest.json` | Public identity, read by browsers and external agents | Network id, front agent, declared limits, local site action, `model_policy`, BYOK storage policy, MCP capability (`consent_required: true`, read-only `introspect_catalog`/`explain_plan`), peer links, published CORS documents |
-| `web/static/dalangs_network.json` | Agent topology and orchestration rules | Resolved Neuro SAN `tools` agent list (`function.description`, instructions, sub-tools), `actions`, schemas, limits, peers, `sly_data` |
+| `web/static/agent-manifest.json` | Public identity, read by browsers and external agents | Network id, front agent, declared limits, local site action, `model_policy`, BYOK storage policy, MCP capability (`consent_required: true`, read-only `introspect_catalog`/`explain_plan`, demo server entry `mcp.servers: ["/api/mcp"]`), peer links, published CORS documents |
+| `web/static/dalangs_network.json` | Agent topology and orchestration rules | Resolved Neuro SAN `tools` agent list (`function.description`, instructions, sub-tools), `actions`, `mcp` (`servers`, `tools`, `mode`), schemas, limits, peers, `sly_data` |
 | `web/static/schemas/batch-request.schema.json` | Input contract for `analyzeBatch` | `databases` (`name`, `dialect` including `duckdb`, `schemas`), `statements`, `default_database`, `default_schema`, `search_path`, `commit`; response defs for `effect_classification` and `discovered_databases` |
 | `web/static/schemas/plan-summary.schema.json` | Compact batch result summary | `statement`, `kind`, `tables`, `plan`, `cost`, `rows`, `bottleneck`, `cross_database`, `recommended_ddl`, `note`, `risk` |
-| `contracts/openapi.yaml` | HTTP surface between the browser and the proxy | `/healthz`, `/api/chat`, SSE framing, status codes |
+| `contracts/openapi.yaml` | HTTP surface between the browser and the proxy | `/healthz`, `/api/chat` (SSE framing), `/api/mcp` (JSON-RPC 2.0 demo server), status codes |
 | `web/static/schemas/local-site-action.schema.json` | Local Site Action envelope | `run_cost_model` request (`id`, `method`, `params`), response, and `meta` fields |
 | `web/static/telemetry.json` | Metric vocabulary for the worker and the runtime | Metric names, units, emitter |
 
@@ -194,6 +204,8 @@ The wasm module is the only place cost math runs. Its request envelope is `{id, 
 
 The **Compute Plan** control uses `compileSql` + `computePlan` for one statement; the **Run Stateful Batch (N statements)** control runs `analyzeBatch` through `web/src/lib/agents/batchClient.ts`, which resolves the published schemas, validates the request, and rejects a sixth summary or a payload over 12 KiB instead of truncating it. [`docs/engine.md`](docs/engine.md) lists the SQL subset that is actually shipped, the join-ordering strategy, and the remaining limits (left-deep DP, no `ORDER BY`/`LIMIT`, what-if only for simple blocks).
 
+**Apply to Catalog** adds a ranked candidate to the local catalog store and recomputes the plan; it is catalog state only and executes nothing on a database. The Go Wasm verifier drops every candidate whose projected cost reduction is `<= 0`, and the table disables the control for any non-positive row it is handed, so a 0.0% candidate cannot be applied. An empty list renders *No further index improves this plan*, meaning no single, composite, or covering index the model evaluated lowers the cost.
+
 ### Profile 0.3 conformance
 
 The runtime follows six stages: **discovery**, **model policy preflight**, **consent**, **local Wasm grounding**, **bounded orchestration**, and **fail-closed / `unknown_outcome` audit**. [`docs/conformance.md`](docs/conformance.md) maps each stage to its code path and maps the implementation to the 3 Tenets and the 7 MVP Interoperability Checks.
@@ -212,7 +224,7 @@ These are one machine's measurements, reproduced from the **WASM & BATCH TELEMET
 - **Model policy.** `inference.model_policy` publishes `tool_calling: true`, `min_context_tokens: 8000`, and a `supported_models` list that includes the literal `*byok*` entry for visitor-selected endpoints. `validateManifest()` rejects a malformed policy at boot, and `preflightModel()` refuses an unlisted router model, a BYOK slot when `*byok*` is absent, or a known context window below the floor before the first model call. The default proxy enforces the same idea server-side: `ALLOWED_MODELS` is an exact list (wildcards are refused at boot), and an unlisted model gets `model_not_allowed` before any upstream request.
 - **BYOK credentials.** The manifest declares `credential_storage: origin_scoped_local_storage` with `wipe: delete_control`. Profiles, including the key, persist in origin-scoped `localStorage` (`web/src/lib/state/inferenceStore.svelte.ts`); the Inference dialog exposes **Clear keys** and **Clear key & profile**. The key is sent only to the visitor's endpoint, excluded from `sly_data`, telemetry, peer requests, and logs, and the default proxy route never receives it.
 - **MCP write gate.** The metadata bridge has no write tool. `Apply via MCP (Requires Confirmation)` shows the exact DDL, classification, and origin, defaults to `DRY-RUN EXPLAIN`, and refuses a confirmed write or destructive statement without dispatching it (`destructive_statements_blocked_count`).
-- **Export bundle.** `migration_up.sql`, `migration_down.sql`, and `audit_receipt.json` are built in the browser; the receipt redacts credential-shaped keys and values and declares `credentials_included: false`.
+- **Export bundle.** `migration_up.sql`, `migration_down.sql`, `audit_receipt.json`, and `schema.sql` are built in the browser; the receipt redacts credential-shaped keys and values and declares `credentials_included: false`. The ZIP writer is dependency-free and store-only.
 - **Outcome reporting.** A peer or MCP call that was dispatched and then timed out is reported as `unknown_outcome` and is not retried automatically.
 - **Image boundary.** `deploy/Dockerfile.backend` copies `backend/cmd/server` plus `backend/internal/proxy`; `deploy/Dockerfile.lambda` copies `backend/cmd/lambda` plus the same proxy. The Wasm engine is absent from both images: an import of `backend/internal/batch`, `backend/internal/cost`, `backend/internal/catalog`, `backend/internal/rpc`, or `backend/internal/sqlparse` from either entrypoint fails the image build.
 

@@ -44,6 +44,9 @@ func New(cfg Config) *fiber.App {
 	client := newUpstream(cfg)
 	app.Get("/healthz", healthz(cfg.UpstreamKey))
 	app.Post("/api/chat", chat(client))
+	// A same-origin demo MCP server. It serves an embedded fixture and has no
+	// upstream of its own, so it adds no SSRF or credential surface.
+	app.Post("/api/mcp", mcp())
 	return app
 }
 

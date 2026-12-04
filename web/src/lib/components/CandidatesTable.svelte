@@ -1,21 +1,52 @@
 <script lang="ts">
 	// The ranked index candidates: what each one would cost and what it buys.
+	// Applying one asks the session to recompute; the confirmation line shows
+	// the recomputed plan's costs, never a projected number invented here.
+	import type { ApplyIndexResult } from '#lib/agents/session.svelte';
 	import type { CatalogIndex } from '#lib/types/catalog';
 	import type { PlanCandidate } from '#lib/types/plan';
 
 	let {
 		candidates,
-		onApplyIndex
+		onApplyIndex,
+		baselineCost = 0,
+		appliedIndexes = []
 	}: {
 		candidates: PlanCandidate[];
-		onApplyIndex?: (index: CatalogIndex) => void;
+		onApplyIndex?: (index: CatalogIndex) => ApplyIndexResult | null | Promise<ApplyIndexResult | null>;
+		baselineCost?: number;
+		appliedIndexes?: string[];
 	} = $props();
 
 	const fmtSize = (kb: number) => (kb >= 1024 ? `${(kb / 1024).toFixed(1)} MB` : `${kb.toFixed(1)} KB`);
+	const fmtCost = (cost: number) => cost.toFixed(0);
+
+	let applying = $state('');
+	let feedback = $state<ApplyIndexResult | null>(null);
+
+	function isApplied(name: string): boolean {
+		return appliedIndexes.includes(name);
+	}
+
+	async function apply(candidate: PlanCandidate): Promise<void> {
+		if (candidate.costReductionPct <= 0 || applying !== '' || isApplied(candidate.index.name)) return;
+		applying = candidate.index.name;
+		feedback = null;
+		try {
+			const result = await onApplyIndex?.(candidate.index);
+			if (result) feedback = result;
+		} finally {
+			applying = '';
+		}
+	}
 </script>
 
-{#if candidates.length}
-	<h3>Ranked index candidates</h3>
+<h3>Ranked index candidates</h3>
+{#if candidates.length === 0}
+	<p class="empty">
+		No further index improves this plan · baseline cost {fmtCost(baselineCost)}
+	</p>
+{:else}
 	<div class="table-scroll">
 		<table class="candidates">
 			<thead>
@@ -34,12 +65,30 @@
 						<td class="num font-mono tabular-nums">{c.costReductionPct.toFixed(1)}%</td>
 						<td class="num font-mono tabular-nums">{fmtSize(c.estimatedSizeKb)}</td>
 						<td class="num font-mono tabular-nums">+{c.writeOverheadPct.toFixed(1)}%</td>
-						<td><button class="apply-btn" onclick={() => onApplyIndex?.(c.index)}>Apply to Catalog</button></td>
+						<td>
+							{#if isApplied(c.index.name)}
+								<span class="badge">Applied</span>
+							{:else}
+								<button
+									class="apply-btn"
+									class:no-gain={c.costReductionPct <= 0}
+									onclick={() => void apply(c)}
+									disabled={c.costReductionPct <= 0 || applying !== ''}
+								>
+									{c.costReductionPct <= 0 ? 'no gain on this query' : 'Apply to Catalog'}
+								</button>
+							{/if}
+						</td>
 					</tr>
 				{/each}
 			</tbody>
 		</table>
 	</div>
+{/if}
+{#if feedback}
+	<p class="feedback" role="status">
+		added {feedback.name} to catalog · cost {fmtCost(feedback.before)} → {fmtCost(feedback.after)}
+	</p>
 {/if}
 
 <style>
@@ -86,17 +135,49 @@
 		max-width: 320px;
 	}
 	.apply-btn {
-		border: 1px solid #0D9488;
+		border: 1px solid #0d9488;
 		border-radius: 6px;
-		background: #ECFDF5;
-		color: #0F766E;
+		background: #ecfdf5;
+		color: #0f766e;
 		padding: 0.25rem 0.5rem;
 		font-size: 11px;
 		font-weight: 600;
 		cursor: pointer;
 		white-space: nowrap;
 	}
-	.apply-btn:hover {
+	.apply-btn:hover:not(:disabled) {
 		background: #ccfbf1;
+	}
+	.apply-btn:disabled {
+		cursor: not-allowed;
+		opacity: 0.65;
+	}
+	.apply-btn.no-gain {
+		border-color: var(--border-crisp);
+		background: var(--bg-subtle);
+		color: var(--text-muted);
+	}
+	.badge {
+		display: inline-block;
+		border: 1px solid #0d9488;
+		border-radius: 999px;
+		background: #ecfdf5;
+		padding: 0.1rem 0.45rem;
+		color: #0f766e;
+		font-size: 10.5px;
+		font-weight: 700;
+		letter-spacing: 0.04em;
+		text-transform: uppercase;
+	}
+	.empty {
+		margin: 0.3rem 0 0;
+		color: var(--text-muted);
+		font-size: 12.5px;
+	}
+	.feedback {
+		margin: 0.4rem 0 0;
+		color: #0f766e;
+		font-family: var(--mono);
+		font-size: 12px;
 	}
 </style>

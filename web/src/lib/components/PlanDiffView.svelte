@@ -2,18 +2,36 @@
 	// The plan result view: cost comparison, both plan trees, ranked candidates,
 	// the lowered spec and the summary. Each block is its own component.
 	import type { RunResult } from '#lib/agents/orchestrator';
+	import type { ApplyIndexResult } from '#lib/agents/session.svelte';
 	import type { CatalogIndex } from '#lib/types/catalog';
+	import type { PlanCandidate } from '#lib/types/plan';
 	import CandidatesTable from './CandidatesTable.svelte';
 	import ExecutionPlanTreeSvg from './ExecutionPlanTreeSvg.svelte';
 	import PlanCostPanel from './PlanCostPanel.svelte';
 
 	let {
 		result,
-		onApplyIndex
+		onApplyIndex,
+		appliedIndexes = [],
+		appliedCandidates = []
 	}: {
 		result: RunResult | null;
-		onApplyIndex?: (index: CatalogIndex) => void;
+		onApplyIndex?: (index: CatalogIndex) => ApplyIndexResult | null | Promise<ApplyIndexResult | null>;
+		appliedIndexes?: string[];
+		appliedCandidates?: PlanCandidate[];
 	} = $props();
+
+	const candidateRows = $derived(
+		result
+			? [
+					...(result.plan.candidates ?? []),
+					...appliedCandidates.filter(
+						(entry) =>
+							!(result.plan.candidates ?? []).some((candidate) => candidate.index.name === entry.index.name)
+					)
+				]
+			: []
+	);
 
 	let copied = $state(false);
 	async function copyDdl() {
@@ -56,9 +74,12 @@
 		</div>
 	{/if}
 
-	{#if result.plan.candidates?.length}
-		<CandidatesTable candidates={result.plan.candidates} {onApplyIndex} />
-	{/if}
+	<CandidatesTable
+		candidates={candidateRows}
+		{onApplyIndex}
+		baselineCost={result.plan.before.total}
+		{appliedIndexes}
+	/>
 
 	<h3>Lowered plan spec</h3>
 	<pre>{JSON.stringify(result.plan.spec, null, 2)}</pre>

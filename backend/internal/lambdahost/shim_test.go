@@ -113,6 +113,38 @@ func TestPlatformHeadersAreDropped(t *testing.T) {
 	}
 }
 
+// The proxy's /api/mcp is fixture-backed and must reach the browser through the
+// Function URL too: a missing entry here would 404 a route the proxy serves.
+func TestMCPReachesFixtureThroughShim(t *testing.T) {
+	s := newTestShim(t, "http://127.0.0.1:1/v1/chat/completions")
+	resp, err := s.Handle(context.Background(), urlEvent(http.MethodPost, "/api/mcp", map[string]string{
+		"origin":       testOrigin,
+		"content-type": "application/json",
+	}, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"introspect_catalog"}}`))
+	if err != nil {
+		t.Fatalf("handle: %v", err)
+	}
+	status, headers, body := readResponse(t, resp)
+	if status != http.StatusOK {
+		t.Fatalf("status %d body %q", status, body)
+	}
+	if headers["Access-Control-Allow-Origin"] != testOrigin {
+		t.Fatalf("allow-origin %q", headers["Access-Control-Allow-Origin"])
+	}
+	if !strings.Contains(body, "oltp_pg") {
+		t.Fatalf("catalog was not served: %q", body)
+	}
+
+	// The shim still allowlists the method as well as the path.
+	resp, err = s.Handle(context.Background(), urlEvent(http.MethodGet, "/api/mcp", map[string]string{"origin": testOrigin}, ""))
+	if err != nil {
+		t.Fatalf("handle: %v", err)
+	}
+	if status, _, _ := readResponse(t, resp); status != http.StatusMethodNotAllowed {
+		t.Fatalf("GET status %d, want 405", status)
+	}
+}
+
 func TestPreflightFromAllowedOrigin(t *testing.T) {
 	s := newTestShim(t, "http://127.0.0.1:1/v1/chat/completions")
 	resp, err := s.Handle(context.Background(), urlEvent(http.MethodOptions, "/api/chat", map[string]string{

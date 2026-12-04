@@ -253,6 +253,32 @@ The response also carries `statements` (per-slot `index`, `kind`,
 `cross_database_joins`, `discovered_databases` (optional),
 `limits`, `committed`, and — only when committed — `catalog`.
 
+## Export bundle
+
+The export menu is built in the browser from the computed plan and the active
+session catalog — the same statistics the Wasm engine costed. There is no
+server round trip and no credential read.
+
+| Choice | Output |
+| --- | --- |
+| `Bundle (.zip)` (first and recommended) | One archive holding the migration pair and the receipt. `web/src/lib/export/zip.ts` writes a store-only ZIP (method 0, CRC32) with no dependency and no compression, so the files stay inspectable and the writer stays small. One download avoids the browser blocking three sequential downloads. |
+| `Separate files` | `migration_up.sql`, `migration_down.sql`, and `audit_receipt.json` as three individual downloads, for a caller that wants the old behaviour. |
+| `migration_up.sql` / `migration_down.sql` / `audit_receipt.json` | Any one of those three files on its own. |
+| `schema.sql` | DDL rebuilt in the browser from the active catalog (`web/src/lib/export/schema.ts`), not the original imported DDL text. It emits `CREATE DATABASE` / `CREATE SCHEMA` / `CREATE TABLE` and the table's indexes, honours each database's declared dialect for identifier quoting and default column types (`text`, `TEXT`, `String`), and copies a declared column type verbatim. |
+
+`migration_up.sql` contains only accepted candidates that measurably reduce the
+plan cost. The Go Wasm verifier drops every candidate with a reduction `<= 0`
+before the result leaves the module, so a 0% candidate can never reach a
+migration file. `migration_down.sql` reverses that list with dialect-aware
+`DROP INDEX` forms.
+
+The receipt is the same `audit_receipt.json` documented in
+[`conformance.md`](conformance.md#safe-migration--audit-export-bundle):
+`bundle_version`, `profile`, `generated_at`, `dialect`, `plan_summary`, the
+before/after plan costs, accepted and rejected candidates, the migration
+filenames, the model/router metadata, the redacted `audit_trail`, and
+`credentials_included: false`.
+
 ## Planner coverage
 
 Verified against `backend/internal/sqlparse`, `backend/internal/planner`, and

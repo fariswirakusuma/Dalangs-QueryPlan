@@ -18,6 +18,7 @@ import type { DiscoveredDatabase } from '#lib/types/plan';
 		presetName,
 		busy,
 		discoveredDatabases = undefined,
+		federated = undefined,
 		onMountDatabases = undefined,
 		onSelectPreset,
 		onParse,
@@ -31,6 +32,8 @@ import type { DiscoveredDatabase } from '#lib/types/plan';
 		presetName: string;
 		busy: boolean;
 		discoveredDatabases?: DiscoveredDatabase[];
+		/** A 3-level catalog from MCP introspection; wins over the preset shape. */
+		federated?: BatchDatabase[];
 		onMountDatabases?: (names: string[]) => void;
 		onSelectPreset: (name: string) => void;
 		onParse: (format: 'sql' | 'csv', content: string) => Promise<string | null>;
@@ -40,10 +43,12 @@ import type { DiscoveredDatabase } from '#lib/types/plan';
 		onDeleteIndex: (table: string, name: string) => void;
 	} = $props();
 
-	// The active published preset may carry the full federation metadata; the
-	// session catalog itself stays the flat shape the engine reads.
+	// A federated catalog adopted from MCP wins; otherwise the active published
+	// preset may carry the full federation metadata. The session catalog itself
+	// stays the flat shape the engine reads.
 	const activeDatabases = $derived(
-		(presets.find((preset) => preset.name === presetName) as FederatedPreset | undefined)?.databases
+		federated ??
+			(presets.find((preset) => preset.name === presetName) as FederatedPreset | undefined)?.databases
 	);
 
 	let mountOpen = $state(true);

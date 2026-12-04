@@ -9,7 +9,7 @@
 
 import type { AgentManifest, ModelPolicy, NetworkDefinition } from '#lib/types/agent';
 import type { Catalog, CatalogIndex, CatalogTable, Preset } from '#lib/types/catalog';
-import type { BatchResult, BatchDatabase, DiscoveredDatabase, PlanSummary } from '#lib/types/plan';
+import type { BatchResult, BatchDatabase, DiscoveredDatabase, PlanCandidate, PlanSummary } from '#lib/types/plan';
 import { LongTaskMeter, Telemetry } from '#lib/state/telemetryStore';
 import type { MetricDefinition, MetricValue } from '#lib/types/telemetry';
 import { CatalogStore } from '#lib/state/catalogStore.svelte';
@@ -31,10 +31,20 @@ import { flattenCatalog, parseExplainPayload, parseIntrospectPayload } from '#li
 import { classifyStatement, type ApplyRequest } from '#lib/mcp/apply';
 import { SlyCredentialStore } from './slydataGuard';
 import { buildExportBundle, bundleFiles, type ExportFile } from '#lib/export/bundle';
+import { buildSchemaSql } from '#lib/export/schema';
+import type { FederatedPreset } from '#lib/catalog/presets';
+import { resolveDeclaredServer } from '#lib/mcp/endpoint';
 import { validateMcpUrl } from './peerUrl';
 import { validateAgainst, validateContractSet } from './validator';
 
 export type SessionStatus = 'loading' | 'ready' | 'error';
+
+/** What `applyRecommendedIndex` reports: the recomputed plan's own costs. */
+export interface ApplyIndexResult {
+	name: string;
+	before: number;
+	after: number;
+}
 
 /** The locked Profile 0.3 run order, shown in the existing pipeline component. */
 export const LIFECYCLE_STAGES = [
@@ -94,6 +104,10 @@ export class PlaygroundSession {
 	mcpPlan = $state<Record<string, unknown> | null>(null);
 	/** Pending write/destructive confirmation; null when the dialog is closed. */
 	mcpApply = $state<ApplyRequest | null>(null);
+	/** Index candidates already added to the catalog this session. */
+	appliedIndexes = $state<string[]>([]);
+	/** The applied rows, kept so the table can still show their Applied badge. */
+	appliedCandidates = $state<PlanCandidate[]>([]);
 
 	/** Per-agent pipeline state for the progress indicator. */
 	agentStatus = $state<Record<string, 'active' | 'done' | 'failed'>>({});
@@ -334,6 +348,8 @@ export class PlaygroundSession {
 	selectPreset(name: string): void {
 		this.catalogStore.selectPreset(name);
 		this.queries.reset(exampleQuery(this.presetName, this.catalog));
+		this.appliedIndexes = [];
+		this.appliedCandidates = [];
 	}
 
 	/** Adds a table to the active catalog; the preset becomes a custom draft. */
@@ -354,13 +370,29 @@ export class PlaygroundSession {
 	}
 
 	/** Applies a recommended index to the catalog and recomputes the Wasm plan. */
-	async applyRecommendedIndex(index: CatalogIndex): Promise<void> {
+	async applyRecommendedIndex(index: CatalogIndex): Promise<ApplyIndexResult | null> {
+		if (this.running) return null;
 		const table = index.table ?? this.result?.plan.spec.table ?? this.catalogStore.firstTableName();
-		if (!table) return;
+		if (!table) return null;
+		const before = this.result?.plan.before.total;
+		if (before === undefined) return null;
 		if (!this.catalogStore.hasIndex(table, index.name)) {
 			this.catalogStore.addIndex(table, { name: index.name, table, columns: index.columns, unique: index.unique });
 		}
+		const candidate = this.result?.plan.candidates?.find((entry) => entry.index.name === index.name);
+		if (candidate && !this.appliedCandidates.some((entry) => entry.index.name === index.name)) {
+			this.appliedCandidates = [...this.appliedCandidates, candidate];
+		}
 		await this.computePlan();
+		// A failed recompute has no cost to claim; report nothing rather than a fake.
+		// The recomputed baseline is the same query against the catalog that now
+		// holds the applied index, so it is the real "after" of this action.
+		const after = this.result?.plan.before.total;
+		if (after === undefined) return null;
+		if (!this.appliedIndexes.includes(index.name)) {
+			this.appliedIndexes = [...this.appliedIndexes, index.name];
+		}
+		return { name: index.name, before, after };
 	}
 
 	saveQuery(label?: string): void {
@@ -702,7 +734,15 @@ export class PlaygroundSession {
 
 	get declaredMcpServers(): string[] {
 		const mcp = (this.network as unknown as { mcp?: { servers?: string[] } } | null)?.mcp;
-		return Array.isArray(mcp?.servers) ? mcp.servers.filter((s): s is string => typeof s === 'string') : [];
+		const declared = Array.isArray(mcp?.servers)
+			? mcp.servers.filter((s): s is string => typeof s === 'string')
+			: [];
+		const origin = typeof location === 'undefined' ? undefined : location.origin;
+		// `/api/mcp` resolves against the same base as the router; absolute peers
+		// stay untouched. Consent still runs before any contact.
+		return declared.map((server) =>
+			resolveDeclaredServer(server, this.inference.defaultRouterEndpoint, origin)
+		);
 	}
 
 	async approveMcpDiscovery(rawUrl: string, token?: string): Promise<void> {
@@ -943,6 +983,27 @@ export class PlaygroundSession {
 			}
 		});
 		return bundleFiles(bundle);
+	}
+
+	/** DDL of the active catalog, flat or federated, generated client-side. */
+	exportSchemaFile(): ExportFile | null {
+		if (this.catalog.tables.length === 0 && !this.#federatedDatabases()?.length) return null;
+		return {
+			name: 'schema.sql',
+			content: buildSchemaSql({
+				catalog: this.catalog,
+				databases: this.#federatedDatabases(),
+				databaseName: this.presetName || 'dalangs',
+				dialect: 'postgres'
+			})
+		};
+	}
+
+	#federatedDatabases() {
+		const preset = this.catalogStore.presets.find((entry) => entry.name === this.presetName) as
+			| FederatedPreset
+			| undefined;
+		return preset?.databases ?? null;
 	}
 
 	denyMcpDiscovery(rawUrl: string): void {

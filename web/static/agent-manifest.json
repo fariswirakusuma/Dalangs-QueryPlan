@@ -101,6 +101,9 @@
   "mcp": {
     "supported": true,
     "transport": "http_json_rpc",
+    "servers": [
+      "/api/mcp"
+    ],
     "default_mode": "read_only",
     "consent_required": true,
     "tools": [

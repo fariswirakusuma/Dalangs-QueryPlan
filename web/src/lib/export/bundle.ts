@@ -6,6 +6,10 @@
 // carried out even if a caller passes a larger audit object.
 
 import type { PlanResult } from '#lib/types/plan';
+import { quoteIdentifier } from './schema';
+import { zipFiles, type ExportFile } from './zip';
+
+export type { ExportFile };
 
 export interface AcceptedIndex {
 	name: string;
@@ -34,11 +38,6 @@ export interface ExportBundle {
 	'audit_receipt.json': string;
 }
 
-export interface ExportFile {
-	name: string;
-	content: string;
-}
-
 const CREDENTIAL_KEY = /(key|token|secret|password|credential|authorization|bearer)/i;
 const CREDENTIAL_VALUE = /^(sk|pk|ghp|xox[baprs])[-_]|^bearer\s+/i;
 
@@ -52,12 +51,6 @@ function pickString(value: unknown): string | undefined {
 
 function pickNumber(value: unknown): number | undefined {
 	return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
-}
-
-function quote(identifier: string, dialect: string): string {
-	if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(identifier)) return identifier;
-	const escaped = identifier.replaceAll('"', '""');
-	return dialect === 'mysql' || dialect === 'clickhouse' ? `\`${escaped.replaceAll('`', '``')}\`` : `"${escaped}"`;
 }
 
 function fromEvaluated(raw: unknown): AcceptedIndex | null {
@@ -80,12 +73,20 @@ function fromEvaluated(raw: unknown): AcceptedIndex | null {
 /** Accepted candidates from the Wasm verifier, falling back to its recommendation. */
 function acceptedIndexes(input: ExportBundleInput): AcceptedIndex[] {
 	const evaluated = input.projection?.candidates_evaluated ?? [];
-	const accepted = evaluated
-		.filter((candidate) => candidate?.status === 'Accepted')
-		.map(fromEvaluated)
-		.filter((index): index is AcceptedIndex => index !== null);
-	if (accepted.length > 0) return accepted;
+	if (evaluated.length > 0) {
+		return evaluated
+			.filter((candidate) => candidate?.status === 'Accepted')
+			// A 0% index must never reach a migration: it only adds write cost.
+			.filter((candidate) => {
+				const reduction = pickNumber(candidate?.costReductionPct);
+				return reduction === undefined || reduction > 0;
+			})
+			.map(fromEvaluated)
+			.filter((index): index is AcceptedIndex => index !== null);
+	}
 
+	// No verifier detail: the engine only recommends a winner that lowers cost.
+	if ((input.plan?.deltaPercent ?? 0) <= 0) return [];
 	const recommended = input.plan?.recommended ?? [];
 	return recommended.map((index) => ({
 		name: index.name,
@@ -99,20 +100,20 @@ function upStatement(index: AcceptedIndex, dialect: string): string {
 	if (index.ddl && index.ddl.trim() !== '') {
 		return index.ddl.trim().replace(/;+$/, '');
 	}
-	const name = quote(index.name, dialect);
-	const columns = index.columns.map((column) => quote(column, dialect)).join(', ');
-	const table = index.table ? quote(index.table, dialect) : '<table>';
+	const name = quoteIdentifier(index.name, dialect);
+	const columns = index.columns.map((column) => quoteIdentifier(column, dialect)).join(', ');
+	const table = index.table ? quoteIdentifier(index.table, dialect) : '<table>';
 	return `CREATE ${index.unique ? 'UNIQUE ' : ''}INDEX ${name} ON ${table} (${columns})`;
 }
 
 function downStatement(index: AcceptedIndex, dialect: string): string {
-	const name = quote(index.name, dialect);
+	const name = quoteIdentifier(index.name, dialect);
 	if (dialect === 'mysql') {
-		const table = index.table ? quote(index.table, dialect) : '<table>';
+		const table = index.table ? quoteIdentifier(index.table, dialect) : '<table>';
 		return `DROP INDEX ${name} ON ${table}`;
 	}
 	if (dialect === 'clickhouse' && index.table) {
-		return `ALTER TABLE ${quote(index.table, dialect)} DROP INDEX ${name}`;
+		return `ALTER TABLE ${quoteIdentifier(index.table, dialect)} DROP INDEX ${name}`;
 	}
 	return `DROP INDEX IF EXISTS ${name}`;
 }
@@ -246,20 +247,30 @@ export function bundleFiles(bundle: ExportBundle): ExportFile[] {
 	];
 }
 
-/** Three Blob downloads: no zip dependency, no server round trip. */
+/** One Blob download; the object URL is revoked after the click is queued. */
+function saveBlob(blob: Blob, name: string): void {
+	const url = URL.createObjectURL(blob);
+	const link = document.createElement('a');
+	link.href = url;
+	link.download = name;
+	link.rel = 'noopener';
+	document.body.append(link);
+	link.click();
+	link.remove();
+	setTimeout(() => URL.revokeObjectURL(url), 0);
+}
+
+/** Three separate downloads: the original behaviour, kept behind the menu. */
 export function downloadFiles(files: ExportFile[]): void {
 	for (const file of files) {
 		const blob = new Blob([file.content], {
 			type: file.name.endsWith('.json') ? 'application/json' : 'text/plain'
 		});
-		const url = URL.createObjectURL(blob);
-		const link = document.createElement('a');
-		link.href = url;
-		link.download = file.name;
-		link.rel = 'noopener';
-		document.body.append(link);
-		link.click();
-		link.remove();
-		setTimeout(() => URL.revokeObjectURL(url), 0);
+		saveBlob(blob, file.name);
 	}
+}
+
+/** Every file in one store-only zip, so the browser does not block downloads. */
+export function downloadZip(files: ExportFile[], name = 'dalangs-sql-audit.zip'): void {
+	saveBlob(zipFiles(files), name);
 }

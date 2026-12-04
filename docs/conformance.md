@@ -63,21 +63,78 @@ only catalog/statistics and plan metadata, dropping row-shaped keys such as
   `unknown_outcome` and is never retried. A `401`/`403` fails closed with no
   retry, because this build does not acquire OAuth credentials.
 
+### Demo MCP endpoint
+
+`web/static/dalangs_network.json` declares `mcp.servers: ["/api/mcp"]`,
+`mcp.tools: ["introspect_catalog"]`, and `mcp.mode: "read_only"`;
+`agent-manifest.json` publishes the same server path in its `mcp` block. The
+relative path is resolved against the API base the browser already uses for
+`/api/chat`, so it works on Vercel and against the local proxy.
+
+`backend/internal/proxy/mcp.go` serves `POST /api/mcp` behind the same origin
+guard, CORS policy, rate limit, and body limit as `/api/chat`:
+
+- **Stateless JSON-RPC 2.0.** `initialize`, `tools/list`, and `tools/call` for
+  `introspect_catalog` only. A message with no `id` is a notification and gets
+  `202` with no body; every JSON-RPC error is HTTP `200` with an `error`
+  envelope (`-32600`, `-32601`, `-32602`).
+- **Built-in fixture.** `mcp_fixture.json` is embedded in the binary
+  (`warehouse_mesh`, `ecommerce`). The handler serves those bytes; it executes
+  no SQL and does not read `web/static/presets/`.
+- **No `explain_plan`.** The demo server advertises exactly one tool because the
+  proxy has no SQL engine and must not invent plan data. The browser client
+  still allowlists `explain_plan` for real third-party servers.
+- **No upstream, no credentials, no SSRF.** The handler reads no URL from the
+  request or the environment, dials nothing, and never reads, echoes, or logs a
+  credential. It is not an MCP client.
+- **Same consent gate.** Pointing the dialog at the demo endpoint runs the same
+  `mcp_discovery` / `mcp_tool_call` consent flow as a third-party URL.
+
+A real third-party MCP server can still be entered by URL and stays behind the
+same destination-scoped credential store and consent gate.
+
+### `Apply to Catalog`
+
+`Apply to Catalog` on a ranked candidate adds that index to the local catalog
+store and recomputes the plan; it is catalog state only and executes nothing on
+a database. The Go Wasm verifier drops every candidate whose projected cost
+reduction is `<= 0` (`buildCandidates` in `backend/internal/cost/index_ranker.go`),
+so a 0.0% candidate never reaches the UI list. `CandidatesTable.svelte` also
+disables the control for any `costReductionPct <= 0` row it is handed, and an
+empty list renders **No further index improves this plan** with the baseline
+cost. A fresh plan can therefore never offer a change that costs more than it
+saves.
+
 ## Safe Migration & Audit Export Bundle
 
 The **Export SQL & Audit Bundle** control (`web/src/lib/export/bundle.ts`)
-builds three files in the browser from the already-computed Wasm plan and the
-session audit trail; there is no server round trip and no credential read.
+builds every file in the browser from the already-computed Wasm plan, the
+active catalog, and the session audit trail; there is no server round trip and
+no credential read. Its menu offers:
+
+- **Bundle (.zip)**, the first and recommended choice: one archive with the
+  three files. `web/src/lib/export/zip.ts` is a store-only ZIP writer (method 0,
+  CRC32) with no dependency and no compression; one download avoids the browser
+  blocking three sequential downloads.
+- **Separate files**: the three individual downloads.
+- **Each single file**: `migration_up.sql`, `migration_down.sql`, or
+  `audit_receipt.json` on its own.
+- **`schema.sql`**: DDL rebuilt in the browser from the active catalog
+  (`web/src/lib/export/schema.ts`), not the original imported DDL text. It
+  emits `CREATE DATABASE` / `CREATE SCHEMA` / `CREATE TABLE` and indexes,
+  honours each database's declared dialect for identifier quoting and default
+  column types, and copies declared column types verbatim.
 
 | File | Contents |
 | --- | --- |
-| `migration_up.sql` | Accepted `CREATE INDEX` statements (or the candidate's own DDL), in recommendation order |
+| `migration_up.sql` | Accepted `CREATE INDEX` statements (or the candidate's own DDL), in recommendation order. Only candidates that measurably reduce cost: the Go verifier drops every `<= 0` reduction, so a 0% candidate cannot reach the file |
 | `migration_down.sql` | The inverse (`DROP INDEX`), in reverse order, with dialect-aware quoting |
 | `audit_receipt.json` | `bundle_version`, `profile`, `generated_at`, `dialect`, `plan_summary`, `plan` (`before_cost`, `after_cost`, `delta_percent`, access paths), accepted/rejected candidates, migration filenames, `model` (`mode`, `model`, `router`), `audit_trail`, and `credentials_included: false` |
+| `schema.sql` | A semantically equivalent schema: databases, schemas, tables, and indexes reconstructed from catalog statistics, with declared types or a per-dialect default |
 
 `redactSecrets()` removes credential-shaped keys and values from the audit
 trail, so a key or token cannot be carried out even if a caller passes a larger
-object. The three Blobs download without a zip dependency.
+object. No zip library or server is involved in the bundle path.
 
 ## 6-stage runtime lifecycle
 

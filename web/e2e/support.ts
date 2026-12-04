@@ -21,6 +21,18 @@ export async function runPlan(page: Page) {
 	await expect(page.getByRole('button', { name: 'Compute Plan' })).toBeEnabled();
 }
 
+/**
+ * Opens the flat table list inside the catalog panel. The 3-level tree is the
+ * primary view and the flat list starts collapsed, so a row assertion has to
+ * expand it first.
+ */
+export async function expandTableList(catalog: ReturnType<typeof panel>) {
+	const details = catalog.locator('details').filter({ hasText: 'Table list' });
+	if (!(await details.evaluate((el) => (el as HTMLDetailsElement).open))) {
+		await details.locator('summary').click();
+	}
+}
+
 /** Switches the workspace tab without losing the in-memory session state. */
 export async function openTab(page: Page, name: string) {
 	await page.getByRole('tab', { name }).click();
