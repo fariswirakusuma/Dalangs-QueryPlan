@@ -11,6 +11,8 @@ export const panel = (page: Page, heading: string) =>
 export async function ready(page: Page) {
 	await page.goto('/');
 	await expect(page.getByText('network validated')).toBeVisible();
+	// The app opens on Overview; every spec below drives the workbench.
+	await page.getByRole('tab', { name: 'Query & Batch Workbench' }).click();
 	await expect(page.getByRole('button', { name: 'Compute Plan' })).toBeEnabled();
 }
 

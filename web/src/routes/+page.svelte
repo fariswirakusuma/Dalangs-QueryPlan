@@ -17,7 +17,7 @@
 	const session = new PlaygroundSession();
 
 	type Tab = 'overview' | 'optimization' | 'telemetry';
-	let tab = $state<Tab>('optimization');
+	let tab = $state<Tab>('overview');
 	let settingsOpen = $state(false);
 	let mcpOpen = $state(false);
 	let mcpBusy = $state(false);
