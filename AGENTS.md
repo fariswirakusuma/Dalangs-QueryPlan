@@ -60,10 +60,20 @@ Judges evaluate **technical conformance to the Worldwide Agentic Web MVP (Profil
 
 ## 4. Agentic Development Rules & Definition of Done
 
-1. **Direct Work on `main` During Active Dev (Until Tag `v1.0.0`):**
+1. **Mandatory Reading — Every Agent, Every Provider:**
+   - Before planning, answering, or editing anything, the agent **MUST read this `AGENTS.md` in full**, regardless of provider or harness (OpenCode, Claude Code, Codex, Cursor, Gemini CLI, Copilot, or any future tool).
+   - A provider that does not auto-load repository instructions must be given this file explicitly at session start. Starting a task without reading it is out of contract.
+   - If instructions in this file and a provider's default behavior conflict, this file wins unless the user overrides it in the current conversation.
+2. **Subagent-First Delegation (MANDATORY):**
+   - Before doing any work, the main/orchestrating agent **MUST read `.opencode/agents/`**, list the available roles, and route the task to the matching subagent(s).
+   - Every task is split by the file ownership declared in those role files; the main agent coordinates, integrates, and runs the final verification. It must not silently do a subagent's owned work itself.
+   - Always present delegation as an option in the plan, even for a small change: state which role owns it and why. If two roles overlap, split the task by file ownership instead of merging them.
+   - If no role matches, use the closest role and record the reason in the task summary/commit or PR.
+   - Subagents must follow this file too, stay inside their owned paths, and report only what they actually verified.
+3. **Direct Work on `main` During Active Dev (Until Tag `v1.0.0`):**
    - During early development, commits may go to `main` as long as the repository stays free of secrets/credentials and irrelevant build artifacts.
    - Never embed absolute local filesystem paths from a developer machine into published configuration files or agent network definitions.
-2. **Mandatory Verification Before Completing Any Task:**
+4. **Mandatory Verification Before Completing Any Task:**
    - After creating or modifying code, the coding agent must run the verification gate (`./scripts/verify.sh`):
      - `go test ./...` (including cost model tests and conformance validation for `agent-manifest.json` and `dalangs_network.json`).
      - WebAssembly build (`GOOS=js GOARCH=wasm`) with zero errors.
@@ -74,22 +84,24 @@ Judges evaluate **technical conformance to the Worldwide Agentic Web MVP (Profil
      - Inference end-to-end (`VERIFY_E2E=1`, always in CI): with the proxy pointed at
        `scripts/mock_sse.cjs`, a model turn requests `run_cost_model`, the worker runs
        it, and the returned JSON must pass the orchestrator output schema.
-3. **Preserve Contract Consistency:**
+5. **Preserve Contract Consistency:**
    - Do not arbitrarily rename JSON schema fields, `sly_data` rules, or consent dialog behaviors without updating the spec validator and corresponding tests.
 
 ---
 
 ## 5. Development Agent Roles (OpenCode)
 
-The development agent is split into four subagents under `.opencode/agents/`. Each edits only its own area and finishes with `./scripts/verify.sh`.
+The development agent is split into five subagents under `.opencode/agents/`. Before starting any task, the main agent MUST read this directory and delegate by the ownership table below (section 4.2). Each subagent edits only its own area, reads `AGENTS.md`, and finishes with the verification appropriate to its scope.
 
 | Subagent | File | Owns |
 | --- | --- | --- |
-| Frontend | `.opencode/agents/frontend.md` | SvelteKit UI, Web Worker bridge, accessibility |
-| Backend & Infra | `.opencode/agents/backend-infra.md` | `cmd/server`, `deploy/`, CORS and origin allowlist |
-| Low-Level, Wasm & Security | `.opencode/agents/wasm-security.md` | `cmd/wasm`, `internal/`, telemetry, trust boundaries |
-| Documentation | `.opencode/agents/documentation.md` | `web/static/`, `contracts/`, README, diagrams |
-| Telemetry | `.opencode/agents/telemetry.md` | `web/static/telemetry.json`, emission points, telemetry panel |
+| Frontend | `.opencode/agents/frontend.md` | SvelteKit UI, 6-stage MVP 0.3 runtime, Web Worker bridge, peer/consent/runtime tests |
+| Backend & Infra | `.opencode/agents/backend-infra.md` | `cmd/server`, `cmd/lambda`, `internal/proxy`, `internal/middleware`, `deploy/`, CORS and origin allowlist |
+| Low-Level, Wasm & Security | `.opencode/agents/wasm-security.md` | `cmd/wasm`, `internal/{batch,planner,cost,catalog,sqlparse,rpc}`, telemetry emission, trust boundaries |
+| Documentation | `.opencode/agents/documentation.md` | `web/static/` contracts (manifest, network, links, schemas), `contracts/`, README, `docs/`, diagrams |
+| Telemetry | `.opencode/agents/telemetry.md` | `web/static/telemetry.json`, emission points, WASM Telemetry & Audit panel |
+
+If a change spans roles, split it by file ownership and run the roles in parallel; the main agent only integrates and executes the final `./scripts/verify.sh`.
 
 ## 6. Repository Layout
 
@@ -100,13 +112,17 @@ backend/          Go module (go.mod lives here, not at the repo root)
   internal/proxy  Fiber app + CORS/origin guard + SSE passthrough (tested against
                   contracts/openapi.yaml)
   cmd/wasm        JSON-RPC bridge over the cost engine
+  internal/batch   multi-DB session catalog, stateful analyzeBatch, PlanSummary pruning
+  internal/planner query-block DAG, CTE memoisation, DP/beam join ordering
   internal/catalog .sql/.csv parsing, 512 KiB input cap, statistics model
   internal/cost    deterministic plan costs, what-if projection, DDL export
   internal/sqlparse   Lexer -> Scoped AST -> Lowering (SQL text lives only here)
+  internal/rpc     JSON-RPC envelope + wasm metrics (no syscall/js)
   internal/contracts contract checks for web/static/ (runs as `go test`)
 web/              SvelteKit app (Vercel Root Directory)
   src/lib/wasm    module Web Worker + monotonic-id bridge over dalangs_cost.wasm
-  src/lib/agents  pre-execution validation, consent gate, sly_data, agent loop
+  src/lib/agents  pre-execution validation, consent gate, sly_data, agent loop, batch client
+  src/lib/telemetry  contract-backed metric recording + MVP check observations
   src/lib/components  catalog/SQL editor, plan view, telemetry panel, dialogs
   static/         served at the origin root: public contracts, presets, schemas,
                   telemetry.json, peers/dba-policy, dalangs_cost.wasm, wasm_exec.js
