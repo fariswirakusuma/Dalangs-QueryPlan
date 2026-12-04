@@ -20,7 +20,7 @@ function positiveInt(value: unknown): boolean {
 	return typeof value === 'number' && Number.isInteger(value) && value > 0;
 }
 
-const LIMIT_KEYS = ['max_delegation_depth', 'max_agent_invocations', 'max_turns', 'max_remote_calls'] as const;
+const LIMIT_KEYS = ['max_delegation_depth', 'max_agent_invocations', 'max_turns', 'max_remote_calls', 'max_run_ms'] as const;
 
 /**
  * The manifest is the public KTP: identity, capabilities, and the policy claims
@@ -96,7 +96,7 @@ export function validateContractSet(manifest: unknown, network: unknown): string
 	// The local site action the manifest advertises must be the tool the network
 	// actually calls, with the same artifact and transport.
 	const action = doc.execution?.local_site_actions?.find((entry) => entry.name === 'run_cost_model');
-	const tool = def.tools?.find((entry) => entry.name === 'run_cost_model');
+	const tool = def.actions?.find((entry) => entry.name === 'run_cost_model');
 	if (!action || !tool) {
 		problems.push('run_cost_model must be declared by both the manifest actions and the network tools');
 	} else {
@@ -159,10 +159,10 @@ export function validateNetwork(definition: unknown): string[] {
 		if (!isObject(limits) || !positiveInt(limits[field])) problems.push(`limits.${field} must be a positive integer`);
 	}
 
-	if (!Array.isArray(def.agents) || def.agents.length === 0) {
-		return [...problems, 'agents must be a non-empty array'];
+	if (!Array.isArray(def.tools) || def.tools.length === 0) {
+		return [...problems, 'tools must be a non-empty array'];
 	}
-	const agents = def.agents as AgentDefinition[];
+	const agents = def.tools as AgentDefinition[];
 
 	const names = new Set<string>();
 	for (const agent of agents) {
@@ -197,10 +197,10 @@ export function validateNetwork(definition: unknown): string[] {
 	}
 
 	const toolNames = new Set<string>();
-	if (!Array.isArray(def.tools) || def.tools.length === 0) {
-		problems.push('tools must be a non-empty array');
+	if (!Array.isArray(def.actions) || def.actions.length === 0) {
+		problems.push('actions must be a non-empty array');
 	} else {
-		for (const tool of def.tools) {
+		for (const tool of def.actions) {
 			if (typeof tool.name !== 'string' || tool.name === '') {
 				problems.push('a tool has no name');
 				continue;
@@ -231,7 +231,9 @@ export function validateNetwork(definition: unknown): string[] {
 	for (const agent of agents) {
 		if (typeof agent.name !== 'string') continue;
 		for (const tool of agent.tools ?? []) {
-			if (!toolNames.has(tool)) problems.push(`agent ${agent.name} references undeclared tool ${tool}`);
+			if (!toolNames.has(tool) && !names.has(tool)) {
+				problems.push(`agent ${agent.name} references undeclared tool ${tool}`);
+			}
 		}
 		const targets: string[] = [];
 		for (const target of agent.allow_delegation ?? []) {
@@ -357,6 +359,11 @@ export function validatePeerNetwork(
 
 	// Format B: Neuro SAN Portable Data Profile (`tools` array)
 	if (Array.isArray(definition.tools) && definition.tools.length > 0) {
+		const agentNames = new Set(
+			definition.tools
+				.filter((entry): entry is Record<string, unknown> => isObject(entry) && typeof entry.name === 'string')
+				.map((entry) => entry.name as string)
+		);
 		const names = new Set<string>();
 		const edges = new Map<string, string[]>();
 		const graph: PeerGraphAgent[] = [];
@@ -372,7 +379,9 @@ export function validatePeerNetwork(
 			if (!firstName) firstName = entry.name;
 			byName.set(entry.name, entry);
 			const sub = Array.isArray(entry.tools)
-				? entry.tools.filter((t): t is string => typeof t === 'string' && !t.startsWith('http'))
+				? entry.tools.filter(
+						(t): t is string => typeof t === 'string' && !t.startsWith('http') && agentNames.has(t)
+					)
 				: [];
 			edges.set(entry.name, sub);
 			const instructions =
@@ -455,5 +464,5 @@ export function longestChain(from: string, edges: Map<string, string[]>, at = 0)
 
 /** Edges of a validated network, for the pre-flight summary in the UI. */
 export function delegationEdges(definition: NetworkDefinition): Map<string, string[]> {
-	return new Map(definition.agents.map((agent) => [agent.name, agent.allow_delegation ?? []]));
+	return new Map(definition.tools.map((agent) => [agent.name, agent.allow_delegation ?? []]));
 }

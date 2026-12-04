@@ -214,13 +214,45 @@ export class PeerClient {
 		return { outcome: 'refused', source, detail: 'max_remote_calls reached', keySent: false };
 	}
 
+	/**
+	 * Fetches a peer document. A cross-origin redirect is a new destination:
+	 * the visitor is asked before that origin is contacted. Same-origin hops are
+	 * handled by the transport.
+	 */
+	async #fetchWithConsent(url: string): Promise<
+		{ data: unknown } | { result: PeerResult }
+	> {
+		let current = url;
+		for (let hop = 0; hop < 4; hop++) {
+			if (!this.#spendRemoteCall()) return { result: this.#remoteCallsExceeded('peer') };
+			const fetched = await this.#transport.fetchJson(current);
+			if (!('redirect' in fetched)) return fetched;
+			const decision = await this.#consent.request({
+				kind: 'peer_network_load',
+				title: 'Follow the peer redirect?',
+				detail:
+					'The peer redirected to another origin. That origin is a new destination; it is contacted without credentials only if you approve.',
+				target: fetched.redirect,
+				arguments: { from: current, to: fetched.redirect }
+			});
+			if (decision === 'denied') {
+				return {
+					result: { outcome: 'refused', source: 'consent', detail: 'visitor declined the redirect' }
+				};
+			}
+			current = fetched.redirect;
+		}
+		return {
+			result: { outcome: 'refused', source: 'peer', detail: 'too many peer redirects' }
+		};
+	}
+
 	async #loadAndExecutePeer(ref: PeerReference, slyData: Record<string, unknown>): Promise<PeerResult> {
 		const source = 'peer_local_runtime';
-		if (!this.#spendRemoteCall()) return this.#remoteCallsExceeded(source);
 
 		let manifestUrl = ref.manifestUrl;
 		let requested = ref.networkName;
-		const manifestFetch = await this.#transport.fetchJson(manifestUrl);
+		const manifestFetch = await this.#fetchWithConsent(manifestUrl);
 		let manifestData: unknown;
 		if ('result' in manifestFetch) {
 			// `.../agents/<name>` may actually have been a site base. Retry only
@@ -229,8 +261,7 @@ export class PeerClient {
 			if (manifestFetch.result.outcome !== 'unreachable' || !ref.networkName || !ref.fallbackManifestUrl) {
 				return { ...manifestFetch.result, keySent: false };
 			}
-			if (!this.#spendRemoteCall()) return this.#remoteCallsExceeded(source);
-			const fallback = await this.#transport.fetchJson(ref.fallbackManifestUrl);
+			const fallback = await this.#fetchWithConsent(ref.fallbackManifestUrl);
 			if ('result' in fallback) return { ...manifestFetch.result, keySent: false };
 			manifestData = fallback.data;
 			manifestUrl = ref.fallbackManifestUrl;
@@ -286,8 +317,7 @@ export class PeerClient {
 
 		let definition: unknown = manifest;
 		if (definitionUrl !== manifestUrl) {
-			if (!this.#spendRemoteCall()) return this.#remoteCallsExceeded(source);
-			const defFetch = await this.#transport.fetchJson(definitionUrl);
+			const defFetch = await this.#fetchWithConsent(definitionUrl);
 			if ('result' in defFetch) return { ...defFetch.result, keySent: false };
 			definition = defFetch.data;
 		}

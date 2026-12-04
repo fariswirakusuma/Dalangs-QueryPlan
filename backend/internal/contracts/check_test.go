@@ -38,11 +38,11 @@ func TestCheckCatchesBrokenContracts(t *testing.T) {
 	}`)
 	write("web/static/dalangs_network.json", `{
 		"front_agent": "missing_agent",
-		"agents": [
+		"tools": [
 			{"name": "dup"}, {"name": "dup"},
 			{"name": "incomplete"}
 		],
-		"tools": [],
+		"actions": [],
 		"resolution": {"includes": ["../shared.conf"]}
 	}`)
 	write("web/static/presets/bad.json", `{"tables": [
@@ -70,7 +70,7 @@ func TestCheckCatchesBrokenContracts(t *testing.T) {
 		"missing instructions",
 		"missing input_schema",
 		"must stay resolved",
-		"declares no tools",
+		"declares no actions",
 		"no stats",
 		"names a credential",
 		"has no field for it",

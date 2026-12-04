@@ -101,6 +101,8 @@ export interface NetworkLimits {
 	max_agent_invocations: number;
 	max_turns: number;
 	max_remote_calls: number;
+	/** Wall-clock ceiling for one run, in milliseconds. */
+	max_run_ms: number;
 }
 
 export interface SlyFieldDefinition {
@@ -124,8 +126,10 @@ export interface NetworkDefinition {
 	front_agent: string;
 	resolution: { mode: string; includes: string[]; environment_substitution: boolean };
 	limits: NetworkLimits;
-	agents: AgentDefinition[];
-	tools: ToolDefinition[];
+	/** Neuro SAN tool entries: every callable agent is a tool node. */
+	tools: AgentDefinition[];
+	/** Local site actions are a runtime extension, separate from agent nodes. */
+	actions: ToolDefinition[];
 	sly_data: { policy: string; fields: SlyFieldDefinition[] };
 	peers: PeerDefinition[];
 }

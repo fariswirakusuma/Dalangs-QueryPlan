@@ -11,14 +11,17 @@
     "max_delegation_depth": 2,
     "max_agent_invocations": 4,
     "max_turns": 2,
-    "max_remote_calls": 1
+    "max_remote_calls": 1,
+    "max_run_ms": 120000
   },
-  "agents": [
+  "tools": [
     {
       "name": "dba_policy_peer",
       "role": "front_agent",
       "instructions": "Review the shared query_text and plan_summary read-only. Give a concise verdict (keep, add_index, rewrite_join) and one reason.",
-      "tools": [],
+      "tools": [
+        "index_auditor"
+      ],
       "allow_delegation": [
         "index_auditor"
       ],
@@ -51,7 +54,6 @@
       }
     }
   ],
-  "tools": [],
   "sly_data": {
     "policy": "deny_by_default",
     "fields": [
@@ -65,5 +67,6 @@
       }
     ]
   },
-  "peers": []
+  "peers": [],
+  "actions": []
 }

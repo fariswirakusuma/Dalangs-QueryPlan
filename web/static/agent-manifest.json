@@ -10,7 +10,7 @@
     "manifest_url": "/agent-manifest.json",
     "network_definition": "/dalangs_network.json",
     "name": "dalangs_queryplan",
-    "hocon": "/dalangs_network.neuro.json"
+    "hocon": "/dalangs_network.json"
   },
   "execution": {
     "surface": "browser",
@@ -25,7 +25,8 @@
       "max_agent_invocations": 12,
       "max_turns": 8,
       "max_remote_calls": 6,
-      "max_payload_bytes": 524288
+      "max_payload_bytes": 524288,
+      "max_run_ms": 600000
     },
     "local_site_actions": [
       {
@@ -80,8 +81,7 @@
       "/presets/airlines_scale.json",
       "/presets/campus_scale.json",
       "/presets/warehouse_mesh.json",
-      "/schemas/local-site-action.schema.json",
-      "/dalangs_network.neuro.json"
+      "/schemas/local-site-action.schema.json"
     ]
   }
 }

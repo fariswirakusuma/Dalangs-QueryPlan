@@ -72,7 +72,7 @@ export class PlaygroundSession {
 	agentStatus = $state<Record<string, 'active' | 'done' | 'failed'>>({});
 	/** Monotonic start time of the agent that is currently streaming. */
 	agentStartedAt = $state<Record<string, number>>({});
-	agentNames = $derived(this.network?.agents.map((agent) => agent.name) ?? []);
+	agentNames = $derived(this.network?.tools.map((agent) => agent.name) ?? []);
 
 	#bridge?: WasmBridge;
 	#bridgeReady?: Promise<void>;

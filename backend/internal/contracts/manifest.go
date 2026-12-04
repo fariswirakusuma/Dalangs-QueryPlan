@@ -52,7 +52,7 @@ func checkContractSet(staticDir string) []string {
 			"front_agent disagrees: manifest %q vs network %q", doc.Network.FrontAgent, def.FrontAgent))
 	}
 
-	for _, key := range []string{"max_delegation_depth", "max_agent_invocations", "max_turns", "max_remote_calls"} {
+	for _, key := range []string{"max_delegation_depth", "max_agent_invocations", "max_turns", "max_remote_calls", "max_run_ms"} {
 		if doc.Execution.Limits[key] != def.Limits[key] {
 			problems = append(problems, fmt.Sprintf(
 				"limit %s disagrees: manifest %d vs network %d", key, doc.Execution.Limits[key], def.Limits[key]))
@@ -67,7 +67,7 @@ func checkContractSet(staticDir string) []string {
 	}
 	var toolArtifact, toolTransport string
 	found := false
-	for _, tool := range def.Tools {
+	for _, tool := range def.Actions {
 		if tool.Name == "run_cost_model" {
 			toolArtifact, toolTransport, found = tool.Artifact, tool.Transport, true
 		}

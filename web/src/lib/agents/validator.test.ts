@@ -33,19 +33,19 @@ describe('validateNetwork', () => {
 
 	it('rejects duplicate agent names', () => {
 		const def = clone();
-		def.agents.push(structuredClone(def.agents[0]));
+		def.tools.push(structuredClone(def.tools[0]));
 		expect(validateNetwork(def).join()).toContain('declared twice');
 	});
 
 	it('rejects a delegation to an agent outside the network', () => {
 		const def = clone();
-		def.agents[0].allow_delegation = ['nobody'];
+		def.tools[0].allow_delegation = ['nobody'];
 		expect(validateNetwork(def).join()).toContain('undeclared agent nobody');
 	});
 
 	it('rejects a delegation cycle', () => {
 		const def = clone();
-		def.agents[1].allow_delegation = ['query_orchestrator'];
+		def.tools[1].allow_delegation = ['query_orchestrator'];
 		expect(validateNetwork(def).join()).toContain('delegation cycle');
 	});
 
@@ -57,14 +57,14 @@ describe('validateNetwork', () => {
 
 	it('rejects a tool that is not a local site action over the worker', () => {
 		const def = clone();
-		def.tools[0].type = 'remote_http';
+		def.actions[0].type = 'remote_http';
 		expect(validateNetwork(def).join()).toContain('unsupported type');
 	});
 
 	it('rejects a delegation depth above the declared limit', () => {
 		const def = clone();
 		def.limits.max_delegation_depth = 1;
-		def.agents[1].allow_delegation = ['index_projector'];
+		def.tools[1].allow_delegation = ['index_projector'];
 		expect(validateNetwork(def).join()).toContain('max_delegation_depth');
 	});
 

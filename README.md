@@ -124,8 +124,7 @@ scripts/                 build, verification, smoke and end-to-end scripts
 | File | Scope | Contents |
 | --- | --- | --- |
 | `web/static/agent-manifest.json` | Public identity, read by browsers and external agents | Network id, front agent, declared limits, local site action, BYOK storage policy, published documents |
-| `web/static/dalangs_network.json` | Agent topology and orchestration rules | Agent list, tool schemas, limits, peers, `sly_data` policy |
-| `web/static/dalangs_network.neuro.json` | Neuro SAN `tools`-shaped compatibility artifact | `tool.function.description`, instructions, sub-tools, input/output schemas; published as the manifest's `hocon` |
+| `web/static/dalangs_network.json` | Agent topology and orchestration rules | Neuro SAN `tools` agent list (`function.description`, instructions, sub-tools), `actions`, schemas, limits, peers, `sly_data` |
 | `contracts/openapi.yaml` | HTTP surface between the browser and the proxy | `/healthz`, `/api/chat`, SSE framing, status codes |
 | `web/static/telemetry.json` | Metric vocabulary for the worker and the runtime | Metric names, units, emitter |
 
@@ -136,7 +135,7 @@ The files are validated as one set. `validateContractSet()` in `web/src/lib/agen
 | Layer | Path | Behaviour |
 | --- | --- | --- |
 | Wasm bridge | `web/src/lib/wasm/` | Module worker runs `dalangs_cost.wasm`. Each request carries a monotonic id; responses older than the latest id are dropped. `ready()` resolves after `dalangsCall` exists, so the first call excludes module boot time. |
-| Agent runtime | `web/src/lib/agent/` | Contract validation, JSON Schema checks on inputs and outputs, bounded loop (`max_turns`, `max_agent_invocations`, `max_delegation_depth`, `max_remote_calls`), `AbortController` cancellation, `sly_data` filtering, and `unknown_outcome` reporting for dispatched calls that time out. |
+| Agent runtime | `web/src/lib/agents/` | Contract validation, JSON Schema checks on inputs and outputs, bounded loop (`max_turns`, `max_agent_invocations`, `max_delegation_depth`, `max_remote_calls`, network-scoped `max_run_ms`), `AbortController` cancellation, `sly_data` filtering, redirect consent, and `unknown_outcome` reporting for dispatched calls that time out. |
 | UI | `web/src/routes/`, `web/src/lib/components/` | Catalog and SQL editor, before/after plan comparison, agent trace, consent dialog showing target and arguments, telemetry panel rendered from `web/static/telemetry.json`. |
 
 `query_orchestrator` is the front agent. Delegation to `plan_detector` and `index_projector` is declared per agent in the network definition, and every tool call passes through the runtime for schema validation before execution.
@@ -148,7 +147,7 @@ BYOK ships provider presets for **OpenRouter** (the default), **OpenAI**, **Groq
 ## Security properties
 
 - **Origin allowlist.** The proxy rejects unlisted origins with `403` before rate limiting or any upstream call. Wildcards are rejected at boot.
-- **Consent.** MCP discovery, every MCP tool call, cross-origin peer loading, and write actions each require an explicit decision. The dialog displays the target origin, tool, and arguments.
+- **Consent.** MCP discovery, every MCP tool call, cross-origin peer loading, a peer redirect to another origin, and write actions each require an explicit decision. The dialog displays the target origin, tool, and arguments.
 - **`sly_data`.** Private context is deny-by-default at the peer boundary. `web/src/lib/agent/slydata.ts` rejects undeclared fields and credential-shaped names or values.
 - **BYOK credentials.** A visitor key is held in tab memory, sent only to the visitor's endpoint, excluded from `sly_data`, telemetry, and storage, and cleared on unload. The default proxy route never receives it.
 - **Outcome reporting.** A peer call that was dispatched and then timed out is reported as `unknown_outcome` and is not retried automatically.
@@ -209,7 +208,6 @@ sam deploy --guided --region ap-southeast-3   # AllowedOrigins=..., UpstreamKey=
 
 # 3. Static contracts are readable cross-origin: web/vercel.json sends
 #    Access-Control-Allow-Origin: * for /agent-manifest.json, /dalangs_network.json,
-#    /dalangs_network.neuro.json,
 #    /links.json, /telemetry.json, /presets/:file, /peers/:path* and /schemas/:file.
 #    go test ./internal/contracts fails when a published document has no such rule.
 

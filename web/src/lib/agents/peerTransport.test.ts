@@ -12,7 +12,7 @@ class Sink implements MetricsSink {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('PeerTransport redirects', () => {
-	it('fails closed instead of silently following a cross-origin redirect', async () => {
+	it('returns a cross-origin redirect for the consent gate instead of following it', async () => {
 		vi.stubGlobal(
 			'fetch',
 			vi.fn(async () => new Response(null, { status: 302, headers: { Location: 'https://evil.test/mcp' } }))
@@ -20,10 +20,26 @@ describe('PeerTransport redirects', () => {
 		const metrics = new Sink();
 		const transport = new PeerTransport({ metrics });
 		const result = await transport.fetchJson('https://peer.test/agent-manifest.json');
-		expect('result' in result).toBe(true);
-		if ('result' in result) {
-			expect(result.result.outcome).toBe('refused');
-			expect(result.result.detail).toContain('redirected');
-		}
+		expect('redirect' in result).toBe(true);
+		if ('redirect' in result) expect(result.redirect).toBe('https://evil.test/mcp');
+	});
+
+	it('follows a same-origin redirect without another consent', async () => {
+		let calls = 0;
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async () => {
+				calls++;
+				if (calls === 1) return new Response(null, { status: 302, headers: { Location: '/network.json' } });
+				return new Response(JSON.stringify({ ok: true }), {
+					status: 200,
+					headers: { 'Content-Type': 'application/json' }
+				});
+			})
+		);
+		const transport = new PeerTransport({ metrics: new Sink() });
+		const result = await transport.fetchJson('https://peer.test/agent-manifest.json');
+		expect('data' in result).toBe(true);
+		if ('data' in result) expect(result.data).toEqual({ ok: true });
 	});
 });

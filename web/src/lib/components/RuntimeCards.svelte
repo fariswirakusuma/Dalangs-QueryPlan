@@ -65,7 +65,7 @@
 	<Panel as="article" title="Agent graph">
 		<AgentPipeline agents={session.agentNames} status={session.agentStatus} />
 		<ul class="agents">
-			{#each session.network?.agents ?? [] as agent (agent.name)}
+			{#each session.network?.tools ?? [] as agent (agent.name)}
 				<li>
 					<span class="agent-name">{agent.name}</span>
 					<span class="agent-desc">{agentCopy[agent.name] ?? agent.role}</span>

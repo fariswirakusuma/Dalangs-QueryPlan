@@ -16,7 +16,7 @@ func checkNetwork(staticDir string) []string {
 
 	seen := map[string]bool{}
 	frontDeclared := false
-	for _, a := range n.Agents {
+	for _, a := range n.Tools {
 		if seen[a.Name] {
 			problems = append(problems, fmt.Sprintf("dalangs_network.json duplicate agent %q", a.Name))
 		}
@@ -47,8 +47,8 @@ func checkNetwork(staticDir string) []string {
 	if len(n.Resolution.Includes) > 0 {
 		problems = append(problems, "dalangs_network.json must stay resolved (no includes)")
 	}
-	if len(n.Tools) == 0 {
-		problems = append(problems, "dalangs_network.json declares no tools")
+	if len(n.Actions) == 0 {
+		problems = append(problems, "dalangs_network.json declares no actions")
 	}
 	if n.SlyData.Policy != "deny_by_default" {
 		problems = append(problems, "dalangs_network.json sly_data policy must be deny_by_default")

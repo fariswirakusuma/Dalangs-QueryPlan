@@ -64,12 +64,12 @@ type agent struct {
 
 type network struct {
 	FrontAgent string  `json:"front_agent"`
-	Agents     []agent `json:"agents"`
-	Tools      []struct {
+	Tools      []agent `json:"tools"`
+	Actions    []struct {
 		Name      string `json:"name"`
 		Artifact  string `json:"artifact"`
 		Transport string `json:"transport"`
-	} `json:"tools"`
+	} `json:"actions"`
 	Limits map[string]int `json:"limits"`
 	Peers  []struct {
 		ID string `json:"id"`

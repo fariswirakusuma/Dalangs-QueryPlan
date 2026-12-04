@@ -243,7 +243,7 @@ export class AgentRuntime {
 		this.#consent = options.consent;
 		this.#inference = options.inference ?? null;
 		this.#agentInference = options.agentInference ?? {};
-		this.#maxRunMs = options.maxRunMs ?? 600_000;
+		this.#maxRunMs = options.maxRunMs ?? options.network.limits.max_run_ms ?? 600_000;
 		this.#mcpTools = options.mcpTools ?? [];
 		this.#callMcp = options.callMcp;
 		this.#onProgress = options.onProgress;
@@ -405,7 +405,7 @@ export class AgentRuntime {
 		if (typeof mem?.usedJSHeapSize === 'number') this.#metrics.record('js_heap_used_bytes', mem.usedJSHeapSize);
 	}
 
-	async #runAgent(ctx: RunContext, agent: NetworkDefinition['agents'][number], content: string): Promise<unknown> {
+	async #runAgent(ctx: RunContext, agent: NetworkDefinition['tools'][number], content: string): Promise<unknown> {
 		const limits = this.#network.limits;
 		if (ctx.invocations >= limits.max_agent_invocations) {
 			throw new Error(`max_agent_invocations (${limits.max_agent_invocations}) reached`);
@@ -491,7 +491,7 @@ export class AgentRuntime {
 		}
 	}
 
-	async #deterministicAgent(ctx: RunContext, agent: NetworkDefinition['agents'][number]): Promise<unknown> {
+	async #deterministicAgent(ctx: RunContext, agent: NetworkDefinition['tools'][number]): Promise<unknown> {
 		switch (agent.name) {
 			case 'query_orchestrator': {
 				const plan = await this.#costModel(ctx, {
@@ -524,7 +524,7 @@ export class AgentRuntime {
 
 	async #inferenceAgent(
 		ctx: RunContext,
-		agent: NetworkDefinition['agents'][number],
+		agent: NetworkDefinition['tools'][number],
 		content: string,
 		slot: InferenceConfig
 	): Promise<unknown> {
@@ -617,7 +617,7 @@ export class AgentRuntime {
 
 	async #executeTool(
 		ctx: RunContext,
-		agent: NetworkDefinition['agents'][number],
+		agent: NetworkDefinition['tools'][number],
 		call: ToolCall
 	): Promise<unknown> {
 		const args = parseArguments(call.function.arguments);
@@ -697,7 +697,7 @@ export class AgentRuntime {
 
 	/** One validated local site action: the only place the Wasm module is called. */
 	async #costModel(ctx: RunContext, params: unknown): Promise<PlanResult> {
-		const tool = this.#network.tools.find((candidate) => candidate.name === 'run_cost_model');
+		const tool = this.#network.actions.find((candidate) => candidate.name === 'run_cost_model');
 		if (!tool) throw new Error('network declares no run_cost_model tool');
 
 		// The catalog and the query are host state: a model may propose index
@@ -832,10 +832,10 @@ export class AgentRuntime {
 		};
 	}
 
-	#chatTools(agent: NetworkDefinition['agents'][number]): ChatTool[] {
+	#chatTools(agent: NetworkDefinition['tools'][number]): ChatTool[] {
 		const tools: ChatTool[] = [];
 		for (const name of agent.tools) {
-			const tool = this.#network.tools.find((candidate) => candidate.name === name);
+			const tool = this.#network.actions.find((candidate) => candidate.name === name);
 			if (!tool) continue;
 			tools.push({
 				type: 'function',
@@ -889,14 +889,14 @@ export class AgentRuntime {
 	}
 
 
-	#agent(name: string): NetworkDefinition['agents'][number] {
-		const agent = this.#network.agents.find((candidate) => candidate.name === name);
+	#agent(name: string): NetworkDefinition['tools'][number] {
+		const agent = this.#network.tools.find((candidate) => candidate.name === name);
 		if (!agent) throw new Error(`network declares no agent named ${name}`);
 		return agent;
 	}
 }
 
-function systemPrompt(agent: NetworkDefinition['agents'][number]): string {
+function systemPrompt(agent: NetworkDefinition['tools'][number]): string {
 	return [
 		agent.instructions,
 		'Respond with a single JSON object and nothing else. It must validate against this JSON Schema:',

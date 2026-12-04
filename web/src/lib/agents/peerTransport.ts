@@ -28,42 +28,68 @@ export class PeerTransport {
 	}
 
 	/** GET a peer document without credentials. */
-	async fetchJson(url: string): Promise<{ data: unknown } | { result: PeerResult }> {
+	async fetchJson(
+		url: string
+	): Promise<{ data: unknown } | { result: PeerResult } | { redirect: string }> {
 		const controller = new AbortController();
 		const timer = setTimeout(() => controller.abort(), this.#timeoutMs);
 		try {
-			const response = await fetch(url, {
-				method: 'GET',
-				headers: { Accept: 'application/json' },
-				credentials: 'omit',
-				// A redirect to another origin is a new destination. Never follow
-				// it silently: fail closed and ask the visitor to enter the final
-				// URL so the consent dialog names the real origin.
-				redirect: 'manual',
-				signal: controller.signal
-			});
-			if (response.type === 'opaqueredirect' || (response.status >= 300 && response.status < 400)) {
-				this.#metrics.record('operation_outcome_status', 'refused');
-				return {
-					result: {
-						outcome: 'refused',
-						source: 'peer',
-						detail: 'the peer redirected; enter the final network URL so the new origin can be consented to'
+			let current = url;
+			for (let hop = 0; hop < 4; hop++) {
+				const response = await fetch(current, {
+					method: 'GET',
+					headers: { Accept: 'application/json' },
+					credentials: 'omit',
+					// A redirect to another origin is a new destination. Same-origin
+					// redirects are followed here; a cross-origin target is returned
+					// to PeerClient, which asks consent before any contact.
+					redirect: 'manual',
+					signal: controller.signal
+				});
+				if (response.type === 'opaqueredirect') {
+					this.#metrics.record('operation_outcome_status', 'refused');
+					return {
+						result: {
+							outcome: 'refused',
+							source: 'peer',
+							detail: 'the peer redirected to an unknown origin; enter the final URL to consent'
+						}
+					};
+				}
+				if (response.status >= 300 && response.status < 400) {
+					const location = response.headers.get('location');
+					if (!location) {
+						this.#metrics.record('operation_outcome_status', 'refused');
+						return {
+							result: {
+								outcome: 'refused',
+								source: 'peer',
+								detail: 'the peer redirected without a destination; enter the final URL to consent'
+							}
+						};
 					}
-				};
+					const next = new URL(location, current).toString();
+					if (new URL(next).origin !== new URL(current).origin) return { redirect: next };
+					current = next;
+					continue;
+				}
+				if (!response.ok) {
+					this.#metrics.record('operation_outcome_status', 'failed');
+					return {
+						result: {
+							outcome: 'unreachable',
+							source: 'peer',
+							detail: `peer replied ${response.status} for ${current}`
+						}
+					};
+				}
+				const data = await response.json();
+				return { data };
 			}
-			if (!response.ok) {
-				this.#metrics.record('operation_outcome_status', 'failed');
-				return {
-					result: {
-						outcome: 'unreachable',
-						source: 'peer',
-						detail: `peer replied ${response.status} for ${url}`
-					}
-				};
-			}
-			const data = await response.json();
-			return { data };
+			this.#metrics.record('operation_outcome_status', 'refused');
+			return {
+				result: { outcome: 'refused', source: 'peer', detail: 'too many same-origin redirects' }
+			};
 		} catch (error) {
 			if (controller.signal.aborted || isAbort(error)) {
 				this.#metrics.record('operation_outcome_status', 'unknown_outcome');
