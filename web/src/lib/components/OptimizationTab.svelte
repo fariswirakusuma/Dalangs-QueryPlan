@@ -21,10 +21,15 @@
 			presetName={session.presetName}
 			busy={session.running}
 			discoveredDatabases={session.discoveredDatabases}
+			databases={session.catalogDatabases}
 			federated={session.mcpCatalog ?? undefined}
+			onMountDatabases={(names) => session.mountDatabases(names)}
 			onSelectPreset={(name) => session.selectPreset(name)}
 			onParse={(format, content) => session.parseCatalog(format, content)}
-			onAddTable={(table) => session.addTable(table)}
+			onImport={(files, mode) => session.importCatalog(files, mode).then((result) => result.error)}
+			onAttachDatabase={(name, dialect) => session.attachDatabase(name, dialect)}
+			onAddSchema={(database, name) => session.addSchema(database, name)}
+			onAddTable={(table, target) => session.addTable(table, target)}
 			onDeleteTable={(name) => session.deleteTable(name)}
 			onAddIndex={(table, index) => session.addIndex(table, index)}
 			onDeleteIndex={(table, name) => session.deleteIndex(table, name)}

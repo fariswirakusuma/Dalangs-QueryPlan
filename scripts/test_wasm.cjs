@@ -160,6 +160,31 @@ async function main() {
       /DROP TABLE/.test(dropSummary?.plan || ""),
     JSON.stringify(duckBatch.result?.statements?.[1] || {}));
 
+  // ATTACH credentials are stripped at the parser boundary: the secret must not
+  // appear in the reply at all, and the mounted database stays usable.
+  const attachBatch = call({
+    id: "batch-attach",
+    method: "analyzeBatch",
+    params: {
+      databases: [{ name: "shop", dialect: "postgres", schemas: [{ name: "public", tables: [] }] }],
+      statements: [
+        { sql: "ATTACH 'postgres://appuser:s3cr3t-pass@db.internal:5432/app?password=s3cr3t-pass&ssl=true' AS app (TYPE postgres)" },
+        { sql: "USE app" },
+        { sql: "CREATE TABLE main.events (id INTEGER)" },
+        { sql: "SELECT id FROM app.main.events" },
+      ],
+    },
+  });
+  const attachJSON = JSON.stringify(attachBatch);
+  check("analyzeBatch strips ATTACH credentials and still mounts the database",
+    attachBatch.error === undefined &&
+      (attachBatch.result?.statements || []).every((s) => s.error === undefined) &&
+      attachBatch.result?.statements?.[2]?.affected_objects?.[0] === "table app.main.events" &&
+      attachBatch.result?.statements?.[3]?.effect_classification === "read" &&
+      !/appuser|s3cr3t-pass|password=/.test(attachJSON) &&
+      attachJSON.includes("postgres://db.internal:5432/app?ssl=true"),
+    JSON.stringify(attachBatch.result?.statements || attachBatch.error));
+
   const tooMany = call({
     id: "batch-limit",
     method: "analyzeBatch",

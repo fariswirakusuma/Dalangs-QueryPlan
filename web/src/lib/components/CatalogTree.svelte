@@ -1,12 +1,15 @@
 <script lang="ts">
-	// Three-level catalog tree: Database [dialect] -> Schema -> Table. The labels
-	// are qualified `db.schema.table` and the selection is echoed as a breadcrumb.
-	import type { Catalog } from '#lib/types/catalog';
+	// The single table list: Database [dialect] -> Schema -> Table, collapsible,
+	// with qualified `db.schema.table` labels, per-table delete, and an add-table
+	// form that targets the active `db.schema`.
+	import type { Catalog, CatalogTable } from '#lib/types/catalog';
 	import type { BatchDatabase } from '#lib/types/plan';
 	import {
 		buildCatalogTree,
 		findTable,
-		type CatalogTableNode
+		qualified,
+		type CatalogTableNode,
+		type CatalogTarget
 	} from '#lib/catalog/tree';
 
 	let {
@@ -14,17 +17,26 @@
 		databases = undefined,
 		fallbackDatabase = 'catalog',
 		dialect = 'postgres',
-		onSelect = () => {}
+		activeDatabase = undefined,
+		activeSchema = undefined,
+		onSelect = () => {},
+		onTarget = () => {},
+		onDeleteTable = undefined,
+		onAddTable = undefined
 	}: {
 		catalog: Catalog;
 		databases?: BatchDatabase[];
 		fallbackDatabase?: string;
 		dialect?: string;
+		activeDatabase?: string;
+		activeSchema?: string;
 		onSelect?: (table: CatalogTableNode) => void;
+		onTarget?: (database: string, schema: string) => void;
+		onDeleteTable?: (name: string) => void;
+		onAddTable?: (target: CatalogTarget, table: CatalogTable) => void;
 	} = $props();
 
 	const tree = $derived(buildCatalogTree(catalog.tables ?? [], databases, fallbackDatabase, dialect));
-	const schemaCount = $derived(tree.reduce((total, db) => total + db.schemas.length, 0));
 	const tableCount = $derived(
 		tree.reduce(
 			(total, db) => total + db.schemas.reduce((sum, schema) => sum + schema.tables.length, 0),
@@ -35,16 +47,13 @@
 	let selectedLabel = $state<string | null>(null);
 	const selected = $derived(findTable(tree, selectedLabel));
 
-	// The first database and its first schema start open; everything else is a
-	// click away, so a 67-table preset does not flood the panel.
+	// One database auto-opens so a single-DB preset never hides its tables.
 	let open = $state<Record<string, boolean>>({});
 	const defaults = $derived.by(() => {
 		const keys = new Set<string>();
-		const first = tree[0];
-		if (first) {
-			keys.add(`db:${first.label}`);
-			const schema = first.schemas[0];
-			if (schema) keys.add(`schema:${schema.label}`);
+		if (tree.length === 1) {
+			keys.add(`db:${tree[0].label}`);
+			for (const schema of tree[0].schemas) keys.add(`schema:${schema.label}`);
 		}
 		return keys;
 	});
@@ -57,29 +66,80 @@
 		open = { ...open, [key]: !isOpen(key) };
 	}
 
+	function isActive(database: string, schema?: string): boolean {
+		if (database !== activeDatabase) return false;
+		return schema === undefined || schema === activeSchema;
+	}
+
+	function selectDatabase(database: string, firstSchema?: string): void {
+		const key = `db:${database}`;
+		const opening = !isOpen(key);
+		toggle(key);
+		if (opening && firstSchema) onTarget(database, firstSchema);
+	}
+
+	function selectSchema(database: string, schema: string): void {
+		toggle(`schema:${qualified(database, schema)}`);
+		onTarget(database, schema);
+	}
+
 	function select(node: CatalogTableNode): void {
 		selectedLabel = node.label;
 		onSelect(node);
 	}
+
+	// Add table form, scoped to the active db.schema.
+	let adding = $state(false);
+	let name = $state('');
+	let rows = $state(10000);
+	let columns = $state('id, created_at');
+	let indexColumns = $state('');
+	let formError = $state('');
+
+	function submitTable(event: SubmitEvent): void {
+		event.preventDefault();
+		formError = '';
+		if (!activeDatabase || !activeSchema) {
+			formError = 'select a database and schema first';
+			return;
+		}
+		if (!onAddTable) return;
+		const table = name.trim();
+		const cols = columns.split(',').map((column) => column.trim()).filter(Boolean);
+		if (!table) {
+			formError = 'table name is required';
+			return;
+		}
+		if (catalog.tables.some((candidate) => candidate.name === table)) {
+			formError = `"${table}" already exists`;
+			return;
+		}
+		if (cols.length === 0) {
+			formError = 'add at least one column';
+			return;
+		}
+		const count = Number(rows) > 0 ? Number(rows) : 1;
+		const idx = indexColumns.split(',').map((column) => column.trim()).filter(Boolean);
+		onAddTable(
+			{ database: activeDatabase, schema: activeSchema },
+			{
+				name: table,
+				rows: count,
+				columns: cols.map((column) => ({ name: column, distinct: count })),
+				indexes: idx.length
+					? [{ name: `idx_${table}_${idx.join('_')}`, table, columns: idx }]
+					: []
+			}
+		);
+		name = '';
+		rows = 10000;
+		columns = 'id, created_at';
+		indexColumns = '';
+		adding = false;
+	}
 </script>
 
 <div class="catalog-tree">
-	<div class="tree-head">
-		<span class="tree-title">Catalog tree</span>
-		<span class="tree-counts">{tree.length} DB · {schemaCount} schemas · {tableCount} tables</span>
-	</div>
-
-	<nav class="breadcrumb" aria-label="Selected table">
-		<span class="crumb">All databases</span>
-		{#if selected}
-			<span class="sep">/</span><span class="crumb">{selected.database}</span>
-			<span class="sep">/</span><span class="crumb">{selected.schema}</span>
-			<span class="sep">/</span><strong>{selected.table.name}</strong>
-		{:else}
-			<span class="sep">/</span><span class="muted">select a table</span>
-		{/if}
-	</nav>
-
 	{#if tree.length === 0 || tableCount === 0}
 		<p class="empty">No tables in this catalog.</p>
 	{:else}
@@ -89,9 +149,10 @@
 				<li>
 					<button
 						class="node database"
+						class:selected={isActive(database.name)}
 						type="button"
 						aria-expanded={isOpen(dbKey)}
-						onclick={() => toggle(dbKey)}
+						onclick={() => selectDatabase(database.name, database.schemas[0]?.name)}
 					>
 						<span class="chev" class:open={isOpen(dbKey)} aria-hidden="true">▸</span>
 						<span class="db-name">{database.name}</span>
@@ -104,9 +165,10 @@
 								<li>
 									<button
 										class="node schema"
+										class:selected={isActive(database.name, schema.name)}
 										type="button"
 										aria-expanded={isOpen(schemaKey)}
-										onclick={() => toggle(schemaKey)}
+										onclick={() => selectSchema(database.name, schema.name)}
 									>
 										<span class="chev" class:open={isOpen(schemaKey)} aria-hidden="true">▸</span>
 										<span class="schema-name">{schema.name}</span>
@@ -115,7 +177,7 @@
 									{#if isOpen(schemaKey)}
 										<ul class="children">
 											{#each schema.tables as node (node.label)}
-												<li>
+												<li class="table-row">
 													<button
 														class="node table"
 														class:selected={node.label === selectedLabel}
@@ -129,6 +191,17 @@
 															{node.table.columns.length} cols
 														</span>
 													</button>
+													{#if onDeleteTable}
+														<button
+															class="row-del"
+															type="button"
+															onclick={() => onDeleteTable(node.table.name)}
+															aria-label={`Delete table ${node.label}`}
+															title="Delete table"
+														>
+															×
+														</button>
+													{/if}
 												</li>
 											{/each}
 										</ul>
@@ -141,6 +214,50 @@
 			{/each}
 		</ul>
 	{/if}
+
+	{#if onAddTable}
+		<div class="add-row">
+			<button
+				class="btn-soft"
+				type="button"
+				disabled={!activeDatabase || !activeSchema}
+				aria-expanded={adding}
+				onclick={() => {
+					adding = !adding;
+					formError = '';
+				}}
+			>
+				<span class="btn-icon" aria-hidden="true">+</span> Add table
+			</button>
+			{#if activeDatabase && activeSchema}
+				<span class="target">
+					target <code>{qualified(activeDatabase, activeSchema)}.</code>
+				</span>
+			{:else}
+				<span class="target muted">select a db.schema</span>
+			{/if}
+		</div>
+	{/if}
+
+	{#if adding && activeDatabase && activeSchema}
+		<form class="inline-form" onsubmit={submitTable}>
+			<label for="tree-new-name">
+				Table name in <code>{qualified(activeDatabase, activeSchema)}</code>
+			</label>
+			<input id="tree-new-name" bind:value={name} placeholder="orders" />
+			<label for="tree-new-rows">Estimated rows</label>
+			<input id="tree-new-rows" type="number" min="1" bind:value={rows} />
+			<label for="tree-new-cols">Columns (comma separated)</label>
+			<input id="tree-new-cols" bind:value={columns} placeholder="id, total_cents, customer_id" />
+			<label for="tree-new-idx">Index columns (optional)</label>
+			<input id="tree-new-idx" bind:value={indexColumns} placeholder="customer_id" />
+			{#if formError}<p class="error" role="alert">{formError}</p>{/if}
+			<div class="add-row">
+				<button class="btn-primary" type="submit">Add table</button>
+				<button class="btn-soft" type="button" onclick={() => (adding = false)}>Cancel</button>
+			</div>
+		</form>
+	{/if}
 </div>
 
 <style>
@@ -152,61 +269,10 @@
 		padding: 0.55rem 0.6rem;
 	}
 
-	.tree-head {
-		display: flex;
-		align-items: baseline;
-		justify-content: space-between;
-		gap: 0.5rem;
-		margin-bottom: 0.4rem;
-	}
-
-	.tree-title {
-		color: var(--text-muted);
-		font-size: 10px;
-		font-weight: 700;
-		letter-spacing: 0.07em;
-		text-transform: uppercase;
-	}
-
-	.tree-counts {
-		color: var(--text-muted);
-		font-family: var(--mono);
-		font-size: 10px;
-	}
-
-	.breadcrumb {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: center;
-		gap: 0.2rem;
-		margin-bottom: 0.45rem;
-		padding-bottom: 0.4rem;
-		border-bottom: 1px dashed var(--border-crisp);
-		font-family: var(--mono);
-		font-size: 10.5px;
-	}
-
-	.breadcrumb strong {
-		color: var(--text-primary);
-		font-weight: 600;
-	}
-
-	.crumb {
-		color: var(--text-muted);
-	}
-
-	.sep {
-		color: var(--border-strong);
-	}
-
-	.muted,
-	.empty {
-		color: var(--text-muted);
-		font-size: 11.5px;
-	}
-
 	.empty {
 		margin: 0.2rem 0;
+		color: var(--text-muted);
+		font-size: 11.5px;
 	}
 
 	.tree,
@@ -242,6 +308,10 @@
 	}
 
 	.node:hover {
+		background: var(--accent-soft);
+	}
+
+	.node.selected {
 		background: var(--accent-soft);
 	}
 
@@ -282,15 +352,17 @@
 		font-size: 10px;
 	}
 
+	.table-row {
+		display: flex;
+		align-items: stretch;
+		gap: 0.15rem;
+	}
+
 	.table {
 		flex-direction: column;
 		align-items: flex-start;
 		gap: 0;
 		padding-block: 0.15rem;
-	}
-
-	.table.selected {
-		background: var(--accent-soft);
 	}
 
 	.table-label {
@@ -303,5 +375,134 @@
 		color: var(--text-muted);
 		font-family: var(--mono);
 		font-size: 9.5px;
+	}
+
+	.add-row {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 0.5rem;
+		margin-top: 0.5rem;
+	}
+
+	.target {
+		color: var(--text-muted);
+		font-family: var(--mono);
+		font-size: 10.5px;
+	}
+
+	.target code {
+		color: var(--text-primary);
+	}
+
+	.muted {
+		color: var(--text-muted);
+	}
+
+	.btn-icon {
+		font-weight: 700;
+		margin-right: 0.1rem;
+	}
+
+	.btn-soft,
+	.btn-primary {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.15rem;
+		font-size: 12px;
+		font-weight: 500;
+		padding: 0.45rem 0.75rem;
+		border-radius: 6px;
+		cursor: pointer;
+	}
+
+	.btn-soft {
+		background-color: #ffffff;
+		color: #1e293b;
+		border: 1px solid #cbd5e1;
+	}
+
+	.btn-soft:hover:not(:disabled) {
+		background-color: #f1f5f9;
+		border-color: #94a3b8;
+	}
+
+	.btn-primary {
+		background-color: #0d9488;
+		color: #ffffff;
+		border: 1px solid #0f766e;
+	}
+
+	.btn-primary:hover:not(:disabled) {
+		background-color: #0f766e;
+	}
+
+	.btn-soft:disabled,
+	.btn-primary:disabled {
+		opacity: 0.55;
+		cursor: not-allowed;
+	}
+
+	.btn-soft:focus-visible,
+	.btn-primary:focus-visible,
+	.row-del:focus-visible {
+		outline: 2px solid var(--accent);
+		outline-offset: 2px;
+	}
+
+	.row-del {
+		width: 1.6rem;
+		min-height: 100%;
+		border: 1px solid transparent;
+		border-radius: 4px;
+		background: transparent;
+		color: var(--text-muted);
+		font-size: 15px;
+		line-height: 1;
+		cursor: pointer;
+	}
+
+	.row-del:hover {
+		background: rgba(220, 38, 38, 0.08);
+		border-color: rgba(220, 38, 38, 0.4);
+		color: var(--danger);
+	}
+
+	.inline-form {
+		display: grid;
+		gap: 0.3rem;
+		margin-top: 0.5rem;
+		border: 1px dashed var(--border-strong);
+		border-radius: 6px;
+		background: var(--bg-subtle);
+		padding: 0.7rem;
+	}
+
+	.inline-form label {
+		font-size: 10.5px;
+		color: var(--text-muted);
+	}
+
+	.inline-form input {
+		font-size: 13px;
+	}
+
+	.error {
+		margin: 0.4rem 0 0;
+		color: var(--danger);
+		font-family: var(--mono);
+		font-size: 12px;
+		white-space: pre-wrap;
+	}
+
+	@media (max-width: 768px) {
+		.btn-soft,
+		.btn-primary {
+			min-height: 44px;
+		}
+
+		.row-del {
+			width: 44px;
+		}
 	}
 </style>

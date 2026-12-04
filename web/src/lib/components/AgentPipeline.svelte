@@ -9,7 +9,7 @@
 		label = 'Agent pipeline'
 	}: {
 		agents: string[];
-		status: Record<string, 'active' | 'done' | 'failed'>;
+		status: Record<string, 'active' | 'done' | 'failed' | 'fallback'>;
 		startedAt?: Record<string, number>;
 		models?: Record<string, string>;
 		label?: string;
@@ -39,6 +39,8 @@
 					{agent}
 					{#if status[agent] === 'done'}
 						<span class="check" aria-hidden="true">✓</span>
+					{:else if status[agent] === 'fallback'}
+						<span class="fallback-tag" aria-hidden="true">⚠ fallback</span>
 					{/if}
 					{#if seconds !== null}
 						<span class="elapsed">{formatDuration(seconds * 1000)}</span>
@@ -169,6 +171,26 @@
 	.node[data-status='done'] .name {
 		border-color: rgba(21, 128, 61, 0.4);
 		color: var(--ok);
+	}
+
+	/* A degraded step ran locally. Amber + an explicit label, never a green
+	   check: the model did not produce this answer. */
+	.node[data-status='fallback'] .dot {
+		background: var(--warn);
+	}
+
+	.node[data-status='fallback'] .name {
+		border-color: rgba(180, 83, 9, 0.45);
+		background: rgba(251, 191, 36, 0.12);
+		color: var(--warn);
+	}
+
+	.fallback-tag {
+		color: var(--warn);
+		font-size: 9.5px;
+		font-weight: 700;
+		letter-spacing: 0.02em;
+		white-space: nowrap;
 	}
 
 	.node[data-status='failed'] .dot {

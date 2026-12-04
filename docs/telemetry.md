@@ -74,6 +74,14 @@ All entries are from `web/static/telemetry.json` (version 1.0, sampled per run).
 | `batch_statements_count` | count | wasm_worker | Statements analyzed in one `analyzeBatch` call |
 | `plan_summary_bytes` | bytes | wasm_worker | Serialized `top_k_summaries` payload size |
 
+### Catalog import and export
+
+| Metric | Unit | Emitter | Meaning |
+| --- | --- | --- | --- |
+| `catalog_import_files_count` | count | runtime | Files read in one catalog import; recorded after the import parses |
+| `catalog_import_databases_count` | count | runtime | Databases declared by that import, mount candidates included |
+| `export_receipt_status` | enum | ui | Declared audit-receipt states for the export UI: `ready`, `blocked`, or `unknown` |
+
 ### Wasm internals
 
 | Metric | Unit | Emitter | Meaning |

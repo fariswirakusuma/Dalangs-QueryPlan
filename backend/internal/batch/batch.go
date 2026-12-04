@@ -37,6 +37,7 @@ const (
 	MaxSchemasPerDB      = 32
 	MaxTablesPerSchema   = 250
 	MaxJoinsPerBlock     = 32
+	MaxAttachURIBytes    = 512 // ATTACH target, before any of it is stored
 	TopKSummaries        = 5
 	MaxSummaryBytes      = 2500
 	MaxLLMPayloadBytes   = 12 << 10
@@ -44,6 +45,10 @@ const (
 )
 
 var ErrLimit = errors.New("batch: hard limit exceeded")
+
+// ErrAttachURI rejects an unbounded ATTACH target. The secret-bearing URI is
+// never stored: only its redacted form reaches a label (see redactURI).
+var ErrAttachURI = errors.New("batch: ATTACH URI rejected")
 
 // Database is one dialect-profile entry of the session catalog.
 type Database struct {
@@ -735,7 +740,7 @@ var (
 	reCreateSchema = regexp.MustCompile(`(?is)^create\s+schema\s+(?:if\s+not\s+exists\s+)?(.+?)\s*$`)
 	reDropSchema   = regexp.MustCompile(`(?is)^drop\s+schema\s+(?:if\s+exists\s+)?(.+?)\s*$`)
 	reCreateDB     = regexp.MustCompile(`(?is)^create\s+database\s+(?:if\s+not\s+exists\s+)?([a-z_][a-z0-9_$]*)\s*$`)
-	reAttachDB     = regexp.MustCompile(`(?is)^attach\s+(?:database\s+)?'[^']*'\s+as\s+([a-z_][a-z0-9_$]*)\s*(?:\(([^)]*)\))?\s*$`)
+	reAttachDB     = regexp.MustCompile(`(?is)^attach\s+(?:database\s+)?'([^']*)'\s+as\s+([a-z_][a-z0-9_$]*)\s*(?:\(([^)]*)\))?\s*$`)
 	reAttachType   = regexp.MustCompile(`(?is)\btype\s+([a-z][a-z0-9_]*)\b`)
 	reUseDB        = regexp.MustCompile(`(?is)^use\s+([a-z_][a-z0-9_$]*)\s*$`)
 	reTruncate     = regexp.MustCompile(`(?is)^truncate\s+(?:table\s+)?(.+?)\s*$`)
@@ -899,15 +904,25 @@ func (s *session) usesDuckDB(dbs map[string]bool) bool {
 func (s *session) applyDDL(sql string) ([]string, error) {
 	trimmed := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(sql), ";"))
 	if m := reAttachDB.FindStringSubmatch(trimmed); m != nil {
-		name := norm(m[1])
+		// The URI is redacted before it can be stored anywhere: userinfo and
+		// credential query params never leave the parser boundary.
+		uri, err := redactURI(m[1])
+		if err != nil {
+			return nil, err
+		}
+		name := norm(m[2])
 		dialect := "duckdb"
-		if m[2] != "" {
-			if t := reAttachType.FindStringSubmatch(m[2]); t != nil {
+		if m[3] != "" {
+			if t := reAttachType.FindStringSubmatch(m[3]); t != nil {
 				dialect = normalizeDialect(t[1])
 			}
 		}
 		s.declareDatabase(name, dialect, "main")
-		return []string{"database " + name}, nil
+		label := "database " + name
+		if uri != "" {
+			label += " (" + uri + ")"
+		}
+		return []string{label}, nil
 	}
 	if m := reUseDB.FindStringSubmatch(trimmed); m != nil {
 		name := norm(m[1])
@@ -1109,6 +1124,69 @@ func dropColumn(tbl catalog.Table, name string) catalog.Table {
 		}
 	}
 	return out
+}
+
+// redactURI narrows an ATTACH target to a form that is safe to store and echo:
+// the userinfo of a scheme URI (`user:secret@`) and every credential-looking
+// query parameter are dropped. Anything else (host, port, path, non-secret
+// params) is kept verbatim.
+func redactURI(raw string) (string, error) {
+	if len(raw) > MaxAttachURIBytes {
+		return "", fmt.Errorf("%w: E_LIMIT_ATTACH_URI (max %d)", ErrAttachURI, MaxAttachURIBytes)
+	}
+	out := raw
+	if i := strings.Index(out, "://"); i >= 0 {
+		rest := out[i+3:]
+		end := strings.IndexAny(rest, "/?#")
+		authority, tail := rest, ""
+		if end >= 0 {
+			authority, tail = rest[:end], rest[end:]
+		}
+		// The last '@' delimits the userinfo (an '@' inside a password is
+		// percent-encoded, so this cannot split the host).
+		if at := strings.LastIndex(authority, "@"); at >= 0 {
+			out = out[:i+3] + authority[at+1:] + tail
+		}
+	}
+	if q := strings.Index(out, "?"); q >= 0 {
+		head, query := out[:q], out[q+1:]
+		fragment := ""
+		if h := strings.Index(query, "#"); h >= 0 {
+			query, fragment = query[:h], query[h:]
+		}
+		kept := make([]string, 0, 4)
+		for _, pair := range strings.Split(query, "&") {
+			if pair == "" {
+				continue
+			}
+			key := pair
+			if eq := strings.IndexByte(pair, '='); eq >= 0 {
+				key = pair[:eq]
+			}
+			if isCredentialKey(key) {
+				continue
+			}
+			kept = append(kept, pair)
+		}
+		out = head
+		if len(kept) > 0 {
+			out += "?" + strings.Join(kept, "&")
+		}
+		out += fragment
+	}
+	return out, nil
+}
+
+// isCredentialKey is the deny-by-default list of query keys that may carry a
+// secret. It is applied case-insensitively and exactly, so a harmless `key`
+// variant cannot slip through a prefix check.
+func isCredentialKey(key string) bool {
+	switch strings.ToLower(strings.TrimSpace(key)) {
+	case "password", "passwd", "pwd", "token", "key", "secret",
+		"access_key", "secret_key", "credential", "sig", "signature":
+		return true
+	}
+	return false
 }
 
 // normalizeDialect maps an ATTACH TYPE option to a known profile. ATTACH is a

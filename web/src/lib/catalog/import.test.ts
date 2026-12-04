@@ -1,0 +1,90 @@
+import { describe, expect, it } from 'vitest';
+import { zipFiles } from '#lib/export/zip';
+import {
+	declaredDatabases,
+	declaredTableTargets,
+	readCatalogFiles,
+	stripAttachCredentials
+} from './import';
+
+describe('stripAttachCredentials', () => {
+	it('removes userinfo and credential query params from ATTACH URIs', () => {
+		const sql =
+			"ATTACH 'postgresql://admin:s3cret@db.example:5432/app?sslmode=require&password=xyz&token=abc' AS app (TYPE POSTGRES);";
+		const stripped = stripAttachCredentials(sql);
+
+		expect(stripped).toBe(
+			"ATTACH 'postgresql://db.example:5432/app?sslmode=require' AS app (TYPE POSTGRES);"
+		);
+		expect(stripped).not.toContain('s3cret');
+		expect(stripped).not.toContain('xyz');
+		expect(stripped).not.toContain('abc');
+	});
+
+	it('leaves a credential-free ATTACH and non-ATTACH text untouched', () => {
+		const sql = "ATTACH 'analytics.duckdb' AS analytics (TYPE DUCKDB);\nCREATE TABLE t (id INT);";
+		expect(stripAttachCredentials(sql)).toBe(sql);
+	});
+
+	it('strips userinfo from a URI without a scheme credential prefix', () => {
+		expect(stripAttachCredentials("ATTACH '//user:pass@host/db' AS x")).toBe(
+			"ATTACH '//host/db' AS x"
+		);
+	});
+});
+
+describe('declaredDatabases', () => {
+	it('reads ATTACH aliases with their TYPE and CREATE DATABASE names', () => {
+		const sql = [
+			"ATTACH 'analytics.duckdb' AS analytics (TYPE DUCKDB);",
+			'CREATE DATABASE oltp_pg;',
+			"ATTACH 'mysql://user:pass@host/app' AS app (TYPE MYSQL);"
+		].join('\n');
+
+		expect(declaredDatabases(sql)).toEqual([
+			{ name: 'analytics', dialect: 'duckdb' },
+			{ name: 'oltp_pg', dialect: 'postgres' },
+			{ name: 'app', dialect: 'mysql' }
+		]);
+	});
+
+	it('deduplicates a database declared twice', () => {
+		const sql = "ATTACH 'a.duckdb' AS lake;\nCREATE DATABASE lake;";
+		expect(declaredDatabases(sql)).toEqual([{ name: 'lake', dialect: 'duckdb' }]);
+	});
+});
+
+describe('readCatalogFiles', () => {
+	it('reads .sql/.csv files and the matching entries of a .zip', async () => {
+		const archive = await zipFiles([
+			{ name: 'orders.sql', content: 'CREATE TABLE orders (id INT);' },
+			{ name: 'notes.txt', content: 'ignored' }
+		]);
+		const files = [
+			new File([await archive.arrayBuffer()], 'bundle.zip'),
+			new File(['id\n1\n'], 'events.csv'),
+			new File(['ignored'], 'readme.txt')
+		];
+
+		const entries = await readCatalogFiles(files);
+
+		expect(entries.map((entry) => entry.name)).toEqual(['orders.sql', 'events.csv']);
+		expect(entries[0].content).toContain('CREATE TABLE orders');
+	});
+});
+
+describe('declaredTableTargets', () => {
+	it('maps db.schema.table, schema.table and bare table names', () => {
+		const sql = [
+			'CREATE TABLE oltp_pg.public.orders (id INT);',
+			'CREATE TABLE analytics.events (id INT);',
+			'CREATE TABLE things (id INT);'
+		].join('\n');
+
+		expect(declaredTableTargets(sql)).toEqual({
+			orders: { database: 'oltp_pg', schema: 'public' },
+			events: { schema: 'analytics' },
+			things: { schema: 'public' }
+		});
+	});
+});

@@ -191,8 +191,14 @@ const PLAN_KEYS = new Set([
 	'delta_percent',
 	'estimated_rows',
 	'index',
+	'indexes',
 	'table',
+	'database',
+	'schema',
 	'dialect',
+	'pageSize',
+	'accessPath',
+	'columns',
 	'summary',
 	'note'
 ]);

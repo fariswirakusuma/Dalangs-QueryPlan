@@ -37,4 +37,28 @@ describe('TelemetryPanel', () => {
 		expect(measured.body).toMatch(/MCP calls<\/dt><dd class="num[^"]*">0<\/dd>/);
 		expect(measured.body).toMatch(/Destructive blocked<\/dt><dd class="num[^"]*">0<\/dd>/);
 	});
+
+	it('shows import counts with the same n/a rule and the receipt status verbatim', () => {
+		const empty = render(TelemetryPanel, { props: { rows: [] } });
+		expect(empty.body).toMatch(/Import files<\/dt><dd class="num[^"]*">n\/a<\/dd>/);
+		expect(empty.body).toMatch(/Import databases<\/dt><dd class="num[^"]*">n\/a<\/dd>/);
+		expect(empty.body).toMatch(/Export receipt<\/dt><dd[^>]*>n\/a<\/dd>/);
+
+		const measured = render(TelemetryPanel, {
+			props: {
+				rows: [
+					row('catalog_import_files_count', 3),
+					row('catalog_import_databases_count', 0),
+					{
+						definition: { name: 'export_receipt_status', unit: 'enum', emitted_by: 'ui' as const, phase: 'render' },
+						value: 'unknown'
+					}
+				]
+			}
+		});
+		expect(measured.body).toMatch(/Import files<\/dt><dd class="num[^"]*">3<\/dd>/);
+		expect(measured.body).toMatch(/Import databases<\/dt><dd class="num[^"]*">0<\/dd>/);
+		// Raw status, never translated into a pass/fail badge.
+		expect(measured.body).toMatch(/Export receipt<\/dt><dd[^>]*>unknown<\/dd>/);
+	});
 });

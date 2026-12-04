@@ -1,5 +1,10 @@
 <script lang="ts">
-	import type { Catalog, CatalogIndex, CatalogTable, Preset } from '#lib/types/catalog';
+	import type { Catalog, CatalogIndex, Preset } from '#lib/types/catalog';
+	import {
+		readCatalogFiles,
+		type CatalogImportFile,
+		type CatalogImportMode
+	} from '#lib/catalog/import';
 
 	let {
 		catalog,
@@ -7,9 +12,8 @@
 		presetName,
 		busy,
 		onSelectPreset,
-		onParse,
-		onAddTable,
-		onDeleteTable,
+		onParse = undefined,
+		onImport = undefined,
 		onAddIndex,
 		onDeleteIndex
 	}: {
@@ -18,25 +22,20 @@
 		presetName: string;
 		busy: boolean;
 		onSelectPreset: (name: string) => void;
-		onParse: (format: 'sql' | 'csv', content: string) => Promise<string | null>;
-		onAddTable: (table: CatalogTable) => void;
-		onDeleteTable: (name: string) => void;
+		onParse?: (format: 'sql' | 'csv', content: string) => Promise<string | null>;
+		onImport?: (files: CatalogImportFile[], mode: CatalogImportMode) => Promise<string | null>;
 		onAddIndex: (table: string, index: CatalogIndex) => void;
 		onDeleteIndex: (table: string, name: string) => void;
 	} = $props();
 
 	let format = $state<'sql' | 'csv'>('sql');
 	let source = $state('');
-	let parseError = $state('');
-	let parsing = $state(false);
-
-	// Add-table form.
-	let addingTable = $state(false);
-	let newName = $state('');
-	let newRows = $state(10000);
-	let newColumns = $state('id, created_at');
-	let newIndexCols = $state('');
-	let tableError = $state('');
+	let mode = $state<CatalogImportMode>('replace');
+	let tab = $state<'paste' | 'upload'>('paste');
+	let files = $state<File[]>([]);
+	let dragging = $state(false);
+	let importing = $state(false);
+	let importError = $state('');
 
 	// Add-index form.
 	let addingIndex = $state(false);
@@ -56,35 +55,72 @@
 		)
 	);
 
-	async function submit(event: SubmitEvent) {
-		event.preventDefault();
-		if (busy || parsing) return;
-		parsing = true;
-		parseError = (await onParse(format, source)) ?? '';
-		parsing = false;
+	async function runImport(entries: CatalogImportFile[]): Promise<void> {
+		if (busy || importing) return;
+		if (entries.length === 0) {
+			importError = 'no .sql or .csv files were found';
+			return;
+		}
+		importing = true;
+		importError = '';
+		try {
+			if (onImport) {
+				importError = (await onImport(entries, mode)) ?? '';
+			} else if (onParse && entries.length === 1) {
+				const kind = entries[0].name.toLowerCase().endsWith('.csv') ? 'csv' : 'sql';
+				importError = (await onParse(kind, entries[0].content)) ?? '';
+			} else {
+				importError = 'bulk import is unavailable';
+			}
+		} catch (error) {
+			importError = error instanceof Error ? error.message : String(error);
+		} finally {
+			importing = false;
+		}
 	}
 
-	function submitTable(event: SubmitEvent) {
+	async function submitPaste(event: SubmitEvent): Promise<void> {
 		event.preventDefault();
-		tableError = '';
-		const name = newName.trim();
-		const columns = newColumns.split(',').map((column) => column.trim()).filter(Boolean);
-		if (!name) return (tableError = 'table name is required');
-		if (catalog.tables.some((table) => table.name === name)) return (tableError = `"${name}" already exists`);
-		if (columns.length === 0) return (tableError = 'add at least one column');
-		const rows = Number(newRows) > 0 ? Number(newRows) : 1;
-		const idx = newIndexCols.split(',').map((column) => column.trim()).filter(Boolean);
-		onAddTable({
-			name,
-			rows,
-			columns: columns.map((column) => ({ name: column, distinct: rows })),
-			indexes: idx.length ? [{ name: `idx_${name}_${idx.join('_')}`, table: name, columns: idx }] : []
-		});
-		newName = '';
-		newRows = 10000;
-		newColumns = 'id, created_at';
-		newIndexCols = '';
-		addingTable = false;
+		if (!source.trim()) {
+			importError = 'paste a DDL or CSV statement first';
+			return;
+		}
+		await runImport([{ name: `pasted.${format === 'csv' ? 'csv' : 'sql'}`, content: source }]);
+	}
+
+	async function submitUpload(event: SubmitEvent): Promise<void> {
+		event.preventDefault();
+		if (files.length === 0) {
+			importError = 'choose a .sql, .csv or .zip file';
+			return;
+		}
+		importing = true;
+		importError = '';
+		try {
+			const entries = await readCatalogFiles(files);
+			importing = false;
+			await runImport(entries);
+		} catch (error) {
+			importError = error instanceof Error ? error.message : String(error);
+		} finally {
+			importing = false;
+		}
+	}
+
+	function addFiles(next: File[]): void {
+		const accepted = next.filter((file) => /\.(sql|csv|zip)$/i.test(file.name));
+		if (accepted.length === 0) {
+			importError = 'choose a .sql, .csv or .zip file';
+			return;
+		}
+		files = accepted;
+		importError = '';
+	}
+
+	function onDrop(event: DragEvent): void {
+		event.preventDefault();
+		dragging = false;
+		addFiles([...(event.dataTransfer?.files ?? [])]);
 	}
 
 	function submitIndex(event: SubmitEvent) {
@@ -100,13 +136,6 @@
 		indexCols = '';
 		addingIndex = false;
 	}
-
-	function onFormKeydown(event: KeyboardEvent) {
-		if (event.key === 'Escape') {
-			addingTable = false;
-			addingIndex = false;
-		}
-	}
 </script>
 
 <div>
@@ -119,71 +148,6 @@
 		<option value="custom">custom (edited)</option>
 	</select>
 </div>
-
-<details class="flat-tables">
-	<summary>Table list ({catalog.tables.length})</summary>
-	<div class="table-scroll">
-		<table>
-			<thead>
-				<tr>
-					<th>Table</th>
-					<th class="num">Rows</th>
-					<th class="num">Cols</th>
-					<th class="num">Idx</th>
-					<th class="actions-col"><span class="sr-only">Delete</span></th>
-				</tr>
-			</thead>
-			<tbody>
-				{#each catalog.tables as table (table.name)}
-					<tr>
-						<td class="name">{table.name}</td>
-						<td class="num font-mono tabular-nums">{table.rows.toLocaleString('en-US')}</td>
-						<td class="num font-mono tabular-nums">{table.columns.length}</td>
-						<td class="num font-mono tabular-nums">{table.indexes?.length ?? 0}</td>
-						<td class="actions-col">
-							<button
-								class="row-del"
-								type="button"
-								onclick={() => onDeleteTable(table.name)}
-								aria-label={`Delete table ${table.name}`}
-								title="Delete table"
-							>
-								×
-							</button>
-						</td>
-					</tr>
-				{:else}
-					<tr><td colspan="5" class="muted">No tables. Add one below or pick a template.</td></tr>
-				{/each}
-			</tbody>
-		</table>
-	</div>
-</details>
-
-<div class="action-row">
-	<button class="btn-soft" type="button" onclick={() => (addingTable = !addingTable)} aria-expanded={addingTable}>
-		<span class="btn-icon" aria-hidden="true">+</span> Add table
-	</button>
-	<span class="row-meta">{catalog.tables.length} table{catalog.tables.length === 1 ? '' : 's'}</span>
-</div>
-
-{#if addingTable}
-	<form class="inline-form" onsubmit={submitTable}>
-		<label for="new-name">Table name</label>
-		<input id="new-name" bind:value={newName} placeholder="orders" />
-		<label for="new-rows">Estimated rows</label>
-		<input id="new-rows" type="number" min="1" bind:value={newRows} />
-		<label for="new-cols">Columns (comma separated)</label>
-		<input id="new-cols" bind:value={newColumns} placeholder="id, total_cents, customer_id" />
-		<label for="new-idx">Index columns (optional)</label>
-		<input id="new-idx" bind:value={newIndexCols} placeholder="customer_id" />
-		{#if tableError}<p class="error" role="alert">{tableError}</p>{/if}
-		<div class="action-row">
-			<button class="btn-primary" type="submit">Add table</button>
-			<button class="btn-soft" type="button" onclick={() => (addingTable = false)}>Cancel</button>
-		</div>
-	</form>
-{/if}
 
 <div class="section-row">
 	<h3 class="section-head">Index candidates</h3>
@@ -246,90 +210,127 @@
 {/if}
 
 <details class="import">
-	<summary>Replace catalog from DDL or CSV</summary>
-	<form onsubmit={submit}>
-		<label for="format">Source format</label>
-		<select id="format" bind:value={format}>
-			<option value="sql">SQL DDL</option>
-			<option value="csv">CSV (one table)</option>
-		</select>
-		<p class="hint">Parsed inside the Web Worker. Never sent to a model.</p>
-		<textarea id="source" bind:value={source} placeholder={sample[format]} spellcheck="false" rows="4"></textarea>
-		<div class="action-row">
-			<button type="submit" class="btn-soft" disabled={parsing || busy}>
-				{parsing ? 'Parsing…' : 'Parse catalog'}
-			</button>
-			<button type="button" class="btn-soft" onclick={() => (source = sample[format])}>Use sample</button>
-		</div>
-		{#if parseError}
-			<p class="error" role="alert">{parseError}</p>
-		{/if}
-	</form>
+	<summary>Import or attach schema</summary>
+
+	<div class="mode-toggle" role="group" aria-label="Import mode">
+		<button
+			class="mode"
+			class:active={mode === 'replace'}
+			type="button"
+			aria-pressed={mode === 'replace'}
+			onclick={() => (mode = 'replace')}
+		>
+			Replace active catalog
+		</button>
+		<button
+			class="mode"
+			class:active={mode === 'merge'}
+			type="button"
+			aria-pressed={mode === 'merge'}
+			onclick={() => (mode = 'merge')}
+		>
+			Merge / Attach into session
+		</button>
+	</div>
+
+	<div class="tabs" role="tablist" aria-label="Import source">
+		<button
+			class="tab"
+			class:active={tab === 'paste'}
+			type="button"
+			role="tab"
+			aria-selected={tab === 'paste'}
+			onclick={() => (tab = 'paste')}
+		>
+			Paste DDL / CSV
+		</button>
+		<button
+			class="tab"
+			class:active={tab === 'upload'}
+			type="button"
+			role="tab"
+			aria-selected={tab === 'upload'}
+			onclick={() => (tab = 'upload')}
+		>
+			Upload .sql / .zip
+		</button>
+	</div>
+
+	{#if tab === 'paste'}
+		<form onsubmit={submitPaste}>
+			<label for="format">Source format</label>
+			<select id="format" bind:value={format}>
+				<option value="sql">SQL DDL</option>
+				<option value="csv">CSV (one table)</option>
+			</select>
+			<textarea
+				id="source"
+				bind:value={source}
+				placeholder={sample[format]}
+				spellcheck="false"
+				rows="4"
+			></textarea>
+			<div class="action-row">
+				<button type="submit" class="btn-soft" disabled={importing || busy}>
+					{importing ? 'Importing…' : 'Import catalog'}
+				</button>
+				<button type="button" class="btn-soft" onclick={() => (source = sample[format])}>
+					Use sample
+				</button>
+			</div>
+		</form>
+	{:else}
+		<form onsubmit={submitUpload}>
+			<label
+				class="dropzone"
+				class:dragging
+				ondragover={(event) => {
+					event.preventDefault();
+					dragging = true;
+				}}
+				ondragleave={() => (dragging = false)}
+				ondrop={onDrop}
+			>
+				<input
+					type="file"
+					accept=".sql,.csv,.zip"
+					multiple
+					onchange={(event) => {
+						addFiles([...(event.currentTarget.files ?? [])]);
+						event.currentTarget.value = '';
+					}}
+				/>
+				<span class="drop-title">Drop .sql, .csv or .zip here</span>
+				<span class="drop-hint">or click to choose files</span>
+			</label>
+			{#if files.length > 0}
+				<ul class="file-list">
+					{#each files as file (file.name)}
+						<li>
+							<span class="file-name">{file.name}</span>
+							<span class="file-size">{Math.ceil(file.size / 1024)} KB</span>
+						</li>
+					{/each}
+				</ul>
+			{/if}
+			<div class="action-row">
+				<button type="submit" class="btn-soft" disabled={importing || busy || files.length === 0}>
+					{importing ? 'Importing…' : 'Import files'}
+				</button>
+			</div>
+		</form>
+	{/if}
+
+	<p class="hint">
+		Parsed inside the Web Worker. ATTACH URIs lose userinfo and credential query params before
+		they leave this page. A script declaring more than 16 databases opens the mount picker.
+	</p>
+	{#if importError}
+		<p class="error" role="alert">{importError}</p>
+	{/if}
 </details>
 
 <style>
-	.table-scroll {
-		margin: 0.75rem 0;
-		overflow-x: auto;
-		border: 1px solid var(--border-crisp);
-		border-radius: 6px;
-		min-width: 0;
-	}
-
-	table {
-		width: 100%;
-		border-collapse: collapse;
-		font-size: 12.5px;
-	}
-
-	th,
-	td {
-		border-bottom: 1px solid var(--border-crisp);
-		padding: 0.4rem 0.55rem;
-		text-align: left;
-	}
-
-	tbody tr:last-child td {
-		border-bottom: 0;
-	}
-
-	tbody tr {
-		transition: background-color 120ms ease;
-	}
-
-	th {
-		background: var(--bg-subtle);
-		color: var(--text-muted);
-		font-size: 10px;
-		font-weight: 700;
-		letter-spacing: 0.07em;
-		text-transform: uppercase;
-	}
-
-	.num {
-		text-align: right;
-		font-family: var(--mono);
-		font-variant-numeric: tabular-nums;
-	}
-
-	.actions-col {
-		width: 2rem;
-		text-align: center;
-	}
-
-	tbody tr:hover td {
-		background: var(--accent-soft);
-	}
-
-	.name {
-		font-family: var(--mono);
-		font-weight: 500;
-	}
-
-	.muted {
-		color: var(--text-muted);
-	}
-
 	.hint {
 		margin: 0.35rem 0 0.5rem;
 		color: var(--text-muted);
@@ -374,13 +375,6 @@
 		align-items: center;
 		gap: 0.5rem;
 		margin-top: 0.5rem;
-	}
-
-	.row-meta {
-		margin-left: auto;
-		color: var(--text-muted);
-		font-family: var(--mono);
-		font-size: 11px;
 	}
 
 	.btn-icon {
@@ -433,13 +427,11 @@
 
 	.btn-soft:focus-visible,
 	.btn-primary:focus-visible,
-	.row-del:focus-visible,
 	.chip-del:focus-visible {
 		outline: 2px solid var(--accent);
 		outline-offset: 2px;
 	}
 
-	.row-del,
 	.chip-del {
 		width: 1.6rem;
 		height: 1.6rem;
@@ -456,7 +448,6 @@
 			border-color 120ms ease;
 	}
 
-	.row-del:hover,
 	.chip-del:hover {
 		background: rgba(220, 38, 38, 0.08);
 		border-color: rgba(220, 38, 38, 0.4);
@@ -547,13 +538,6 @@
 		padding-top: 0.5rem;
 	}
 
-	/* The tree above is the primary catalog view; this flat list stays for
-	   per-table delete and statistics scanning, collapsed by default. */
-	.flat-tables {
-		margin-top: 0.75rem;
-	}
-
-	.flat-tables summary,
 	.import summary {
 		cursor: pointer;
 		padding: 0.35rem 0;
@@ -569,30 +553,114 @@
 		transition: color 120ms ease;
 	}
 
-	.flat-tables summary:hover,
 	.import summary:hover {
 		color: var(--text-primary);
 	}
 
-	.flat-tables summary::before,
 	.import summary::before {
 		content: "▸";
 		font-size: 10px;
 		transition: transform 120ms ease;
 	}
 
-	.flat-tables[open] summary::before,
 	.import[open] summary::before {
 		transform: rotate(90deg);
 	}
 
-	.flat-tables summary::-webkit-details-marker,
 	.import summary::-webkit-details-marker {
 		display: none;
 	}
 
 	.import form {
 		margin-top: 0.4rem;
+	}
+
+	.mode-toggle,
+	.tabs {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.3rem;
+		margin: 0.35rem 0;
+	}
+
+	.mode,
+	.tab {
+		border: 1px solid var(--border-crisp);
+		border-radius: 5px;
+		background: #ffffff;
+		padding: 0.3rem 0.55rem;
+		color: var(--text-muted);
+		font-size: 11px;
+		cursor: pointer;
+	}
+
+	.mode.active,
+	.tab.active {
+		border-color: #0f766e;
+		background: rgba(13, 148, 136, 0.1);
+		color: #0f766e;
+		font-weight: 600;
+	}
+
+	.dropzone {
+		display: grid;
+		gap: 0.15rem;
+		place-items: center;
+		margin-top: 0.4rem;
+		border: 1px dashed var(--border-strong);
+		border-radius: 6px;
+		background: var(--bg-subtle);
+		padding: 1rem;
+		cursor: pointer;
+		text-align: center;
+	}
+
+	.dropzone.dragging {
+		border-color: var(--accent);
+		background: var(--accent-soft);
+	}
+
+	.dropzone input {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		overflow: hidden;
+		clip: rect(0, 0, 0, 0);
+	}
+
+	.drop-title {
+		color: var(--text-primary);
+		font-size: 12px;
+		font-weight: 600;
+	}
+
+	.drop-hint {
+		color: var(--text-muted);
+		font-size: 11px;
+	}
+
+	.file-list {
+		list-style: none;
+		display: grid;
+		gap: 0.15rem;
+		margin: 0.4rem 0 0;
+		padding: 0;
+	}
+
+	.file-list li {
+		display: flex;
+		justify-content: space-between;
+		gap: 0.5rem;
+		font-family: var(--mono);
+		font-size: 11px;
+	}
+
+	.file-name {
+		overflow-wrap: anywhere;
+	}
+
+	.file-size {
+		color: var(--text-muted);
 	}
 
 	.error {
@@ -603,25 +671,14 @@
 		white-space: pre-wrap;
 	}
 
-	.sr-only {
-		position: absolute;
-		width: 1px;
-		height: 1px;
-		padding: 0;
-		margin: -1px;
-		overflow: hidden;
-		clip: rect(0, 0, 0, 0);
-		white-space: nowrap;
-		border: 0;
-	}
-
 	@media (max-width: 768px) {
 		.btn-soft,
-		.btn-primary {
+		.btn-primary,
+		.mode,
+		.tab {
 			min-height: 44px;
 		}
 
-		.row-del,
 		.chip-del {
 			width: 44px;
 			height: 44px;

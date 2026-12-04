@@ -229,6 +229,24 @@
       "unit": "count",
       "emitted_by": "runtime",
       "phase": "trust_boundary"
+    },
+    {
+      "name": "catalog_import_files_count",
+      "unit": "count",
+      "emitted_by": "runtime",
+      "phase": "local_site_action"
+    },
+    {
+      "name": "catalog_import_databases_count",
+      "unit": "count",
+      "emitted_by": "runtime",
+      "phase": "local_site_action"
+    },
+    {
+      "name": "export_receipt_status",
+      "unit": "enum",
+      "emitted_by": "ui",
+      "phase": "render"
     }
   ]
 }

@@ -158,7 +158,7 @@ metadata and is never read.
 
 | Statement | Effect on the session catalog |
 | --- | --- |
-| `ATTACH '...' AS <name> [(TYPE <dialect>)]` | Mounts an empty database. The dialect defaults to `duckdb`; `TYPE` accepts the profiles above. The file path is ignored. |
+| `ATTACH '...' AS <name> [(TYPE <dialect>)]` | Mounts an empty database. The dialect defaults to `duckdb`; `TYPE` accepts the profiles above. The file path is ignored. Userinfo and credential-looking query parameters are removed before any label is stored (`redactURI`), and the target is capped at 512 bytes. |
 | `USE <database>` | Sets the default database. A declared-but-not-mounted database fails with `declared but not mounted`. |
 | `CREATE DATABASE <name>` | Mounts an empty database using the session's dialect. |
 | `CREATE SCHEMA <name>` | Adds an empty schema (bounded by 32 per database). |
@@ -213,6 +213,7 @@ rejected before it allocates inside the tab.
 | Total summary payload | 12,288 bytes (12 KiB) | DDL/note dropped, then the item is skipped |
 | `analyzeBatch` envelope | 8 MiB | `payload exceeds 8 MiB` |
 | Other envelopes | 512 KiB | `payload exceeds 512 KiB` |
+| `ATTACH` target URI | 512 bytes | `E_LIMIT_ATTACH_URI` |
 
 Nesting depth is a lexical parenthesis count that ignores quoted strings. The
 parser rejects the constructs it cannot cost before lowering, so the bound is a
@@ -261,16 +262,18 @@ server round trip and no credential read.
 
 | Choice | Output |
 | --- | --- |
-| `Bundle (.zip)` (first and recommended) | One archive holding the migration pair and the receipt. `web/src/lib/export/zip.ts` writes a store-only ZIP (method 0, CRC32) with no dependency and no compression, so the files stay inspectable and the writer stays small. One download avoids the browser blocking three sequential downloads. |
+| `Bundle (.zip)` (first and recommended) | One archive holding `migration_up.sql`, `migration_down.sql`, `schema.sql`, and `audit_receipt.json`. The schema file is included whenever the active catalog yields one, so a normal export carries four files. `web/src/lib/export/zip.ts` writes a store-only ZIP (method 0, CRC32) with no dependency and no compression, so the files stay inspectable and the writer stays small. One download avoids the browser blocking three sequential downloads. |
 | `Separate files` | `migration_up.sql`, `migration_down.sql`, and `audit_receipt.json` as three individual downloads, for a caller that wants the old behaviour. |
 | `migration_up.sql` / `migration_down.sql` / `audit_receipt.json` | Any one of those three files on its own. |
-| `schema.sql` | DDL rebuilt in the browser from the active catalog (`web/src/lib/export/schema.ts`), not the original imported DDL text. It emits `CREATE DATABASE` / `CREATE SCHEMA` / `CREATE TABLE` and the table's indexes, honours each database's declared dialect for identifier quoting and default column types (`text`, `TEXT`, `String`), and copies a declared column type verbatim. |
+| `schema.sql` | DDL rebuilt in the browser from the active catalog (`web/src/lib/export/schema.ts`), not the original imported DDL text. It emits `CREATE DATABASE` / `CREATE SCHEMA` / `CREATE TABLE` and every index the active catalog holds, honours each database's declared dialect for identifier quoting and default column types (`text`, `TEXT`, `String`), and copies a declared column type verbatim. |
 
-`migration_up.sql` contains only accepted candidates that measurably reduce the
-plan cost. The Go Wasm verifier drops every candidate with a reduction `<= 0`
-before the result leaves the module, so a 0% candidate can never reach a
-migration file. `migration_down.sql` reverses that list with dialect-aware
-`DROP INDEX` forms.
+`migration_up.sql` contains only accepted candidates with
+`CostReductionPct > 0`. The Go Wasm verifier drops every candidate with a
+reduction `<= 0` before the result leaves the module, so a 0% candidate can
+never reach a migration file. `migration_down.sql` reverses that list with
+dialect-aware `DROP INDEX` forms. `schema.sql` is deliberately a different list:
+it describes the whole active catalog, including indexes that were never
+candidates, so the two files answer different questions.
 
 The receipt is the same `audit_receipt.json` documented in
 [`conformance.md`](conformance.md#safe-migration--audit-export-bundle):

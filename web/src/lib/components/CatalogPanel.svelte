@@ -1,16 +1,19 @@
 <script lang="ts">
-	// Catalog panel: preset picker, the 3-level tree, DDL/CSV import and the
-	// table editor. A script that declares more than 16 databases opens the
+	// Catalog panel: scope bar, the single 3-level tree, DDL/CSV/zip import and
+	// the table editor. A script that declares more than 16 databases opens the
 	// selective mount picker instead of failing the import.
 	import type { Catalog, CatalogIndex, CatalogTable, Preset } from '#lib/types/catalog';
-import type { DiscoveredDatabase } from '#lib/types/plan';
+	import type { DiscoveredDatabase } from '#lib/types/plan';
 	import type { BatchDatabase } from '#lib/types/plan';
 	import type { FederatedPreset } from '#lib/catalog/presets';
+	import type { CatalogImportFile, CatalogImportMode } from '#lib/catalog/import';
+	import { buildCatalogTree, type CatalogTarget } from '#lib/catalog/tree';
 	import CatalogEditor from './CatalogEditor.svelte';
 	import CatalogTree from './CatalogTree.svelte';
 	import Panel from './Panel.svelte';
 
 	const MOUNT_LIMIT = 16;
+	const DIALECTS = ['duckdb', 'postgres', 'mysql', 'clickhouse'];
 
 	let {
 		catalog,
@@ -19,9 +22,13 @@ import type { DiscoveredDatabase } from '#lib/types/plan';
 		busy,
 		discoveredDatabases = undefined,
 		federated = undefined,
+		databases = undefined,
 		onMountDatabases = undefined,
 		onSelectPreset,
 		onParse,
+		onImport = undefined,
+		onAttachDatabase = undefined,
+		onAddSchema = undefined,
 		onAddTable,
 		onDeleteTable,
 		onAddIndex,
@@ -34,34 +41,110 @@ import type { DiscoveredDatabase } from '#lib/types/plan';
 		discoveredDatabases?: DiscoveredDatabase[];
 		/** A 3-level catalog from MCP introspection; wins over the preset shape. */
 		federated?: BatchDatabase[];
+		/** The fully merged session hierarchy (attached databases included). */
+		databases?: BatchDatabase[];
 		onMountDatabases?: (names: string[]) => void;
 		onSelectPreset: (name: string) => void;
-		onParse: (format: 'sql' | 'csv', content: string) => Promise<string | null>;
-		onAddTable: (table: CatalogTable) => void;
+		onParse?: (format: 'sql' | 'csv', content: string) => Promise<string | null>;
+		onImport?: (files: CatalogImportFile[], mode: CatalogImportMode) => Promise<string | null>;
+		onAttachDatabase?: (name: string, dialect: string) => string | null;
+		onAddSchema?: (database: string, name: string) => string | null;
+		onAddTable: (table: CatalogTable, target?: CatalogTarget) => void;
 		onDeleteTable: (name: string) => void;
 		onAddIndex: (table: string, index: CatalogIndex) => void;
 		onDeleteIndex: (table: string, name: string) => void;
 	} = $props();
 
-	// A federated catalog adopted from MCP wins; otherwise the active published
-	// preset may carry the full federation metadata. The session catalog itself
-	// stays the flat shape the engine reads.
+	// A merged session hierarchy wins; otherwise the active published preset may
+	// carry the full federation metadata.
 	const activeDatabases = $derived(
-		federated ??
+		databases ??
+			federated ??
 			(presets.find((preset) => preset.name === presetName) as FederatedPreset | undefined)?.databases
 	);
+	const tree = $derived(
+		buildCatalogTree(catalog.tables ?? [], activeDatabases, presetName || 'catalog', 'postgres')
+	);
+	const schemaCount = $derived(tree.reduce((total, db) => total + db.schemas.length, 0));
+	const tableCount = $derived(
+		tree.reduce(
+			(total, db) => total + db.schemas.reduce((sum, schema) => sum + schema.tables.length, 0),
+			0
+		)
+	);
+
+	let selected = $state<CatalogTarget | null>(null);
+	const active = $derived(resolveTarget(tree, selected));
+	const activeDialect = $derived(
+		tree.find((database) => database.name === active?.database)?.dialect ?? 'postgres'
+	);
+
+	function resolveTarget(
+		tree: ReturnType<typeof buildCatalogTree>,
+		target: CatalogTarget | null
+	): CatalogTarget | null {
+		if (target) {
+			const database = tree.find((candidate) => candidate.name === target.database);
+			const schema = database?.schemas.find((candidate) => candidate.name === target.schema);
+			if (database && schema) return target;
+		}
+		const database = tree[0];
+		const schema = database?.schemas[0];
+		return database && schema ? { database: database.name, schema: schema.name } : null;
+	}
+
+	// + Attach DB
+	let attachOpen = $state(false);
+	let attachName = $state('');
+	let attachDialect = $state('duckdb');
+	let attachError = $state('');
+
+	function submitAttach(event: SubmitEvent): void {
+		event.preventDefault();
+		attachError = '';
+		if (!onAttachDatabase) return;
+		const name = attachName.trim();
+		const error = onAttachDatabase(name, attachDialect);
+		if (error) {
+			attachError = error;
+			return;
+		}
+		selected = { database: name, schema: 'public' };
+		attachName = '';
+		attachOpen = false;
+	}
+
+	// + Add Schema
+	let schemaOpen = $state(false);
+	let schemaName = $state('');
+	let schemaError = $state('');
+
+	function submitSchema(event: SubmitEvent): void {
+		event.preventDefault();
+		schemaError = '';
+		if (!onAddSchema || !active) return;
+		const name = schemaName.trim();
+		const error = onAddSchema(active.database, name);
+		if (error) {
+			schemaError = error;
+			return;
+		}
+		selected = { database: active.database, schema: name };
+		schemaName = '';
+		schemaOpen = false;
+	}
 
 	let mountOpen = $state(true);
 	let mountSelection = $state<string[]>([]);
 	let mountedFor = $state('');
 
 	$effect(() => {
-		const databases = discoveredDatabases;
-		if (!databases || databases.length <= MOUNT_LIMIT) return;
-		const key = databases.map((database) => database.name).join('\u0000');
+		const declared = discoveredDatabases;
+		if (!declared || declared.length <= MOUNT_LIMIT) return;
+		const key = declared.map((database) => database.name).join('\u0000');
 		if (mountedFor === key) return;
 		mountedFor = key;
-		mountSelection = databases.slice(0, MOUNT_LIMIT).map((database) => database.name);
+		mountSelection = declared.slice(0, MOUNT_LIMIT).map((database) => database.name);
 		mountOpen = true;
 	});
 
@@ -84,13 +167,95 @@ import type { DiscoveredDatabase } from '#lib/types/plan';
 	tag={presetName || 'preset'}
 	info="Table statistics and indexes the deterministic Wasm cost model reads; presets are static JSON."
 >
-	{#if catalog.tables.length > 0 || activeDatabases?.length}
-		<CatalogTree
-			{catalog}
-			databases={activeDatabases}
-			fallbackDatabase={presetName || 'catalog'}
-		/>
+	<div class="scope-bar">
+		<div class="scope-counts">
+			<strong>{tree.length}</strong> {tree.length === 1 ? 'Database' : 'Databases'}
+			<span class="dot">·</span>
+			<strong>{schemaCount}</strong> {schemaCount === 1 ? 'Schema' : 'Schemas'}
+			<span class="dot">·</span>
+			<strong>{tableCount}</strong> {tableCount === 1 ? 'Table' : 'Tables'}
+		</div>
+		<div class="scope-actions">
+			{#if onAttachDatabase}
+				<button
+					class="btn-mini"
+					type="button"
+					aria-expanded={attachOpen}
+					onclick={() => {
+						attachOpen = !attachOpen;
+						attachError = '';
+					}}
+				>
+					+ Attach DB
+				</button>
+			{/if}
+			{#if onAddSchema}
+				<button
+					class="btn-mini"
+					type="button"
+					disabled={!active}
+					aria-expanded={schemaOpen}
+					onclick={() => {
+						schemaOpen = !schemaOpen;
+						schemaError = '';
+					}}
+				>
+					+ Add Schema
+				</button>
+			{/if}
+		</div>
+	</div>
+
+	{#if active}
+		<nav class="scope-crumb" aria-label="Active catalog scope">
+			<span>DB: <strong>{active.database}</strong></span>
+			<span class="dialect">[{activeDialect}]</span>
+			<span class="arrow" aria-hidden="true">→</span>
+			<span>Schema: <strong>{active.schema}</strong></span>
+		</nav>
 	{/if}
+
+	{#if attachOpen && onAttachDatabase}
+		<form class="inline-form" onsubmit={submitAttach}>
+			<label for="attach-name">Database name</label>
+			<input id="attach-name" bind:value={attachName} placeholder="warehouse" />
+			<label for="attach-dialect">Dialect</label>
+			<select id="attach-dialect" bind:value={attachDialect}>
+				{#each DIALECTS as option (option)}
+					<option value={option}>{option}</option>
+				{/each}
+			</select>
+			{#if attachError}<p class="error" role="alert">{attachError}</p>{/if}
+			<div class="form-actions">
+				<button class="btn-primary" type="submit">Attach database</button>
+				<button class="btn-soft" type="button" onclick={() => (attachOpen = false)}>Cancel</button>
+			</div>
+		</form>
+	{/if}
+
+	{#if schemaOpen && onAddSchema && active}
+		<form class="inline-form" onsubmit={submitSchema}>
+			<label for="schema-name">Schema name in {active.database}</label>
+			<input id="schema-name" bind:value={schemaName} placeholder="analytics" />
+			{#if schemaError}<p class="error" role="alert">{schemaError}</p>{/if}
+			<div class="form-actions">
+				<button class="btn-primary" type="submit">Add schema</button>
+				<button class="btn-soft" type="button" onclick={() => (schemaOpen = false)}>Cancel</button>
+			</div>
+		</form>
+	{/if}
+
+	<CatalogTree
+		{catalog}
+		databases={activeDatabases}
+		fallbackDatabase={presetName || 'catalog'}
+		activeDatabase={active?.database}
+		activeSchema={active?.schema}
+		onTarget={(database, schema) => (selected = { database, schema })}
+		onDeleteTable={onDeleteTable}
+		onAddTable={(target, table) => onAddTable(table, target)}
+	/>
+
 	<CatalogEditor
 		{catalog}
 		{presets}
@@ -98,8 +263,7 @@ import type { DiscoveredDatabase } from '#lib/types/plan';
 		{busy}
 		{onSelectPreset}
 		{onParse}
-		{onAddTable}
-		{onDeleteTable}
+		{onImport}
 		{onAddIndex}
 		{onDeleteIndex}
 	/>
@@ -155,6 +319,145 @@ import type { DiscoveredDatabase } from '#lib/types/plan';
 {/if}
 
 <style>
+	.scope-bar {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.5rem;
+		margin-bottom: 0.4rem;
+	}
+
+	.scope-counts {
+		color: var(--text-muted);
+		font-family: var(--mono);
+		font-size: 11px;
+	}
+
+	.scope-counts strong {
+		color: var(--text-primary);
+	}
+
+	.dot {
+		color: var(--border-strong);
+	}
+
+	.scope-actions {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.35rem;
+	}
+
+	.btn-mini {
+		border: 1px solid var(--border-crisp);
+		border-radius: 5px;
+		background: #ffffff;
+		padding: 0.25rem 0.5rem;
+		color: #1e293b;
+		font-size: 11px;
+		font-weight: 500;
+		cursor: pointer;
+	}
+
+	.btn-mini:hover:not(:disabled) {
+		background: #f1f5f9;
+		border-color: #94a3b8;
+	}
+
+	.btn-mini:disabled {
+		opacity: 0.55;
+		cursor: not-allowed;
+	}
+
+	.scope-crumb {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 0.3rem;
+		margin-bottom: 0.5rem;
+		border-bottom: 1px dashed var(--border-crisp);
+		padding-bottom: 0.4rem;
+		color: var(--text-muted);
+		font-family: var(--mono);
+		font-size: 10.5px;
+	}
+
+	.scope-crumb strong {
+		color: var(--text-primary);
+		font-weight: 600;
+	}
+
+	.scope-crumb .dialect {
+		color: var(--text-muted);
+	}
+
+	.arrow {
+		color: var(--border-strong);
+	}
+
+	.inline-form {
+		display: grid;
+		gap: 0.3rem;
+		margin-bottom: 0.6rem;
+		border: 1px dashed var(--border-strong);
+		border-radius: 6px;
+		background: var(--bg-subtle);
+		padding: 0.7rem;
+	}
+
+	.inline-form label {
+		color: var(--text-muted);
+		font-size: 10.5px;
+	}
+
+	.inline-form input,
+	.inline-form select {
+		font-size: 13px;
+	}
+
+	.form-actions {
+		display: flex;
+		gap: 0.5rem;
+		margin-top: 0.2rem;
+	}
+
+	.btn-soft,
+	.btn-primary {
+		display: inline-flex;
+		align-items: center;
+		font-size: 12px;
+		font-weight: 500;
+		padding: 0.45rem 0.75rem;
+		border-radius: 6px;
+		cursor: pointer;
+	}
+
+	.btn-soft {
+		background-color: #ffffff;
+		color: #1e293b;
+		border: 1px solid #cbd5e1;
+	}
+
+	.btn-primary {
+		background-color: #0d9488;
+		color: #ffffff;
+		border: 1px solid #0f766e;
+	}
+
+	.btn-soft:focus-visible,
+	.btn-primary:focus-visible,
+	.btn-mini:focus-visible {
+		outline: 2px solid var(--accent);
+		outline-offset: 2px;
+	}
+
+	.error {
+		margin: 0.2rem 0 0;
+		color: var(--danger);
+		font-family: var(--mono);
+		font-size: 12px;
+	}
+
 	.mount-backdrop {
 		position: fixed;
 		inset: 0;
@@ -269,6 +572,9 @@ import type { DiscoveredDatabase } from '#lib/types/plan';
 	}
 
 	@media (max-width: 768px) {
+		.btn-mini,
+		.btn-soft,
+		.btn-primary,
 		.mount-cancel,
 		.mount-confirm {
 			min-height: 44px;

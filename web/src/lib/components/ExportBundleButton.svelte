@@ -1,7 +1,7 @@
 <script lang="ts">
 	// Presentation only: the session builds the files, this menu downloads one
 	// zip, three separate files, or a single file. No cost math, no credentials.
-	import { downloadFiles, downloadZip, type ExportFile } from '#lib/export/bundle';
+	import { archiveFiles, downloadFiles, downloadZip, type ExportFile } from '#lib/export/bundle';
 
 	let {
 		onExport,
@@ -30,7 +30,7 @@
 	function bundle(): void {
 		open = false;
 		const files = onExport();
-		if (files) downloadZip(files);
+		if (files) downloadZip(archiveFiles(files, onExportSchema?.() ?? null));
 	}
 
 	function separate(): void {

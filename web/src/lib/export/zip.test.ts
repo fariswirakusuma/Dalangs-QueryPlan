@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import { archiveFiles, buildExportBundle, bundleFiles } from './bundle';
+import { buildSchemaSql } from './schema';
 import { crc32, zipFiles } from './zip';
 
 interface ParsedEntry {
@@ -39,11 +41,27 @@ async function parseZip(blob: Blob): Promise<{ entries: ParsedEntry[]; bytes: Ui
 }
 
 describe('zipFiles', () => {
-	it('round-trips two stored files with matching sizes and CRC32', async () => {
-		const files = [
-			{ name: 'migration_up.sql', content: 'CREATE INDEX idx_a ON t (a);\n' },
-			{ name: 'audit_receipt.json', content: '{"ok":true}\n' }
-		];
+	it('round-trips the four-file export archive with matching names, order, sizes and CRC32', async () => {
+		const generatedAt = '2026-01-01T00:00:00.000Z';
+		const schema = {
+			name: 'schema.sql',
+			content: buildSchemaSql({
+				catalog: {
+					tables: [{ name: 'orders', rows: 1, columns: [{ name: 'id', type: 'integer' }] }]
+				},
+				databaseName: 'ecommerce',
+				dialect: 'postgres',
+				generatedAt
+			})
+		};
+		const files = archiveFiles(bundleFiles(buildExportBundle({ generatedAt })), schema);
+		expect(files.map((file) => file.name)).toEqual([
+			'migration_up.sql',
+			'migration_down.sql',
+			'audit_receipt.json',
+			'schema.sql'
+		]);
+
 		const blob = zipFiles(files);
 		expect(blob.type).toBe('application/zip');
 		const { entries, bytes } = await parseZip(blob);

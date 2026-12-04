@@ -23,7 +23,7 @@ stated. The reference specification is the Worldwide Agentic Web MVP
 | 4 | After approval, load an exact named network from a second origin and run it locally | `peerUrl.ts` requires `<site_base>/<network_name>` and an exact `name` match; `peerManifest.ts` fetches and validates the definition; `peerExecutor.ts` runs it in the caller's browser. `web/e2e/peer-second-origin.spec.ts` covers the flow. | Enforced |
 | 5 | Show that a second site never receives the user key and cannot change the caller's router | `peerExecutor.ts` runs the peer with the caller's `InferenceConfig`; only `streamChat` attaches the key, to the caller's router. A peer manifest's inference metadata is informational. `peerExecutor.test.ts` asserts `keySent: false`. | Enforced |
 | 6 | Show that private context is absent at the peer unless a named field is explicitly allowed | `slydataGuard.ts` stores only declared fields, rejects credential-shaped names/values, and exports only `scope: peer_allowed` fields. `dalangs_network.json` declares `query_text` and `plan_summary` as peer-allowed and `catalog_stats` as `local_only`. `slydataGuard.test.ts` covers the filtering. | Enforced |
-| 7 | Stop an invalid network, a composition cycle, an over-budget request, and a denied origin with visible errors | `validateContractSet()` rejects an invalid manifest/network before boot. `activeCycle()` stops an active `A -> B -> A` delegation with `active delegation cycle`. `max_delegation_depth` (4), `max_agent_invocations` (12), `max_turns` (8), `max_remote_calls` (6), and `max_run_ms` (600000) bound a run. The proxy returns `403` for a denied origin. A `write`/`destructive` MCP apply is refused by the metadata-only bridge and counted in `destructive_statements_blocked_count`. Errors surface in the session or dialog. | Enforced |
+| 7 | Stop an invalid network, a composition cycle, an over-budget request, and a denied origin with visible errors | `validateContractSet()` rejects an invalid manifest/network before boot. `activeCycle()` stops an active `A -> B -> A` delegation with `active delegation cycle`. `max_delegation_depth` (4), `max_agent_invocations` (12), `max_turns` (8, with tighter per-agent budgets), `max_remote_calls` (6), and `max_run_ms` (600000) bound a run. The proxy returns `403` for a denied origin. A `write`/`destructive` MCP apply is refused by the metadata-only bridge and counted in `destructive_statements_blocked_count`. Errors surface in the session or dialog. | Enforced |
 
 ### Check 2 evidence: BYOK / model policy
 
@@ -65,25 +65,31 @@ only catalog/statistics and plan metadata, dropping row-shaped keys such as
 
 ### Demo MCP endpoint
 
-`web/static/dalangs_network.json` declares `mcp.servers: ["/api/mcp"]`,
-`mcp.tools: ["introspect_catalog"]`, and `mcp.mode: "read_only"`;
-`agent-manifest.json` publishes the same server path in its `mcp` block. The
-relative path is resolved against the API base the browser already uses for
-`/api/chat`, so it works on Vercel and against the local proxy.
+`web/static/dalangs_network.json` declares `mcp.servers: ["/api/mcp"]` and
+`mcp.mode: "read_only"`; `agent-manifest.json` publishes the same server path
+and both read-only tools in its `mcp` block. The relative path is resolved
+against the API base the browser already uses for `/api/chat`, so it works on
+Vercel and against the local proxy.
 
 `backend/internal/proxy/mcp.go` serves `POST /api/mcp` behind the same origin
 guard, CORS policy, rate limit, and body limit as `/api/chat`:
 
 - **Stateless JSON-RPC 2.0.** `initialize`, `tools/list`, and `tools/call` for
-  `introspect_catalog` only. A message with no `id` is a notification and gets
-  `202` with no body; every JSON-RPC error is HTTP `200` with an `error`
-  envelope (`-32600`, `-32601`, `-32602`).
+  `introspect_catalog` and `explain_plan`. A message with no `id` is a
+  notification and gets `202` with no body; every JSON-RPC error is HTTP `200`
+  with an `error` envelope (`-32600`, `-32601`, `-32602`).
 - **Built-in fixture.** `mcp_fixture.json` is embedded in the binary
   (`warehouse_mesh`, `ecommerce`). The handler serves those bytes; it executes
   no SQL and does not read `web/static/presets/`.
-- **No `explain_plan`.** The demo server advertises exactly one tool because the
-  proxy has no SQL engine and must not invent plan data. The browser client
-  still allowlists `explain_plan` for real third-party servers.
+- **`explain_plan` does not compute cost.** It returns catalog-derived plan
+  metadata for one table: `database`, `schema`, `table`, `rows`, `pageSize`,
+  `accessPath` (`IndexScan` when the table declares an index, else `SeqScan`),
+  `indexes` (`{name, columns, unique}`), `columns` (count), and a `note` naming
+  the browser Wasm engine. No cost field exists in the response, so the proxy
+  cannot invent one; the local `run_cost_model` action remains the only cost
+  authority. It is not a SQL `EXPLAIN`: the arguments select a fixture table.
+  `preset` defaults to `warehouse_mesh`, `table` to the preset's first table,
+  and the same input returns the same bytes.
 - **No upstream, no credentials, no SSRF.** The handler reads no URL from the
   request or the environment, dials nothing, and never reads, echoes, or logs a
   credential. It is not an MCP client.
@@ -112,8 +118,10 @@ builds every file in the browser from the already-computed Wasm plan, the
 active catalog, and the session audit trail; there is no server round trip and
 no credential read. Its menu offers:
 
-- **Bundle (.zip)**, the first and recommended choice: one archive with the
-  three files. `web/src/lib/export/zip.ts` is a store-only ZIP writer (method 0,
+- **Bundle (.zip)**, the first and recommended choice: one archive with
+  `migration_up.sql`, `migration_down.sql`, `schema.sql`, and
+  `audit_receipt.json` (the schema file is included whenever the active catalog
+  yields one). `web/src/lib/export/zip.ts` is a store-only ZIP writer (method 0,
   CRC32) with no dependency and no compression; one download avoids the browser
   blocking three sequential downloads.
 - **Separate files**: the three individual downloads.
@@ -127,10 +135,14 @@ no credential read. Its menu offers:
 
 | File | Contents |
 | --- | --- |
-| `migration_up.sql` | Accepted `CREATE INDEX` statements (or the candidate's own DDL), in recommendation order. Only candidates that measurably reduce cost: the Go verifier drops every `<= 0` reduction, so a 0% candidate cannot reach the file |
+| `migration_up.sql` | Accepted `CREATE INDEX` statements (or the candidate's own DDL), in recommendation order. Only candidates with `CostReductionPct > 0`: the Go verifier drops every `<= 0` reduction, so a 0% candidate cannot reach the file |
 | `migration_down.sql` | The inverse (`DROP INDEX`), in reverse order, with dialect-aware quoting |
 | `audit_receipt.json` | `bundle_version`, `profile`, `generated_at`, `dialect`, `plan_summary`, `plan` (`before_cost`, `after_cost`, `delta_percent`, access paths), accepted/rejected candidates, migration filenames, `model` (`mode`, `model`, `router`), `audit_trail`, and `credentials_included: false` |
-| `schema.sql` | A semantically equivalent schema: databases, schemas, tables, and indexes reconstructed from catalog statistics, with declared types or a per-dialect default |
+| `schema.sql` | A semantically equivalent schema of the whole active catalog: databases, schemas, tables, and every index reconstructed from catalog statistics, with declared types or a per-dialect default |
+
+`migration_up.sql` and `schema.sql` are not the same list: the migration is
+accepted-only, while `schema.sql` describes the whole active catalog, including
+indexes that were never candidates.
 
 `redactSecrets()` removes credential-shaped keys and values from the audit
 trail, so a key or token cannot be carried out even if a caller passes a larger
@@ -193,10 +205,19 @@ The same result carries `effect_classification` per statement and a `risk`
 note on a destructive `PlanSummary`. The wasm boundary never receives a
 credential, and it never returns SQL text or an AST.
 
+Catalog imports are the same boundary: pasted DDL/CSV, uploaded `.sql`/`.csv`
+files, and `.sql`/`.csv` entries inside a `.zip` all reach `parseCatalog` in
+that worker. The ZIP reader is local and dependency-free (store and deflate,
+5 MB decompressed cap, encrypted entries rejected), `ATTACH` URIs are stripped
+in the browser and again in Go Wasm, and the session is mutated only after
+every selected file parses.
+
 ### 5. Bounded orchestration
 
 `orchestrator.ts` enforces `max_turns`, `max_agent_invocations`,
-`max_delegation_depth`, `max_remote_calls`, and `max_run_ms`. Each run owns one
+`max_delegation_depth`, `max_remote_calls`, and `max_run_ms`. An agent may
+declare a tighter `max_turns` (the published agents use 4/2/2) and the
+validator rejects a budget above the network ceiling. Each run owns one
 `AbortController`, cancelled before a new turn starts. Delegation is checked
 against `allow_delegation` and the target agent's input schema. Model streaming
 uses SSE; a tool call is validated before dispatch. `activeCycle()` tracks the

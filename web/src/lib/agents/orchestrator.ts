@@ -161,7 +161,8 @@ export interface RunResult {
 
 export interface AgentProgress {
 	agent: string;
-	status: 'active' | 'done' | 'failed';
+	/** `fallback` means the model step failed and the local path answered. */
+	status: 'active' | 'done' | 'failed' | 'fallback';
 }
 
 /** One MCP tool exposed to the model, namespaced by its server. */
@@ -478,7 +479,9 @@ export class AgentRuntime {
 			this.#onProgress?.({ agent: agent.name, status: 'failed' });
 			throw new Error(`${agent.name} output rejected by its schema: ${problems.join('; ')}`);
 		}
-		this.#onProgress?.({ agent: agent.name, status: 'done' });
+		// A step that fell back to the local path is not a completed model step:
+		// the graph must show amber, not a green check.
+		this.#onProgress?.({ agent: agent.name, status: stepError ? 'fallback' : 'done' });
 
 		ctx.trace.push({
 			agent: agent.name,
@@ -558,13 +561,17 @@ export class AgentRuntime {
 		slot: InferenceConfig
 	): Promise<unknown> {
 		const limits = this.#network.limits;
-		const tools = this.#chatTools(agent);
+		// A leaf agent that already received the plan does not need a tool: a
+		// model that keeps calling it would burn max_turns before the fallback.
+		const leafWithPlan = agent.role === 'specialist' && ctx.plan !== undefined;
+		const tools = leafWithPlan ? [] : this.#chatTools(agent);
+		const budget = Math.max(1, Math.min(agent.max_turns ?? limits.max_turns, limits.max_turns));
 		const messages: ChatMessage[] = [
 			{ role: 'system', content: systemPrompt(agent) },
 			{ role: 'user', content }
 		];
 
-		for (let turn = 0; turn < limits.max_turns; turn++) {
+		for (let turn = 0; turn < budget; turn++) {
 			// A previous agent already proved the provider is down: do not spend
 			// another deadline on this turn.
 			if (ctx.modelUnavailable) throw new InferenceError(ctx.modelUnavailable, 0);
@@ -612,7 +619,7 @@ export class AgentRuntime {
 				messages.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify(payload) });
 			}
 		}
-		throw new Error(`${agent.name} exceeded max_turns (${limits.max_turns})`);
+		throw new Error(`${agent.name} exceeded max_turns (${budget})`);
 	}
 
 	/**
@@ -657,6 +664,9 @@ export class AgentRuntime {
 			if (!agent.tools.includes('run_cost_model')) {
 				throw new Error(`${agent.name} is not allowed to call run_cost_model`);
 			}
+			// A specialist works from the plan it was handed; recomputing it only
+			// repeats work and can loop. The front agent may still ask what-if.
+			if (agent.role === 'specialist' && ctx.plan) return ctx.plan;
 			return this.#costModel(ctx, args.params);
 		}
 

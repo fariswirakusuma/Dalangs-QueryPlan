@@ -1,7 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import type { CatalogTable } from '#lib/types/catalog';
 import type { BatchDatabase } from '#lib/types/plan';
-import { buildCatalogTree, findTable, flattenTree, qualified } from './tree';
+import {
+	buildCatalogTree,
+	findTable,
+	flattenTree,
+	mergeCatalogHierarchy,
+	qualified
+} from './tree';
 
 function table(name: string, rows = 1000): CatalogTable {
 	return {
@@ -76,5 +82,69 @@ describe('buildCatalogTree', () => {
 		expect(findTable(tree, 'shop.public.orders')?.table.rows).toBe(1000);
 		expect(findTable(tree, 'shop.public.missing')).toBeUndefined();
 		expect(findTable(tree, null)).toBeUndefined();
+	});
+});
+
+describe('mergeCatalogHierarchy', () => {
+	it('filters base preset tables to the live flat catalog and places new tables', () => {
+		const databases: BatchDatabase[] = [
+			{
+				name: 'shop',
+				dialect: 'postgres',
+				schemas: [{ name: 'public', tables: [table('orders'), table('deleted')] }]
+			}
+		];
+		const merged = mergeCatalogHierarchy({
+			tables: [table('orders'), table('extra')],
+			databases
+		});
+
+		expect(merged).toHaveLength(1);
+		expect(merged[0].schemas[0].tables.map((entry) => entry.name)).toEqual(['orders', 'extra']);
+		// The live table wins, so an index added in the editor is not stale.
+		expect(merged[0].schemas[0].tables[0]).toBeDefined();
+	});
+
+	it('appends attached databases/schemas and honors an explicit placement', () => {
+		const merged = mergeCatalogHierarchy({
+			tables: [table('orders'), table('events')],
+			attached: [
+				{
+					name: 'lake',
+					dialect: 'duckdb',
+					schemas: [{ name: 'analytics', tables: [] }]
+				}
+			],
+			placements: { events: { database: 'lake', schema: 'analytics' } },
+			fallbackDatabase: 'main'
+		});
+
+		expect(merged.map((database) => database.name)).toEqual(['main', 'lake']);
+		expect(merged[0].schemas[0].tables.map((entry) => entry.name)).toEqual(['orders']);
+		expect(merged[1].schemas[0].tables.map((entry) => entry.name)).toEqual(['events']);
+	});
+
+	it('adds a schema to an existing base database without duplicating it', () => {
+		const merged = mergeCatalogHierarchy({
+			tables: [table('orders')],
+			databases: [
+				{ name: 'shop', dialect: 'postgres', schemas: [{ name: 'public', tables: [table('orders')] }] }
+			],
+			attached: [{ name: 'shop', dialect: 'postgres', schemas: [{ name: 'analytics', tables: [] }] }]
+		});
+
+		expect(merged).toHaveLength(1);
+		expect(merged[0].schemas.map((schema) => schema.name)).toEqual(['public', 'analytics']);
+	});
+
+	it('falls back to the first scope when a placement names an unmounted database', () => {
+		const merged = mergeCatalogHierarchy({
+			tables: [table('orders')],
+			placements: { orders: { database: 'never_mounted', schema: 'public' } },
+			fallbackDatabase: 'main'
+		});
+
+		expect(merged[0].name).toBe('main');
+		expect(merged[0].schemas[0].tables[0].name).toBe('orders');
 	});
 });

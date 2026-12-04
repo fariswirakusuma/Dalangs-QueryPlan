@@ -5,6 +5,11 @@
 import type { CatalogTable } from '#lib/types/catalog';
 import type { BatchDatabase } from '#lib/types/plan';
 
+export interface CatalogTarget {
+	database: string;
+	schema: string;
+}
+
 export interface CatalogTableNode {
 	database: string;
 	schema: string;
@@ -86,6 +91,100 @@ export function buildCatalogTree(
 			]
 		}
 	];
+}
+
+/**
+ * The single hierarchy the UI renders: a base federation/preset filtered to
+ * the live flat catalog, plus databases and schemas attached this session, plus
+ * flat tables placed under a chosen `db.schema` (or the first one).
+ *
+ * The flat catalog stays canonical, so deleting a table removes it from the
+ * tree even when the base preset still carries it.
+ */
+export function mergeCatalogHierarchy(options: {
+	tables: readonly CatalogTable[];
+	databases?: readonly BatchDatabase[] | null;
+	attached?: readonly BatchDatabase[] | null;
+	placements?: Record<string, CatalogTarget>;
+	fallbackDatabase?: string;
+	fallbackDialect?: string;
+}): BatchDatabase[] {
+	const {
+		tables,
+		databases,
+		attached,
+		placements = {},
+		fallbackDatabase = 'catalog',
+		fallbackDialect = 'postgres'
+	} = options;
+
+	const base: BatchDatabase[] =
+		databases && databases.length > 0
+			? databases.map((database) => ({
+					name: database.name,
+					dialect: database.dialect || fallbackDialect,
+					schemas: (database.schemas ?? []).map((schema) => ({ name: schema.name, tables: [] }))
+				}))
+			: [
+					{
+						name: fallbackDatabase,
+						dialect: fallbackDialect,
+						schemas: [{ name: 'public', tables: [] }]
+					}
+				];
+
+	for (const extra of attached ?? []) {
+		let database = base.find((candidate) => candidate.name === extra.name);
+		if (!database) {
+			database = {
+				name: extra.name,
+				dialect: extra.dialect || fallbackDialect,
+				schemas: []
+			};
+			base.push(database);
+		}
+		for (const schema of extra.schemas ?? []) {
+			if (!database.schemas.some((candidate) => candidate.name === schema.name)) {
+				database.schemas.push({ name: schema.name, tables: [] });
+			}
+		}
+	}
+
+	const live = new Map(tables.map((table) => [table.name, table] as const));
+	const placed = new Set<string>();
+	// Base tables must exist in the live flat catalog, or a preset would keep
+	// showing a table the visitor deleted.
+	for (const database of base) {
+		for (const schema of database.schemas) {
+			const source = databases?.find((candidate) => candidate.name === database.name);
+			const sourceSchema = source?.schemas?.find((candidate) => candidate.name === schema.name);
+			for (const table of sourceSchema?.tables ?? []) {
+				const current = live.get(table.name);
+				if (!current || placed.has(table.name)) continue;
+				schema.tables.push(current);
+				placed.add(table.name);
+			}
+		}
+	}
+
+	for (const table of tables) {
+		if (placed.has(table.name)) continue;
+		const target = placements[table.name];
+		let database = target && base.find((candidate) => candidate.name === target.database);
+		if (!database) database = base[0];
+		let schema = target && database.schemas.find((candidate) => candidate.name === target.schema);
+		if (!schema) {
+			schema = database.schemas[0];
+			if (!schema) {
+				schema = { name: 'public', tables: [] };
+				database.schemas.push(schema);
+			}
+		}
+		schema.tables.push(table);
+		placed.add(table.name);
+	}
+
+	return base;
 }
 
 export function findTable(

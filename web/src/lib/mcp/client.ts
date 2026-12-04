@@ -90,7 +90,9 @@ export function isAllowedMcpTool(name: string): name is McpAllowedTool {
 }
 
 const INTROSPECT_ARG_KEYS = new Set(['database', 'schema']);
-const EXPLAIN_ARG_KEYS = new Set(['sql', 'dry_run']);
+// The demo fixture answers with catalog-derived metadata for preset/table;
+// sql/dry_run stay allowed for a real third-party server. No row keys.
+const EXPLAIN_ARG_KEYS = new Set(['sql', 'dry_run', 'preset', 'table']);
 
 /**
  * Only metadata arguments are forwarded. A model that adds `include_rows` or a

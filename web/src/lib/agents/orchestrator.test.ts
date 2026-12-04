@@ -5,6 +5,7 @@ import {
 	parseToolArguments,
 	RUNTIME_METRICS,
 	type ActionClient,
+	type AgentProgress,
 	type McpAgentTool
 } from './orchestrator';
 import type { McpCallResult } from './mcpClient';
@@ -69,6 +70,7 @@ function harness(
 		agentInference?: Record<string, InferenceConfig>;
 		mcpTools?: McpAgentTool[];
 		callMcp?: (server: string, tool: string, args: unknown) => Promise<McpCallResult>;
+		onProgress?: (event: AgentProgress) => void;
 	} = {}
 ) {
 	const metrics = new RecordingSink();
@@ -97,7 +99,8 @@ function harness(
 		inference: overrides.inference ?? null,
 		agentInference: overrides.agentInference,
 		mcpTools: overrides.mcpTools,
-		callMcp: overrides.callMcp
+		callMcp: overrides.callMcp,
+		onProgress: overrides.onProgress
 	});
 	return { runtime, metrics, consent, actions, call };
 }
@@ -203,17 +206,29 @@ describe('per-agent endpoint slots', () => {
 			})
 		);
 
+		const statuses: string[] = [];
 		const { runtime } = harness({
 			inference: { mode: 'router', endpoint: '/default' },
-			agentInference: { query_orchestrator: { mode: 'router', endpoint: '/slot-orchestrator' } }
+			agentInference: { query_orchestrator: { mode: 'router', endpoint: '/slot-orchestrator' } },
+			onProgress: (event) => {
+				if (event.agent === 'query_orchestrator') statuses.push(event.status);
+			}
 		});
 
 		// The stub never returns JSON, so the loop runs out of turns and the step
 		// degrades to the local path — every call it made used its own slot.
 		const result = await runtime.run(input);
-		expect(urls.length).toBeGreaterThan(0);
 		expect(urls[0]).toBe('/slot-orchestrator');
-		expect(result.fallbackReason).toContain('max_turns');
+		// Per-agent budgets from the network JSON, not the global ceiling of 8:
+		// the front agent gets 4 turns, then each leaf gets its own 2. Before the
+		// per-agent cap every one of them could burn 8.
+		expect(urls.slice(0, 4)).toEqual(Array(4).fill('/slot-orchestrator'));
+		expect(urls.slice(4)).toEqual(Array(4).fill('/default'));
+		expect(result.fallbackReason).toContain('max_turns (4)');
+		// A degraded step is reported as fallback, never as done: the graph must
+		// show amber, not a green check.
+		expect(statuses).toContain('fallback');
+		expect(statuses).not.toContain('done');
 	});
 
 	it('falls back to the default slot for an agent without one', async () => {

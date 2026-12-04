@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { PlanResult } from '#lib/types/plan';
-import { buildExportBundle, bundleFiles } from './bundle';
+import { archiveFiles, buildExportBundle, bundleFiles } from './bundle';
+import { buildSchemaSql } from './schema';
 
 const plan: PlanResult = {
 	before: {
@@ -149,5 +150,47 @@ describe('buildExportBundle', () => {
 			'migration_down.sql',
 			'audit_receipt.json'
 		]);
+	});
+
+	it('appends schema.sql as the fourth zip entry, leaving separate downloads at three', () => {
+		const trio = bundleFiles(buildExportBundle({ plan, generatedAt: '2026-01-01T00:00:00.000Z' }));
+		const schema = { name: 'schema.sql', content: 'CREATE TABLE orders (id integer);\n' };
+		expect(archiveFiles(trio, schema).map((file) => file.name)).toEqual([
+			'migration_up.sql',
+			'migration_down.sql',
+			'audit_receipt.json',
+			'schema.sql'
+		]);
+		expect(archiveFiles(trio, null)).toBe(trio);
+	});
+
+	it('keeps schema.sql complete while migration_up.sql stays accepted-only', () => {
+		const schema = buildSchemaSql({
+			catalog: {
+				tables: [
+					{
+						name: 'orders',
+						rows: 1_000,
+						columns: [{ name: 'customer_id' }, { name: 'created_at' }],
+						indexes: [
+							{ name: 'idx_orders_customer', columns: ['customer_id'] },
+							{ name: 'idx_orders_created', columns: ['created_at'] }
+						]
+					}
+				]
+			},
+			databaseName: 'shop',
+			dialect: 'postgres',
+			generatedAt: '2026-01-01T00:00:00.000Z'
+		});
+		const bundle = buildExportBundle({
+			plan,
+			projection: { candidates_evaluated: [projection.candidates_evaluated[0]] },
+			generatedAt: '2026-01-01T00:00:00.000Z'
+		});
+
+		expect(schema).toContain('idx_orders_created');
+		expect(bundle['migration_up.sql']).not.toContain('idx_orders_created');
+		expect(bundle['migration_up.sql']).toContain('idx_orders_customer');
 	});
 });

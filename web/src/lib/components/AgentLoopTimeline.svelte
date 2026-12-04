@@ -22,7 +22,7 @@
 		stages = {}
 	}: {
 		agents: string[];
-		status: Record<string, 'active' | 'done' | 'failed'>;
+		status: Record<string, 'active' | 'done' | 'failed' | 'fallback'>;
 		startedAt?: Record<string, number>;
 		models?: Record<string, string>;
 		limits?: NetworkDefinition['limits'];
@@ -75,8 +75,8 @@
 	{/if}
 	{#if fallbackReason}
 		<p class="llm-error" role="status">
-			<strong>Deterministic Fallback (LLM error: {fallbackReason})</strong> — the failed step ran from the local Wasm
-			plan instead. The provider message is shown verbatim.
+			<strong>Deterministic Rationale &amp; Trade-offs (Wasm Fallback)</strong> — the failed model step ran from the
+			local Wasm plan instead. {fallbackReason}
 		</p>
 	{/if}
 	<AgentTrace {trace} />

@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { expandTableList, openTab, panel, ready, runPlan } from './support';
+import { openTab, panel, ready, runPlan } from './support';
 
 // End-to-end coverage of the published app: the contracts load and validate,
 // the Wasm module runs in its worker, a plan is projected, a catalog is parsed,
@@ -23,10 +23,10 @@ test('loads the published network and reports the inference mode', async ({ page
 	}
 
 	const catalog = panel(page, 'Catalog');
+	// The tree is the primary view: the label is qualified and the node carries
+	// the row count the Wasm cost model reads.
 	await expect(catalog.getByText('ecommerce.public.orders')).toBeVisible();
-	// The tree is the primary view; the flat list stays for per-table delete.
-	await expandTableList(catalog);
-	await expect(catalog.getByRole('row', { name: /orders/ })).toContainText('5,000,000');
+	await expect(catalog.getByRole('button', { name: /\.public\.orders/ }).first()).toContainText('5,000,000 rows');
 });
 
 test('exposes one endpoint slot per AI task', async ({ page }) => {
@@ -65,6 +65,32 @@ test('computes the plan in the worker and projects a missing index', async ({ pa
 	await expect(execRow).not.toContainText('—');
 });
 
+test('downloads the bundle as a zip from the six-item export menu', async ({ page }) => {
+	await ready(page);
+	await runPlan(page);
+
+	await page.getByRole('button', { name: 'Export SQL & Audit Bundle' }).click();
+	const menu = page.getByRole('menu', { name: 'Export options' });
+	await expect(menu.getByRole('menuitem')).toHaveCount(6);
+	for (const label of [
+		'Bundle (.zip)',
+		'Separate files',
+		'migration_up.sql',
+		'migration_down.sql',
+		'audit_receipt.json',
+		'schema.sql'
+	]) {
+		await expect(menu.getByRole('menuitem', { name: label })).toBeVisible();
+	}
+
+	const [download] = await Promise.all([
+		page.waitForEvent('download'),
+		menu.getByRole('menuitem', { name: 'Bundle (.zip)' }).click()
+	]);
+	expect(download.suggestedFilename()).toMatch(/\.zip$/);
+	await expect(menu).toHaveCount(0);
+});
+
 test('runs the agentic optimizer with 3 agents and shows rationale', async ({ page }) => {
 	// A real provider is slower than the deterministic path; the default 15s
 	// expect timeout is for local Wasm, not for three model turns. A slow free
@@ -97,9 +123,9 @@ test('parsing a catalog replaces the query with one that fits it', async ({ page
 
 	// The sample DDL creates "events"; the example query must follow the catalog
 	// instead of still asking for the e-commerce tables.
-	await page.getByText('Replace catalog from DDL or CSV').click();
+	await page.getByText('Import or attach schema').click();
 	await page.getByRole('button', { name: 'Use sample' }).click();
-	await page.getByRole('button', { name: 'Parse catalog' }).click();
+	await page.getByRole('button', { name: 'Import catalog' }).click();
 	await expect(panel(page, 'Catalog')).toContainText('events');
 	await expect(page.locator('#sql')).toHaveValue('SELECT * FROM events');
 
@@ -110,15 +136,16 @@ test('parsing a catalog replaces the query with one that fits it', async ({ page
 test('parses DDL into the catalog inside the worker', async ({ page }) => {
 	await ready(page);
 
-	await page.getByText('Replace catalog from DDL or CSV').click();
+	await page.getByText('Import or attach schema').click();
 	await page.locator('#source').fill(
 		'CREATE TABLE events (id BIGINT PRIMARY KEY, visitor_id BIGINT NOT NULL, kind TEXT NOT NULL);'
 	);
-	await page.getByRole('button', { name: 'Parse catalog' }).click();
+	await page.getByRole('button', { name: 'Import catalog' }).click();
 
 	const catalog = panel(page, 'Catalog');
-	await expandTableList(catalog);
-	await expect(catalog.getByRole('row', { name: /events/ })).toBeVisible();
+	// Preset becomes a custom draft, so assert the qualified suffix rather than
+	// the database segment: the table survived the parse and orders did not.
+	await expect(catalog.getByRole('button', { name: /\.public\.events/ }).first()).toBeVisible();
 	await expect(catalog).not.toContainText('orders');
 });
 

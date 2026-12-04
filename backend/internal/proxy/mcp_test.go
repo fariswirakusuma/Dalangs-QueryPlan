@@ -166,9 +166,10 @@ func TestMCPInitialize(t *testing.T) {
 	}
 }
 
-// Exactly one tool: the proxy has no SQL engine, so explain_plan must never be
-// advertised here. The browser still allowlists it for real third-party servers.
-func TestMCPToolsListServesOnlyIntrospectCatalog(t *testing.T) {
+// Exactly two tools, each with a declared input schema. Both answer from the
+// embedded fixture: the proxy has no SQL engine, so explain_plan returns only
+// catalog-derived metadata and never a cost.
+func TestMCPToolsListServesBothTools(t *testing.T) {
 	app := New(testConfig())
 	resp, body := mcpPost(t, app, `{"jsonrpc":"2.0","id":2,"method":"tools/list"}`, testOrigin)
 	if resp.StatusCode != http.StatusOK {
@@ -188,17 +189,19 @@ func TestMCPToolsListServesOnlyIntrospectCatalog(t *testing.T) {
 	if err := json.Unmarshal(env.Result, &result); err != nil {
 		t.Fatalf("result: %v", err)
 	}
-	if len(result.Tools) != 1 {
-		t.Fatalf("tools: %d, want exactly 1", len(result.Tools))
+	if len(result.Tools) != 2 {
+		t.Fatalf("tools: %d, want exactly 2", len(result.Tools))
 	}
-	if result.Tools[0].Name != "introspect_catalog" {
-		t.Fatalf("tool name: %q", result.Tools[0].Name)
-	}
-	if len(result.Tools[0].InputSchema) == 0 {
-		t.Fatal("tool has no inputSchema")
-	}
-	if strings.Contains(body, "explain_plan") {
-		t.Fatalf("explain_plan must not be advertised: %s", body)
+	for i, want := range []string{"introspect_catalog", "explain_plan"} {
+		if result.Tools[i].Name != want {
+			t.Fatalf("tool[%d] name: %q, want %q", i, result.Tools[i].Name, want)
+		}
+		if result.Tools[i].Description == "" {
+			t.Fatalf("tool %q has no description", want)
+		}
+		if !json.Valid(result.Tools[i].InputSchema) || len(result.Tools[i].InputSchema) == 0 {
+			t.Fatalf("tool %q has no valid inputSchema", want)
+		}
 	}
 }
 
@@ -264,6 +267,118 @@ func TestMCPIntrospectDefaultsToWarehouseMesh(t *testing.T) {
 	}
 }
 
+// explain runs one explain_plan tools/call and returns the structured payload
+// plus the whole response body. MCP requires text and structuredContent to
+// agree, so both are checked here for every explain_plan test.
+func explain(t *testing.T, app *fiber.App, args string) (json.RawMessage, string) {
+	t.Helper()
+	body := `{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"explain_plan"`
+	if args != "" {
+		body += `,"arguments":` + args
+	}
+	body += `}}`
+	resp, payload := mcpPost(t, app, body, testOrigin)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status %d: %s", resp.StatusCode, payload)
+	}
+	env := decodeEnvelope(t, payload)
+	if env.Error != nil {
+		t.Fatalf("rpc error %d: %s", env.Error.Code, env.Error.Message)
+	}
+	var result rpcCallResult
+	if err := json.Unmarshal(env.Result, &result); err != nil {
+		t.Fatalf("result: %v (%s)", err, env.Result)
+	}
+	if len(result.Content) != 1 || result.Content[0].Type != "text" {
+		t.Fatalf("content: %+v", result.Content)
+	}
+	if result.Content[0].Text != string(result.StructuredContent) {
+		t.Fatal("content[0].text and structuredContent disagree")
+	}
+	return result.StructuredContent, payload
+}
+
+func TestMCPExplainPlanReturnsCatalogMetadata(t *testing.T) {
+	app := New(testConfig())
+	raw, body := explain(t, app, `{"preset":"warehouse_mesh","table":"orders"}`)
+	var plan struct {
+		Database   string `json:"database"`
+		Schema     string `json:"schema"`
+		Table      string `json:"table"`
+		Rows       int    `json:"rows"`
+		PageSize   int    `json:"pageSize"`
+		AccessPath string `json:"accessPath"`
+		Indexes    []struct {
+			Name string `json:"name"`
+		} `json:"indexes"`
+		Columns int    `json:"columns"`
+		Note    string `json:"note"`
+	}
+	if err := json.Unmarshal(raw, &plan); err != nil {
+		t.Fatalf("metadata: %v (%s)", err, raw)
+	}
+	want := map[string]any{
+		"database": "oltp_pg", "schema": "public", "table": "orders",
+		"rows": 25000000, "pageSize": 8192, "accessPath": "IndexScan", "columns": 5,
+	}
+	got := map[string]any{
+		"database": plan.Database, "schema": plan.Schema, "table": plan.Table,
+		"rows": plan.Rows, "pageSize": plan.PageSize, "accessPath": plan.AccessPath, "columns": plan.Columns,
+	}
+	for key, value := range want {
+		if got[key] != value {
+			t.Errorf("%s: got %v, want %v (%s)", key, got[key], value, raw)
+		}
+	}
+	if len(plan.Indexes) != 2 || plan.Indexes[0].Name != "pk_orders" {
+		t.Fatalf("indexes: %+v", plan.Indexes)
+	}
+	if !strings.Contains(plan.Note, "browser Wasm engine") {
+		t.Fatalf("note must point at the Wasm engine as the cost authority: %q", plan.Note)
+	}
+	// No cost field anywhere: a number here would be invented by a proxy with no engine.
+	for _, forbidden := range []string{`"cost"`, `"total_cost"`, `"startup_cost"`} {
+		if strings.Contains(string(raw), forbidden) || strings.Contains(body, forbidden) {
+			t.Fatalf("explain_plan emitted %s: %s", forbidden, raw)
+		}
+	}
+}
+
+// No arguments: warehouse_mesh's first table, which is what a caller that sends
+// only {"name":"explain_plan"} should get.
+func TestMCPExplainPlanDefaults(t *testing.T) {
+	app := New(testConfig())
+	raw, _ := explain(t, app, "")
+	var plan struct {
+		Database string `json:"database"`
+		Table    string `json:"table"`
+	}
+	if err := json.Unmarshal(raw, &plan); err != nil {
+		t.Fatalf("metadata: %v (%s)", err, raw)
+	}
+	if plan.Database != "oltp_pg" || plan.Table != "customers" {
+		t.Fatalf("default table: %s.%s (%s)", plan.Database, plan.Table, raw)
+	}
+}
+
+func TestMCPExplainPlanIsDeterministic(t *testing.T) {
+	app := New(testConfig())
+	firstRaw, firstBody := explain(t, app, `{"preset":"ecommerce","table":"customers"}`)
+	secondRaw, secondBody := explain(t, app, `{"preset":"ecommerce","table":"customers"}`)
+	if string(firstRaw) != string(secondRaw) || firstBody != secondBody {
+		t.Fatalf("same input produced different bytes:\n%s\n%s", firstBody, secondBody)
+	}
+}
+
+func TestAccessPathFallsBackToSeqScan(t *testing.T) {
+	if got := accessPath(nil); got != "SeqScan" {
+		t.Fatalf("no indexes: %q", got)
+	}
+	if got := accessPath([]mcpIndex{{Name: "pk"}}); got != "IndexScan" {
+		t.Fatalf("one index: %q", got)
+	}
+}
+
 func TestMCPUnknownMethodIsMethodNotFound(t *testing.T) {
 	app := New(testConfig())
 	resp, body := mcpPost(t, app, `{"jsonrpc":"2.0","id":3,"method":"resources/read","params":{}}`, testOrigin)
@@ -279,9 +394,11 @@ func TestMCPUnknownMethodIsMethodNotFound(t *testing.T) {
 func TestMCPUnknownToolAndPresetAreInvalidParams(t *testing.T) {
 	app := New(testConfig())
 	for name, body := range map[string]string{
-		"explain_plan":   `{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"explain_plan","arguments":{"sql":"select 1"}}}`,
-		"unknown tool":   `{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"drop_everything"}}`,
-		"unknown preset": `{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"introspect_catalog","arguments":{"preset":"nope"}}}`,
+		"unknown tool":         `{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"drop_everything"}}`,
+		"unknown preset":       `{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"introspect_catalog","arguments":{"preset":"nope"}}}`,
+		"unknown plan preset":  `{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"explain_plan","arguments":{"preset":"nope"}}}`,
+		"unknown plan table":   `{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"explain_plan","arguments":{"table":"nope"}}}`,
+		"bad arguments object": `{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"explain_plan","arguments":"nope"}}`,
 	} {
 		resp, payload := mcpPost(t, app, body, testOrigin)
 		if resp.StatusCode != http.StatusOK {
@@ -420,6 +537,11 @@ func TestMCPNeverForwards(t *testing.T) {
 	if len(catalog.Databases) != 3 || catalog.Databases[0].Name != "oltp_pg" {
 		t.Fatalf("crafted argument changed the answer: %+v", catalog)
 	}
+	// explain_plan takes the same argument object and must ignore it the same way.
+	plan, _ := explain(t, app, evil)
+	if !strings.Contains(string(plan), `"table":"customers"`) {
+		t.Fatalf("crafted argument changed the plan answer: %s", plan)
+	}
 	if upstreamCalls.Load() != 0 || clientCalls.Load() != 0 {
 		t.Fatalf("outbound calls: upstream=%d client=%d", upstreamCalls.Load(), clientCalls.Load())
 	}
@@ -428,6 +550,10 @@ func TestMCPNeverForwards(t *testing.T) {
 	plain := introspect(t, app, "")
 	if fmt.Sprint(plain) != fmt.Sprint(catalog) {
 		t.Fatal("the crafted argument altered the served catalog")
+	}
+	plainPlan, _ := explain(t, app, "")
+	if string(plainPlan) != string(plan) {
+		t.Fatal("the crafted argument altered the served plan metadata")
 	}
 }
 

@@ -190,6 +190,14 @@ export function validateNetwork(definition: unknown): string[] {
 		if (typeof agent.instructions !== 'string' || agent.instructions.trim() === '') {
 			problems.push(`agent ${agent.name} has no instructions`);
 		}
+		// A per-agent turn budget must be a real bound and may not exceed the
+		// network ceiling; an unbounded value would reintroduce the long loop.
+		if (agent.max_turns !== undefined) {
+			const ceiling = isObject(limits) ? Number(limits.max_turns) : 0;
+			if (!positiveInt(agent.max_turns) || (ceiling > 0 && agent.max_turns > ceiling)) {
+				problems.push(`agent ${agent.name} max_turns must be an integer between 1 and limits.max_turns`);
+			}
+		}
 		for (const [label, schema] of [
 			['input_schema', agent.input_schema],
 			['output_schema', agent.output_schema]

@@ -89,6 +89,8 @@ export interface AgentDefinition {
 	instructions: string;
 	tools: string[];
 	allow_delegation: string[];
+	/** Per-agent turn ceiling; bounded by the network's max_turns. */
+	max_turns?: number;
 	input_schema: JsonSchema;
 	output_schema: JsonSchema;
 }

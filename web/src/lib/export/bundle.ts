@@ -247,6 +247,15 @@ export function bundleFiles(bundle: ExportBundle): ExportFile[] {
 	];
 }
 
+/**
+ * Zip contents: the migration/receipt trio plus schema.sql when the catalog has
+ * one. schema.sql describes every current index; migration_up.sql stays
+ * accepted-only (CostReductionPct > 0), so the two files differ on purpose.
+ */
+export function archiveFiles(files: ExportFile[], schema: ExportFile | null): ExportFile[] {
+	return schema ? [...files, schema] : files;
+}
+
 /** One Blob download; the object URL is revoked after the click is queued. */
 function saveBlob(blob: Blob, name: string): void {
 	const url = URL.createObjectURL(blob);

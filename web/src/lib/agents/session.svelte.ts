@@ -32,6 +32,15 @@ import { classifyStatement, type ApplyRequest } from '#lib/mcp/apply';
 import { SlyCredentialStore } from './slydataGuard';
 import { buildExportBundle, bundleFiles, type ExportFile } from '#lib/export/bundle';
 import { buildSchemaSql } from '#lib/export/schema';
+import { mergeCatalogHierarchy, type CatalogTarget } from '#lib/catalog/tree';
+import {
+	declaredDatabases,
+	declaredTableTargets,
+	stripAttachCredentials,
+	type CatalogImportFile,
+	type CatalogImportMode,
+	type TablePlacement
+} from '#lib/catalog/import';
 import type { FederatedPreset } from '#lib/catalog/presets';
 import { resolveDeclaredServer } from '#lib/mcp/endpoint';
 import { validateMcpUrl } from './peerUrl';
@@ -110,7 +119,7 @@ export class PlaygroundSession {
 	appliedCandidates = $state<PlanCandidate[]>([]);
 
 	/** Per-agent pipeline state for the progress indicator. */
-	agentStatus = $state<Record<string, 'active' | 'done' | 'failed'>>({});
+	agentStatus = $state<Record<string, 'active' | 'done' | 'failed' | 'fallback'>>({});
 	/** Monotonic start time of the agent that is currently streaming. */
 	agentStartedAt = $state<Record<string, number>>({});
 	agentNames = $derived(this.network?.tools.map((agent) => agent.name) ?? []);
@@ -118,6 +127,10 @@ export class PlaygroundSession {
 	batch = $state<BatchResult | null>(null);
 	/** Databases an imported script declared beyond the 16-mount cap. */
 	discoveredDatabases = $state<DiscoveredDatabase[]>([]);
+	/** Empty databases/schemas the visitor attached to this session. */
+	attachedDatabases = $state<BatchDatabase[]>([]);
+	/** Where a table added from the tree belongs; unplaced tables use the first scope. */
+	tablePlacements = $state<Record<string, CatalogTarget>>({});
 	batchError = $state<string | null>(null);
 	/** Locked six-stage lifecycle for the latest run. */
 	stages = $state<Record<string, StageState>>({});
@@ -148,6 +161,21 @@ export class PlaygroundSession {
 	// --- state owned by the stores, re-exposed for the page -------------------
 	get catalog(): Catalog {
 		return this.catalogStore.catalog;
+	}
+	/**
+	 * The tree the panel renders: the preset/MCP federation filtered to the live
+	 * flat catalog, plus databases/schemas attached this session.
+	 */
+	get catalogDatabases(): BatchDatabase[] {
+		const base = this.mcpCatalog ?? this.#federatedDatabases();
+		return mergeCatalogHierarchy({
+			tables: this.catalog.tables,
+			databases: base,
+			attached: this.attachedDatabases,
+			placements: this.tablePlacements,
+			fallbackDatabase: this.presetName || 'catalog',
+			fallbackDialect: 'postgres'
+		});
 	}
 	get presets() {
 		return this.catalogStore.presets;
@@ -350,15 +378,78 @@ export class PlaygroundSession {
 		this.queries.reset(exampleQuery(this.presetName, this.catalog));
 		this.appliedIndexes = [];
 		this.appliedCandidates = [];
+		this.attachedDatabases = [];
+		this.tablePlacements = {};
 	}
 
 	/** Adds a table to the active catalog; the preset becomes a custom draft. */
-	addTable(table: CatalogTable): void {
+	addTable(table: CatalogTable, target?: CatalogTarget): void {
 		this.catalogStore.addTable(table);
+		if (target) this.tablePlacements = { ...this.tablePlacements, [table.name]: target };
 	}
 
 	deleteTable(name: string): void {
 		this.catalogStore.deleteTable(name);
+		if (this.tablePlacements[name]) {
+			const placements = { ...this.tablePlacements };
+			delete placements[name];
+			this.tablePlacements = placements;
+		}
+	}
+
+	/** Adds an empty database; the tree and batch shape share the same name. */
+	attachDatabase(name: string, dialect: string): string | null {
+		const clean = name.trim();
+		if (!/^[A-Za-z_][A-Za-z0-9_$]*$/.test(clean)) return 'database name must be a valid identifier';
+		if (this.catalogDatabases.some((database) => database.name === clean)) {
+			return `database "${clean}" already exists`;
+		}
+		if (this.catalogDatabases.length >= 16) return 'the session already mounts 16 databases';
+		this.attachedDatabases = [
+			...this.attachedDatabases,
+			{ name: clean, dialect, schemas: [{ name: 'public', tables: [] }] }
+		];
+		return null;
+	}
+
+	/** Adds an empty schema to a database that already exists in the tree. */
+	addSchema(database: string, name: string): string | null {
+		const clean = name.trim();
+		if (!/^[A-Za-z_][A-Za-z0-9_$]*$/.test(clean)) return 'schema name must be a valid identifier';
+		const found = this.catalogDatabases.find((candidate) => candidate.name === database);
+		if (!found) return `database "${database}" is not attached`;
+		if (found.schemas.some((schema) => schema.name === clean)) {
+			return `schema "${database}.${clean}" already exists`;
+		}
+		if (found.schemas.length >= 32) return 'a database mounts at most 32 schemas';
+		const extra = this.attachedDatabases.find((candidate) => candidate.name === database);
+		if (extra) {
+			this.attachedDatabases = this.attachedDatabases.map((candidate) =>
+				candidate.name === database
+					? { ...candidate, schemas: [...candidate.schemas, { name: clean, tables: [] }] }
+					: candidate
+			);
+		} else {
+			this.attachedDatabases = [
+				...this.attachedDatabases,
+				{ name: found.name, dialect: found.dialect, schemas: [{ name: clean, tables: [] }] }
+			];
+		}
+		return null;
+	}
+
+	/** Attaches the databases the visitor kept in the selective mount picker. */
+	mountDatabases(names: string[]): void {
+		for (const name of names.slice(0, 16)) {
+			const dialect =
+				this.discoveredDatabases.find((database) => database.name === name)?.dialect ?? 'duckdb';
+			if (this.attachDatabase(name, dialect)) continue;
+			for (const target of Object.values(this.tablePlacements)) {
+				if (target.database === name && target.schema !== 'public') {
+					this.addSchema(name, target.schema);
+				}
+			}
+		}
 	}
 
 	addIndex(table: string, index: CatalogIndex): void {
@@ -409,18 +500,103 @@ export class PlaygroundSession {
 
 	/** Parses DDL/CSV inside the worker and adopts the result as the catalog. */
 	async parseCatalog(format: 'sql' | 'csv', content: string): Promise<string | null> {
+		const result = await this.importCatalog(
+			[{ name: `pasted.${format === 'csv' ? 'csv' : 'sql'}`, content }],
+			'replace'
+		);
+		return result.error;
+	}
+
+	/**
+	 * Parses one or more .sql/.csv files (zip entries included) inside the
+	 * worker. `replace` adopts the parsed tables, `merge` only adds new ones.
+	 * Nothing is mutated until every file parsed, so a bad file imports nothing.
+	 */
+	async importCatalog(
+		files: CatalogImportFile[],
+		mode: CatalogImportMode
+	): Promise<{ error: string | null; files: number; databases: number }> {
+		const outcome = { error: null as string | null, files: files.length, databases: 0 };
+		if (files.length === 0) return { ...outcome, error: 'no files were selected' };
 		try {
 			const bridge = this.#getBridge();
-			const call = await bridge.call<Catalog>('parseCatalog', { format, content, table: 'imported' });
-			if (!call.result?.tables?.length) return 'no tables were parsed from that input';
-			this.catalogStore.adopt(call.result);
-			// A parsed catalog has no curated example: scan its first table.
-			this.queries.reset(exampleQuery('custom', this.catalog));
+			const tables = new Map<string, CatalogTable>();
+			const declared = new Map<string, DiscoveredDatabase>();
+			const rawPlacements: Record<string, TablePlacement> = {};
+
+			for (const file of files) {
+				const format = file.name.toLowerCase().endsWith('.csv') ? 'csv' : 'sql';
+				const content = format === 'sql' ? stripAttachCredentials(file.content) : file.content;
+				if (format === 'sql') {
+					for (const database of declaredDatabases(content)) {
+						if (!declared.has(database.name)) declared.set(database.name, database);
+					}
+					Object.assign(rawPlacements, declaredTableTargets(content));
+				}
+				const call = await bridge.call<Catalog>('parseCatalog', {
+					format,
+					content,
+					table: tableNameFor(file.name)
+				});
+				for (const table of call.result?.tables ?? []) {
+					if (!tables.has(table.name)) tables.set(table.name, table);
+				}
+			}
+
+			if (tables.size === 0) return { ...outcome, error: 'no tables were parsed from that input' };
+
+			const databases = [...declared.values()];
+			outcome.databases = databases.length;
+			this.discoveredDatabases = databases;
+
+			if (mode === 'replace') {
+				this.attachedDatabases = [];
+				this.tablePlacements = {};
+				this.mcpCatalog = null;
+				this.catalogStore.presetName = 'custom';
+			}
+			if (databases.length <= 16) {
+				for (const database of databases) {
+					this.attachDatabase(database.name, database.dialect ?? 'postgres');
+				}
+			}
+			const placements = this.#resolvePlacements(rawPlacements, databases);
+			if (databases.length <= 16) {
+				for (const target of Object.values(placements)) {
+					if (target.schema !== 'public') this.addSchema(target.database, target.schema);
+				}
+			}
+			if (mode === 'replace') {
+				this.tablePlacements = placements;
+				this.catalogStore.adopt({ tables: [...tables.values()] });
+				this.queries.reset(exampleQuery('custom', this.catalog));
+			} else {
+				const merged = new Map(this.catalog.tables.map((table) => [table.name, table] as const));
+				for (const table of tables.values()) if (!merged.has(table.name)) merged.set(table.name, table);
+				this.tablePlacements = { ...this.tablePlacements, ...placements };
+				this.catalogStore.adopt({ tables: [...merged.values()] });
+			}
+
+			this.#telemetry?.record('catalog_import_files_count', files.length);
+			this.#telemetry?.record('catalog_import_databases_count', databases.length);
 			this.#refreshMetrics();
-			return null;
+			return outcome;
 		} catch (error) {
-			return error instanceof Error ? error.message : String(error);
+			return { ...outcome, error: error instanceof Error ? error.message : String(error) };
 		}
+	}
+
+	#resolvePlacements(
+		raw: Record<string, TablePlacement>,
+		databases: DiscoveredDatabase[]
+	): Record<string, CatalogTarget> {
+		const fallback =
+			databases[0]?.name ?? this.catalogDatabases[0]?.name ?? (this.presetName || 'catalog');
+		const out: Record<string, CatalogTarget> = {};
+		for (const [name, target] of Object.entries(raw)) {
+			out[name] = { database: target.database ?? fallback, schema: target.schema ?? 'public' };
+		}
+		return out;
 	}
 
 	/** Reads one metric from the last run, for the status cards. */
@@ -962,7 +1138,10 @@ export class PlaygroundSession {
 
 	/** Client-side export: no server round trip and no credential read. */
 	exportFiles(): ExportFile[] | null {
-		if (!this.result) return null;
+		if (!this.result) {
+			this.#telemetry?.record('export_receipt_status', 'blocked');
+			return null;
+		}
 		const bundle = buildExportBundle({
 			plan: this.result.plan,
 			projection: this.result.projection,
@@ -982,6 +1161,8 @@ export class PlaygroundSession {
 				lifecycle: this.stages
 			}
 		});
+		// The receipt exists only when a plan does; report it as emitted, not inferred.
+		this.#telemetry?.record('export_receipt_status', 'ready');
 		return bundleFiles(bundle);
 	}
 
@@ -1104,6 +1285,13 @@ export class PlaygroundSession {
 		this.rows = this.#telemetry.rows();
 		this.unknownMetrics = this.#telemetry.unknownMetrics;
 	}
+}
+
+/** A file basename becomes the CSV table name, sanitized to one identifier. */
+function tableNameFor(name: string): string {
+	const base = (name.split(/[\\/]/).pop() ?? name).replace(/\.[^.]+$/, '');
+	const clean = base.replace(/[^A-Za-z0-9_$]/g, '_');
+	return /^[A-Za-z_]/.test(clean) ? clean : `t_${clean}`;
 }
 
 /** Model-facing function names are unique per host + tool, without slashes. */

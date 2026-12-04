@@ -2,6 +2,7 @@ package batch
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -531,6 +532,139 @@ func TestDDLImportSurfaceMountsAttachedDatabase(t *testing.T) {
 	summary := summaryFor(t, resp, 4)
 	if len(summary.Tables) == 0 || summary.Tables[0] != "analytics.raw.events" {
 		t.Fatalf("attached table not resolved: %+v", summary.Tables)
+	}
+}
+
+// attachRequest commits so the test also proves the secret never reaches the
+// returned catalog, not just the per-statement results.
+func attachRequest(statements ...string) Request {
+	stmts := make([]Statement, len(statements))
+	for i, sql := range statements {
+		stmts[i] = Statement{SQL: sql}
+	}
+	return Request{
+		Databases:  []Database{{Name: "shop", Dialect: "postgres", Schemas: []Schema{{Name: "public"}}}},
+		Statements: stmts,
+		Commit:     true,
+	}
+}
+
+func TestAttachURICredentialsAreStrippedBeforeStorage(t *testing.T) {
+	const (
+		target   = "postgres://appuser:s3cr3t-pass@db.internal:5432/app?password=s3cr3t-pass&ssl=true"
+		redacted = "postgres://db.internal:5432/app?ssl=true"
+	)
+	resp := run(t, attachRequest(
+		"ATTACH '"+target+"' AS app (TYPE postgres)",
+		"USE app",
+		"CREATE TABLE main.events (id INTEGER, user_id INTEGER)",
+		"SELECT id FROM app.main.events",
+	))
+	for i, result := range resp.Statements {
+		if result.Error != "" {
+			t.Fatalf("statement %d failed: %s", i, result.Error)
+		}
+	}
+	blob, err := json.Marshal(resp)
+	if err != nil {
+		t.Fatalf("marshal response: %v", err)
+	}
+	for _, needle := range []string{"appuser", "s3cr3t-pass", "password=", "@db.internal"} {
+		if strings.Contains(string(blob), needle) {
+			t.Fatalf("response leaks %q: %s", needle, blob)
+		}
+	}
+	if !strings.Contains(string(blob), redacted) {
+		t.Fatalf("redacted ATTACH target missing from the response: %s", blob)
+	}
+	if got := resp.Statements[0].Affected; len(got) != 1 || got[0] != "database app ("+redacted+")" {
+		t.Fatalf("unexpected ATTACH label: %+v", got)
+	}
+	if summary := summaryFor(t, resp, 3); len(summary.Tables) == 0 || summary.Tables[0] != "app.main.events" {
+		t.Fatalf("attached database not usable by a later SELECT: %+v", summary.Tables)
+	}
+}
+
+func TestAttachURIWithoutCredentialsIsUnchanged(t *testing.T) {
+	resp := run(t, attachRequest(
+		"ATTACH 'file.db' AS x (TYPE sqlite)",
+		"CREATE TABLE x.main.t (id INTEGER)",
+		"SELECT id FROM x.main.t",
+	))
+	for i, result := range resp.Statements {
+		if result.Error != "" {
+			t.Fatalf("statement %d failed: %s", i, result.Error)
+		}
+	}
+	if got := resp.Statements[0].Affected; len(got) != 1 || got[0] != "database x (file.db)" {
+		t.Fatalf("credential-free ATTACH label changed: %+v", got)
+	}
+	if summary := summaryFor(t, resp, 2); len(summary.Tables) == 0 || summary.Tables[0] != "x.main.t" {
+		t.Fatalf("plain ATTACH not mounted: %+v", summary.Tables)
+	}
+}
+
+func TestAttachURIUserinfoOnlyLosesTheUser(t *testing.T) {
+	resp := run(t, attachRequest("ATTACH 'postgres://appuser@db.internal/app' AS app (TYPE postgres)"))
+	if err := resp.Statements[0].Error; err != "" {
+		t.Fatalf("attach failed: %s", err)
+	}
+	blob, err := json.Marshal(resp)
+	if err != nil {
+		t.Fatalf("marshal response: %v", err)
+	}
+	if strings.Contains(string(blob), "appuser@") || strings.Contains(string(blob), "appuser") {
+		t.Fatalf("userinfo survived redaction: %s", blob)
+	}
+	if !strings.Contains(string(blob), "postgres://db.internal/app") {
+		t.Fatalf("redacted URI missing: %s", blob)
+	}
+}
+
+func TestAttachURITooLongIsRejected(t *testing.T) {
+	tooLong := "file-" + strings.Repeat("a", MaxAttachURIBytes)
+	resp := run(t, attachRequest("ATTACH '"+tooLong+"' AS big", "USE big"))
+	if !strings.Contains(resp.Statements[0].Error, "E_LIMIT_ATTACH_URI") {
+		t.Fatalf("over-long ATTACH URI not rejected with a named error: %+v", resp.Statements[0])
+	}
+	if !strings.Contains(resp.Statements[0].Error, ErrAttachURI.Error()) {
+		t.Fatalf("error does not wrap ErrAttachURI: %q", resp.Statements[0].Error)
+	}
+	if resp.Statements[1].Error == "" {
+		t.Fatalf("over-long ATTACH must not mount a database")
+	}
+
+	// Exactly at the bound is still accepted: the limit bounds, it does not
+	// shrink the normal case.
+	atLimit := strings.Repeat("a", MaxAttachURIBytes)
+	if got := run(t, attachRequest("ATTACH '"+atLimit+"' AS bigdb")); got.Statements[0].Error != "" {
+		t.Fatalf("ATTACH at the URI bound failed: %s", got.Statements[0].Error)
+	}
+}
+
+func TestRedactURIStripsUserinfoAndCredentialParams(t *testing.T) {
+	cases := []struct{ in, want string }{
+		{"postgres://user:secret@db.internal:5432/app", "postgres://db.internal:5432/app"},
+		{"postgres://user@db.internal/app", "postgres://db.internal/app"},
+		{"postgres://user:se@cret@db.internal/app", "postgres://db.internal/app"},
+		{"postgres://db.internal/app?password=x&ssl=true", "postgres://db.internal/app?ssl=true"},
+		{"postgres://db.internal/app?Password=x&PWD=y&token=t&key=k&sig=s&keep=1", "postgres://db.internal/app?keep=1"},
+		{"postgres://db.internal/app?access_key=a&secret_key=b&credential=c&signature=d", "postgres://db.internal/app"},
+		{"duckdb://u:p@h:1/p?secret=k&ssl=true#frag", "duckdb://h:1/p?ssl=true#frag"},
+		{"file.db", "file.db"},
+		{"file.db?secret=x", "file.db"},
+	}
+	for _, tc := range cases {
+		got, err := redactURI(tc.in)
+		if err != nil {
+			t.Fatalf("redactURI(%q): %v", tc.in, err)
+		}
+		if got != tc.want {
+			t.Fatalf("redactURI(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+	if _, err := redactURI(strings.Repeat("a", MaxAttachURIBytes+1)); !errors.Is(err, ErrAttachURI) {
+		t.Fatalf("over-long URI did not yield ErrAttachURI: %v", err)
 	}
 }
 
