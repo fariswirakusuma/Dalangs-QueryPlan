@@ -39,6 +39,9 @@ test('imports a MySQL schema by file and runs its query', async ({ page }, testI
 	await expect(page.getByRole('button', { name: 'Stop Run' })).toHaveCount(0);
 	await expect(page.getByRole('alert')).toHaveCount(0);
 	await expect(panel(page, 'Plan cost')).toContainText(/% cheaper|No change proposed/);
+	// The imported stats make the join selective: a real candidate and DDL.
+	await expect(panel(page, 'Plan cost')).toContainText('Ranked index candidates');
+	await expect(panel(page, 'Plan cost')).toContainText('CREATE INDEX');
 	await expect(page.getByTestId('dialect-pill')).toContainText(/MySQL \(InnoDB\)/i);
 
 	// Add to catalog: a same-engine file only adds its new table.
@@ -72,4 +75,16 @@ test('places a DuckDB CTAS table under its declared schema', async ({ page }, te
 	const catalog = panel(page, 'Catalog');
 	await expect(catalog.getByRole('button', { name: /mart\.dim_date/ }).first()).toBeVisible();
 	await expect(catalog.getByRole('status')).toContainText('DuckDB (columnar)');
+});
+
+test('imports a CSV as one table', async ({ page }, testInfo) => {
+	const path = testInfo.outputPath('tmp_readings.csv');
+	writeFileSync(path, 'device_id,status,value\n1,ok,10\n2,warn,20\n3,ok,30\n');
+
+	await ready(page);
+	await importFiles(page, path);
+
+	const catalog = panel(page, 'Catalog');
+	await expect(catalog.getByRole('button', { name: /\.public\.tmp_readings/ }).first()).toBeVisible();
+	await expect(catalog.getByRole('status')).toContainText('Imported 1 table');
 });
