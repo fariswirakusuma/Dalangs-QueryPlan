@@ -76,6 +76,11 @@ var allowedRequestHeaders = map[string]bool{
 	"user-agent":                     true,
 	"x-dalangs-peer":                 true,
 	"x-request-id":                   true,
+	// MCP streamable-HTTP headers. The browser client sends the protocol
+	// version on every call after initialize, and the session id when the
+	// server returns one; rejecting them breaks discovery at the second hop.
+	"mcp-protocol-version": true,
+	"mcp-session-id":       true,
 	// Set by the Lambda entrypoint from the Function URL source IP; only the
 	// loopback peer is trusted, so it cannot be spoofed from a browser.
 	"x-forwarded-for": true,
