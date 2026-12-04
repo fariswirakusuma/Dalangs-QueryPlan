@@ -27,12 +27,17 @@
 		const since = startedAt[agent];
 		return since === undefined ? null : Math.max(0, (now - since) / 1000);
 	};
+	// 'local Wasm' and 'fallback · …' are the local path, not generative reasoning.
+	const isLlm = (agent: string) => {
+		const model = models[agent] ?? '';
+		return model !== '' && !model.startsWith('local') && !model.startsWith('fallback');
+	};
 </script>
 
 <ol class="pipeline" aria-label={label}>
 	{#each agents as agent, index (agent)}
 		{@const seconds = status[agent] === 'active' ? elapsed(agent) : null}
-		<li class="node" data-status={status[agent] ?? 'pending'}>
+		<li class="node" class:llm={isLlm(agent)} data-status={status[agent] ?? 'pending'}>
 			<span class="dot" aria-hidden="true"></span>
 			<span class="stack">
 				<span class="name">
@@ -200,6 +205,29 @@
 	.node[data-status='failed'] .name {
 		border-color: rgba(180, 83, 9, 0.4);
 		color: var(--warn);
+	}
+
+	/* A slot backed by a model is generative reasoning: indigo, not the local
+	   teal the deterministic path uses. */
+	.node.llm[data-status='active'] .dot {
+		background: #4f46e5;
+	}
+	.node.llm[data-status='active'] .name {
+		border-color: #6366f1;
+		background:
+			linear-gradient(100deg, transparent 20%, rgba(255, 255, 255, 0.75) 48%, transparent 76%),
+			#eef2ff;
+		color: #4338ca;
+	}
+	.node.llm[data-status='active'] .edge {
+		color: #6366f1;
+	}
+	.node.llm[data-status='done'] .dot {
+		background: #4f46e5;
+	}
+	.node.llm[data-status='done'] .name {
+		border-color: rgba(99, 102, 241, 0.45);
+		color: #4338ca;
 	}
 
 	@keyframes pulse {

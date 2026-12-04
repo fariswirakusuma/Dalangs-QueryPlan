@@ -106,18 +106,18 @@
 	.mode {
 		display: inline-block;
 		margin-bottom: 0.5rem;
-		border: 1px solid #cbd5e1;
+		border: 1px solid #6ee7b7;
 		border-radius: 999px;
-		background: #f8fafc;
+		background: #ecfdf5;
 		padding: 0.1rem 0.5rem;
-		color: #475569;
+		color: #047857;
 		font-family: var(--mono);
 		font-size: 11px;
 	}
 	.mode.llm {
-		border-color: #99f6e4;
-		background: #f0fdfa;
-		color: #0f766e;
+		border-color: #c7d2fe;
+		background: #eef2ff;
+		color: #4338ca;
 	}
 	h3 {
 		margin: 0.8rem 0 0.25rem;
@@ -158,7 +158,7 @@
 		margin-top: 0.85rem;
 		padding: 0.65rem 0.75rem;
 		border: 1px solid #f59e0b;
-		border-radius: 8px;
+		border-radius: 6px;
 		background: #fffbeb;
 	}
 	.dba-audit p {

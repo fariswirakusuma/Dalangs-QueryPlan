@@ -11,6 +11,14 @@
 	import SqlEditorPanel from './SqlEditorPanel.svelte';
 
 	let { session, onOpenSettings }: { session: PlaygroundSession; onOpenSettings: () => void } = $props();
+
+	// The pill names the source of the duration: Wasm for the deterministic
+	// path, the agentic loop when any model turn contributed.
+	const planDuration = $derived(
+		session.result
+			? `${session.result.mode === 'deterministic' ? 'Wasm' : 'Agentic run'}: ${formatDuration(session.result.metrics.ms)}`
+			: undefined
+	);
 </script>
 
 <main>
@@ -63,7 +71,7 @@
 
 		<Panel
 			title="Plan cost"
-			tag={session.result ? formatDuration(session.result.metrics.ms) : undefined}
+			tag={planDuration}
 			info="Deterministic Wasm estimate before and after the proposed indexes, including the chosen access path and page reads."
 		>
 			<PlanDiffView
@@ -71,6 +79,8 @@
 				onApplyIndex={(index) => session.applyRecommendedIndex(index)}
 				appliedIndexes={session.appliedIndexes}
 				appliedCandidates={session.appliedCandidates}
+				summaryBytes={session.batch?.plan_summary_bytes ?? null}
+				planSummaries={session.batch?.top_k_summaries ?? []}
 			/>
 		</Panel>
 	</div>

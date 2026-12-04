@@ -46,7 +46,7 @@ The theme stays light and instrument-like, but the engine's activity is visible:
 
 - **Agent loop:** the active agent pill gets a slow shimmer and a pulsing dot; completed agents lock to a green check; the arrow to the next agent pulses while streaming.
 - **Streaming status:** the live line carries a blinking terminal cursor; completed trace cards rise in with a 200 ms transform/opacity transition and a teal left edge for LLM steps.
-- **Plan cost:** before/after bars grow from zero with `scaleX`, then transition width when a new plan is computed; the cheaper bar carries a soft teal glow.
+- **Plan cost:** before/after bars grow from zero with `scaleX`, then transition width when a new plan is computed; the cheaper bar carries a soft teal glow. The header pill names its own clock — `Wasm: 0.4 ms` for the deterministic local compute, `Agentic run: 20.6 s` for an LLM run — so it is never mistaken for SQL execution time.
 - **Plan tree:** connector edges flow with a dashed offset, the bottleneck node pulses amber, and hovering a node raises it with a teal stroke and shadow.
 - **Chrome:** the active tab underline scales in, the header has a navy gradient and a live inference dot, and panels lift on hover with a deeper elevation shadow.
 - **Functional controls:** every panel `ⓘ` is a real click/keyboard/touch disclosure, not a hover-only tooltip; **Consult Peer Agent** uses the published GitHub Pages peer by default and reports `unknown_outcome` instead of retrying a timed-out call.
@@ -204,9 +204,23 @@ The wasm module is the only place cost math runs. Its request envelope is `{id, 
 - **Stateful and ephemeral.** `analyzeBatch` applies ordered DDL (`CREATE`/`DROP TABLE`, `CREATE`/`DROP INDEX`, `CREATE`/`DROP SCHEMA`, `ALTER TABLE ADD/DROP COLUMN`, `TRUNCATE`) and DML (`INSERT`) to a session copy. A later statement sees the change. Nothing is returned as a catalog unless the request sets `commit: true`.
 - **Effect classification.** Every supported statement result carries `effect_classification` (`read`, `write`, or `destructive`). `DROP`, `TRUNCATE`, `UPDATE`/`DELETE` without `WHERE`, and `ALTER TABLE ... DROP COLUMN` are simulated on the ephemeral catalog, never executed, and carry a `risk` note in their `PlanSummary`.
 - **Cross-database joins.** A query block that touches more than one database is multiplied by `1.5` per extra database and flagged `cross_database` with a note in its `PlanSummary`; a DuckDB block adds the `ATTACH` factor.
+- **Row estimate floor.** A `PlanSummary` never reports `rows: 0` for a non-empty table: an estimate that rounds below one is presented as `1`, while a genuinely empty table or a statement that returns nothing stays `0`. The floor is presentation of the existing estimate; the cost math is unchanged.
 - **Hard limits.** 5 MiB of SQL, 500 statements, nesting depth 16, 16 databases in the request, 32 schemas per database, 250 tables per schema, 32 relations per query block, and a 512-byte `ATTACH` target. Limits are checked before the bounded work and reported with `E_LIMIT_*` codes. Only the top-5 `PlanSummary` items leave the module, at most 2.5 KB each and 12 KB in total.
 
 The **Compute Plan** control uses `compileSql` + `computePlan` for one statement; the **Run Stateful Batch (N statements)** control runs `analyzeBatch` through `web/src/lib/agents/batchClient.ts`, which resolves the published schemas, validates the request, and rejects a sixth summary or a payload over 12 KiB instead of truncating it. [`docs/engine.md`](docs/engine.md) lists the SQL subset that is actually shipped, the join-ordering strategy, and the remaining limits (left-deep DP, no `ORDER BY`/`LIMIT`, what-if only for simple blocks).
+
+### Workbench visual language
+
+The surface is a database inspection tool, not a dashboard: 6 px corners, a `1px` `slate-300/80` border, a `#F4F5F7` canvas behind white panels, and `font-mono tabular-nums` on every cost, row, page, duration, and byte figure so before/after columns line up.
+
+| Colour | Means |
+| --- | --- |
+| Emerald / teal | Deterministic local compute: Go Wasm, `IndexScan`, accepted or applied index, cost reduction |
+| Indigo | Generative reasoning: the agentic network and its SSE stream, **Run Agentic Reasoning** |
+| Amber | Warning and guard: deterministic fallback, consent gate, write/destructive guard |
+| Rose | The dominant bottleneck, e.g. an unindexed `SeqScan` |
+
+`Plan cost` shows a compact metric strip — `Baseline Cost`, `Projected Cost`, `Delta %`, `Bottleneck`, `Summary Bytes` — and one closed **Inspect raw PlanSummary JSON** disclosure, instead of printing the same JSON twice. Each node in `EXECUTION PLAN TREE` carries its `% of total cost` badge and a 4 px left accent: rose for the dominant unindexed scan, emerald for an `IndexScan`.
 
 **Apply to Catalog** adds a ranked candidate to the local catalog store and recomputes the plan; it is catalog state only and executes nothing on a database. The Go Wasm verifier drops every candidate whose projected cost reduction is `<= 0`, and the table disables the control for any non-positive row it is handed, so a 0.0% candidate cannot be applied. An empty list renders *No further index improves this plan*, meaning no single, composite, or covering index the model evaluated lowers the cost.
 

@@ -46,9 +46,9 @@
 
 <style>
 	.banner {
-		border: 1px solid #e2e8f0;
+		border: 1px solid rgba(203, 213, 225, 0.8);
 		border-left: 4px solid #0d9488;
-		border-radius: 8px;
+		border-radius: 6px;
 		background: #ffffff;
 		padding: 1rem 1.15rem;
 		margin-bottom: 1rem;
@@ -71,7 +71,7 @@
 		width: 74px;
 		height: 74px;
 		border: 1px solid #cbd5e1;
-		border-radius: 16px;
+		border-radius: 6px;
 		background: linear-gradient(145deg, #ffffff, #f0fdfa);
 		box-shadow: 0 10px 24px -18px rgba(15, 23, 42, 0.55);
 	}
@@ -150,8 +150,8 @@
 		margin-bottom: 1rem;
 	}
 	.step {
-		border: 1px solid var(--border-crisp);
-		border-radius: 8px;
+		border: 1px solid rgba(203, 213, 225, 0.8);
+		border-radius: 6px;
 		background: var(--bg-surface);
 		padding: 0.75rem 0.85rem;
 	}

@@ -44,7 +44,7 @@
 		width: 100%;
 		min-width: 0;
 		border: 1px solid var(--border-crisp);
-		border-radius: 8px;
+		border-radius: 6px;
 		background: var(--bg-surface);
 		padding: 1rem 1.1rem;
 		box-shadow: var(--shadow-panel);

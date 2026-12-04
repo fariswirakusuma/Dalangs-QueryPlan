@@ -214,10 +214,10 @@
 {/if}
 {#if batch}
 	<p class="note">
-		Batch: {batch.statements.length} statement(s), {batch.top_k_summaries.length} summary(ies),
-		{batch.plan_summary_bytes} summary bytes.
+		Batch: <span class="figure">{batch.statements.length}</span> statement(s),
+		<span class="figure">{batch.top_k_summaries.length}</span> summary(ies),
+		<span class="figure">{batch.plan_summary_bytes}</span> summary bytes.
 	</p>
-	<pre class="batch-output">{JSON.stringify(batch.top_k_summaries, null, 2)}</pre>
 {/if}
 
 <style>
@@ -357,16 +357,16 @@
 	}
 
 	.btn-agentic {
-		background-color: #0F172A;
+		background-color: #4338CA;
 		color: #FFFFFF;
-		border: 1px solid #0F172A;
+		border: 1px solid #4338CA;
 		font-weight: 700;
 	}
 
 	.btn-agentic:hover:not(:disabled) {
-		background-color: #0F766E;
-		border-color: #0F766E;
-		box-shadow: 0 8px 18px -8px rgba(15, 118, 110, 0.65);
+		background-color: #3730A3;
+		border-color: #3730A3;
+		box-shadow: 0 8px 18px -8px rgba(67, 56, 202, 0.65);
 	}
 
 	.tag.key-guard {
@@ -409,17 +409,6 @@
 
 	.btn-batch:hover:not(:disabled) {
 		background-color: #f1f5f9;
-	}
-
-	.batch-output {
-		margin: 0.35rem 0 0;
-		max-height: 15rem;
-		overflow: auto;
-		border: 1px solid var(--border-crisp);
-		border-radius: 6px;
-		background: var(--bg-subtle);
-		padding: 0.7rem;
-		font-size: 11.5px;
 	}
 
 	.batch-error {
@@ -625,5 +614,10 @@
 		margin: 0.6rem 0 0;
 		color: var(--text-muted);
 		font-size: 11px;
+	}
+	.figure {
+		font-family: var(--mono);
+		font-variant-numeric: tabular-nums;
+		color: var(--text-primary);
 	}
 </style>

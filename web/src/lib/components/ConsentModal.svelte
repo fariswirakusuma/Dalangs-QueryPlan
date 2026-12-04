@@ -44,7 +44,7 @@
 	.modal {
 		width: min(560px, 100%);
 		border: 1px solid var(--border-strong);
-		border-radius: 8px;
+		border-radius: 6px;
 		background: var(--bg-surface);
 		padding: 1.25rem;
 		box-shadow: 0 18px 48px rgba(17, 24, 39, 0.18);

@@ -84,6 +84,18 @@
 	const links = $derived(edges(laid.root));
 	const width = $derived(Math.max(laid.width, NW));
 	const height = $derived(Math.max(...nodes.map((n) => n.y + n.h)) + 8);
+	// The root carries the whole plan's cost; each node's share is its badge.
+	const totalCost = $derived(Number(nodes[0]?.node.cost) || 0);
+	const pct = (n: PlanNode) => {
+		const cost = Number(n.cost) || 0;
+		if (totalCost <= 0) return '0%';
+		const value = Math.min(100, (cost / totalCost) * 100);
+		return `${value < 0.1 ? value.toFixed(2) : value.toFixed(1)}%`;
+	};
+	// A full scan with no index is the dominant bottleneck; IndexScan is the
+	// optimised operator. Only these two get colour.
+	const dominant = (n: PlanNode) => n.isBottleneck === true || (n.op === 'SeqScan' && !(n.indexName ?? n.index));
+	const optimized = (n: PlanNode) => n.op === 'IndexScan' || n.op === 'IndexOnlyScan';
 </script>
 
 <div class="plan-tree-card">
@@ -103,19 +115,32 @@
 			<line x1={e.x1} y1={e.y1} x2={e.x2} y2={e.y2} class="edge" />
 		{/each}
 		{#each nodes as n}
+			{@const share = pct(n.node)}
 			<g class="node-group" transform={`translate(${n.x},${n.y})`}>
-				<title>{nodeMeta(n.node)} — {nodeStats(n.node)}</title>
-				{#if tone === 'baseline'}
-					<rect width={n.w} height={n.h} rx="6" class="node-box" class:bottleneck={n.node.isBottleneck} />
-				{:else}
+				<title>{nodeMeta(n.node)} — {nodeStats(n.node)} · {share} of total cost</title>
+				<rect
+					width={n.w}
+					height={n.h}
+					rx="6"
+					class="node-box"
+					class:projected={tone === 'projected'}
+					class:bottleneck={dominant(n.node)}
+					class:optimized={optimized(n.node)}
+				/>
+				{#if dominant(n.node) || optimized(n.node)}
 					<rect
-						width={n.w}
+						width="4"
 						height={n.h}
-						rx="6"
-						class="node-box projected"
-						class:optimized={n.node.op === 'IndexScan' || n.node.op === 'IndexOnlyScan'}
+						rx="2"
+						class="node-accent"
+						class:bottleneck={dominant(n.node)}
+						class:optimized={optimized(n.node)}
 					/>
 				{/if}
+				<g class="pct">
+					<rect x={n.w - 52} y="7" width="44" height="14" rx="7" class="pct-chip" />
+					<text x={n.w - 8} y="17" text-anchor="end" class="pct-text">{share}</text>
+				</g>
 				<text x="10" y="20" class="node-op">{n.node.op}</text>
 				<text x="10" y="35" class="node-meta">{fit(nodeMeta(n.node), n.w)}</text>
 				<text x="10" y="50" class="node-stats">{fit(nodeStats(n.node), n.w)}</text>
@@ -127,7 +152,7 @@
 <style>
 	.plan-tree-card {
 		border: 1px solid var(--border-crisp);
-		border-radius: 8px;
+		border-radius: 6px;
 		background: var(--bg-subtle);
 		padding: 0.6rem;
 		min-width: 0;
@@ -186,13 +211,31 @@
 		filter: drop-shadow(0 4px 10px rgba(15, 118, 110, 0.18));
 	}
 	.node-box.bottleneck {
-		fill: #fffbeb;
-		stroke: #f59e0b;
+		fill: #fff1f2;
+		stroke: #f43f5e;
 		animation: bottleneck 2.2s ease-in-out infinite;
 	}
-	.node-box.projected.optimized {
+	.node-box.projected.optimized,
+	.node-box.optimized {
 		fill: #ecfdf5;
-		stroke: #0f766e;
+		stroke: #10b981;
+	}
+	/* Only the two operands that carry meaning get a left accent. */
+	.node-accent.bottleneck {
+		fill: #f43f5e;
+	}
+	.node-accent.optimized {
+		fill: #10b981;
+	}
+	.pct-chip {
+		fill: #f8fafc;
+		stroke: #e2e8f0;
+		stroke-width: 1;
+	}
+	.pct-text {
+		font: 600 9.5px var(--mono, ui-monospace, monospace);
+		fill: #475569;
+		font-variant-numeric: tabular-nums;
 	}
 	@keyframes flow {
 		to {
@@ -202,7 +245,7 @@
 	@keyframes bottleneck {
 		50% {
 			stroke-width: 2.4;
-			filter: drop-shadow(0 0 6px rgba(245, 158, 11, 0.35));
+			filter: drop-shadow(0 0 6px rgba(244, 63, 94, 0.35));
 		}
 	}
 	@media (prefers-reduced-motion: reduce) {

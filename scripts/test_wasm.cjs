@@ -118,6 +118,26 @@ async function main() {
     batch.meta?.batch_statements_count === 2 && batch.meta?.plan_summary_bytes > 0,
     JSON.stringify(batch.meta));
 
+  // A selective predicate must report "fewer than one row" as 1, not 0.
+  const selectiveBatch = call({
+    id: "batch-selective",
+    method: "analyzeBatch",
+    params: {
+      default_database: "tiny",
+      databases: [{ name: "tiny", dialect: "postgres", schemas: [{ name: "public", tables: [{
+        name: "events", rows: 10, pageSize: 8192,
+        columns: [{ name: "id", distinct: 1000000 }],
+        indexes: [],
+      }] }] }],
+      statements: [{ sql: "SELECT id FROM tiny.public.events WHERE id = 42" }],
+    },
+  });
+  check("analyzeBatch reports a sub-row estimate as at least 1 row",
+    selectiveBatch.error === undefined &&
+      (selectiveBatch.result?.top_k_summaries || []).length === 1 &&
+      selectiveBatch.result.top_k_summaries[0].rows >= 1,
+    JSON.stringify(selectiveBatch.result?.top_k_summaries || selectiveBatch.error));
+
   // analyzeBatch: the DuckDB columnar profile plus a destructive simulation.
   const duckBatch = call({
     id: "batch-duckdb",

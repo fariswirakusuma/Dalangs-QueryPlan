@@ -87,7 +87,7 @@
 		max-height: 90dvh;
 		overflow-y: auto;
 		border: 1px solid var(--border-strong);
-		border-radius: 8px;
+		border-radius: 6px;
 		background: var(--bg-surface);
 		padding: 1.25rem;
 		box-shadow: 0 18px 48px rgba(17, 24, 39, 0.2);
@@ -95,11 +95,11 @@
 	.kind {
 		display: inline-flex;
 		margin: 0 0 0.5rem;
-		border: 1px solid rgba(220, 38, 38, 0.4);
+		border: 1px solid rgba(180, 83, 9, 0.4);
 		border-radius: 999px;
-		background: rgba(220, 38, 38, 0.07);
+		background: rgba(180, 83, 9, 0.07);
 		padding: 0.15rem 0.5rem;
-		color: var(--danger);
+		color: var(--warn);
 		font-family: var(--mono);
 		font-size: 11px;
 	}

@@ -4,7 +4,7 @@
 	import type { RunResult } from '#lib/agents/orchestrator';
 	import type { ApplyIndexResult } from '#lib/agents/session.svelte';
 	import type { CatalogIndex } from '#lib/types/catalog';
-	import type { PlanCandidate } from '#lib/types/plan';
+	import type { PlanCandidate, PlanSummary } from '#lib/types/plan';
 	import CandidatesTable from './CandidatesTable.svelte';
 	import ExecutionPlanTreeSvg from './ExecutionPlanTreeSvg.svelte';
 	import PlanCostPanel from './PlanCostPanel.svelte';
@@ -13,12 +13,17 @@
 		result,
 		onApplyIndex,
 		appliedIndexes = [],
-		appliedCandidates = []
+		appliedCandidates = [],
+		summaryBytes = null,
+		planSummaries = []
 	}: {
 		result: RunResult | null;
 		onApplyIndex?: (index: CatalogIndex) => ApplyIndexResult | null | Promise<ApplyIndexResult | null>;
 		appliedIndexes?: string[];
 		appliedCandidates?: PlanCandidate[];
+		/** plan_summary_bytes the module reported for the batch this result came from. */
+		summaryBytes?: number | null;
+		planSummaries?: PlanSummary[];
 	} = $props();
 
 	const candidateRows = $derived(
@@ -64,7 +69,13 @@
 	</div>
 	<p class="muted">Run a query to see the estimated plan, the projected plan, and where the cost sits.</p>
 {:else}
-	<PlanCostPanel plan={result.plan} summary={result.summary.plan_summary} />
+	<PlanCostPanel
+		plan={result.plan}
+		summary={result.summary.plan_summary}
+		bottleneck={result.bottleneck.bottleneck}
+		{summaryBytes}
+		{planSummaries}
+	/>
 
 	{#if result.plan.planTree}
 		<h3>Execution plan tree</h3>
@@ -81,10 +92,7 @@
 		{appliedIndexes}
 	/>
 
-	<h3>Lowered plan spec</h3>
-	<pre>{JSON.stringify(result.plan.spec, null, 2)}</pre>
-
-	<h3>Bottleneck · {result.bottleneck.bottleneck}</h3>
+	<h3 class="bottleneck-head">Bottleneck · {result.bottleneck.bottleneck}</h3>
 	<p class="detail">{result.bottleneck.detail}</p>
 
 	{#if result.summary.recommendations.length > 0}
@@ -138,7 +146,7 @@
 		display: flex;
 		flex-direction: column;
 		gap: 0.2rem;
-		border: 1px solid var(--border-crisp);
+		border: 1px solid rgba(203, 213, 225, 0.8);
 		border-radius: 6px;
 		background: var(--bg-subtle);
 		padding: 0.5rem 0.6rem;
@@ -167,6 +175,9 @@
 		font-weight: 700;
 		letter-spacing: 0.07em;
 		text-transform: uppercase;
+	}
+	h3.bottleneck-head {
+		color: #be123c;
 	}
 	pre {
 		margin: 0;

@@ -518,7 +518,7 @@ func (s *session) planQuery(index int, sql string) (PlanSummary, queryCost, []st
 		Tables:        truncateTables(result.Tables),
 		Plan:          planText(root),
 		Cost:          round(beforeTotal),
-		Rows:          round(root.Rows),
+		Rows:          estimatedRows(root.Rows),
 		Bottleneck:    bottleneckText(root),
 		CrossDatabase: cross,
 	}
@@ -689,6 +689,15 @@ func fit(summary *PlanSummary) {
 }
 
 func round(v float64) float64 { return math.Round(v*100) / 100 }
+
+// estimatedRows floors a positive sub-row estimate at 1 so "fewer than one row"
+// never renders as "no rows". A genuine zero (empty table, no result) stays 0.
+func estimatedRows(rows float64) float64 {
+	if rows > 0 && round(rows) < 1 {
+		return 1
+	}
+	return round(rows)
+}
 
 func sortedKeys(m map[string]bool) []string {
 	out := make([]string, 0, len(m))

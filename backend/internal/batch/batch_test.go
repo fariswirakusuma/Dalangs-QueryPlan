@@ -114,6 +114,23 @@ func TestQualifiedNameResolvesTheAmbiguity(t *testing.T) {
 	}
 }
 
+func TestSubRowEstimateReportsOneRow(t *testing.T) {
+	dbs := []Database{{Name: "tiny", Dialect: "postgres", Schemas: []Schema{{Name: "public", Tables: []catalog.Table{
+		table("events", 10, catalog.Column{Name: "id", Distinct: 1_000_000}),
+		table("empty", 0, catalog.Column{Name: "id", Distinct: 1_000_000}),
+	}}}}}
+	resp := run(t, Request{Databases: dbs, Statements: []Statement{
+		{SQL: "SELECT id FROM tiny.public.events WHERE id = 42"},
+		{SQL: "SELECT id FROM tiny.public.empty WHERE id = 42"},
+	}})
+	if got := summaryFor(t, resp, 0).Rows; got != 1 {
+		t.Fatalf("a sub-row estimate on a non-empty table must report 1, got %v", got)
+	}
+	if got := summaryFor(t, resp, 1).Rows; got != 0 {
+		t.Fatalf("an empty table must still report 0 rows, got %v", got)
+	}
+}
+
 func TestDDLChangesLaterStatementsInTheSameBatch(t *testing.T) {
 	dbs := twoDatabases()
 	before := run(t, Request{Databases: dbs, Statements: []Statement{{SQL: "SELECT id FROM shop.public.orders WHERE customer_id = 7"}}})

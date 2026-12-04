@@ -2,9 +2,24 @@
 	// The cost story: access path change, total cost bars, and the before/after
 	// table. The shrink is the message, so the bars are relative to the more
 	// expensive plan.
-	import type { PlanResult } from '#lib/types/plan';
+	import type { PlanResult, PlanSummary } from '#lib/types/plan';
 
-	let { plan, summary }: { plan: PlanResult; summary: string } = $props();
+	let {
+		plan,
+		summary,
+		bottleneck = '',
+		summaryBytes = null,
+		planSummaries = []
+	}: {
+		plan: PlanResult;
+		summary: string;
+		/** The dominant bottleneck the runtime detected for this plan. */
+		bottleneck?: string;
+		/** plan_summary_bytes reported by the module, never recomputed here. */
+		summaryBytes?: number | null;
+		/** The PlanSummary payload the module returned for this run. */
+		planSummaries?: PlanSummary[];
+	} = $props();
 
 	const rows = (value: number) => {
 		if (value >= 1000) return value.toLocaleString('en-US', { maximumFractionDigits: 0 });
@@ -13,6 +28,13 @@
 	};
 
 	const width = (value: number, max: number) => (max <= 0 ? 0 : Math.max(2, (value / max) * 100));
+
+	// One disclosure holds what the two raw dumps used to show: the module's
+	// PlanSummary payload and the lowered spec.
+	const raw = $derived({
+		plan_summary: planSummaries,
+		plan_spec: plan.spec
+	});
 </script>
 
 <div class="head">
@@ -25,6 +47,34 @@
 </div>
 
 <p class="summary">{summary}</p>
+
+<dl class="metrics" aria-label="Plan metrics">
+	<div class="metric">
+		<dt>Baseline Cost</dt>
+		<dd class="font-mono tabular-nums">{rows(plan.before.total)}</dd>
+	</div>
+	<div class="metric">
+		<dt>Projected Cost</dt>
+		<dd class="font-mono tabular-nums">{rows(plan.after.total)}</dd>
+	</div>
+	<div class="metric">
+		<dt>Delta %</dt>
+		<dd class="font-mono tabular-nums" class:reduction={plan.deltaPercent > 0}>{plan.deltaPercent.toFixed(1)}%</dd>
+	</div>
+	<div class="metric">
+		<dt>Bottleneck</dt>
+		<dd class="bottleneck">{bottleneck || '—'}</dd>
+	</div>
+	<div class="metric">
+		<dt>Summary Bytes</dt>
+		<dd class="font-mono tabular-nums">{summaryBytes === null ? '—' : summaryBytes.toLocaleString('en-US')}</dd>
+	</div>
+</dl>
+
+<details class="raw">
+	<summary>Inspect raw PlanSummary JSON</summary>
+	<pre>{JSON.stringify(raw, null, 2)}</pre>
+</details>
 
 <div class="bars">
 	<div class="bar-row">
@@ -124,6 +174,71 @@
 	}
 	.summary {
 		margin: 0.6rem 0 0.75rem;
+	}
+	.metrics {
+		display: grid;
+		grid-template-columns: repeat(auto-fit, minmax(112px, 1fr));
+		gap: 0.4rem;
+		margin: 0 0 0.55rem;
+		padding: 0;
+	}
+	.metric {
+		display: flex;
+		flex-direction: column;
+		gap: 0.15rem;
+		border: 1px solid rgba(203, 213, 225, 0.8);
+		border-radius: 6px;
+		background: var(--bg-subtle);
+		padding: 0.4rem 0.5rem;
+		min-width: 0;
+	}
+	.metric dt {
+		color: var(--text-muted);
+		font-size: 10px;
+		font-weight: 700;
+		letter-spacing: 0.04em;
+	}
+	.metric dd {
+		margin: 0;
+		color: var(--text-primary);
+		font-size: 13px;
+		font-weight: 600;
+	}
+	.metric dd.reduction {
+		color: #047857;
+	}
+	.metric dd.bottleneck {
+		color: #BE123C;
+		font-family: var(--mono);
+		font-size: 11.5px;
+		font-weight: 500;
+		overflow-wrap: anywhere;
+	}
+	.raw {
+		margin: 0 0 0.85rem;
+	}
+	.raw summary {
+		cursor: pointer;
+		color: var(--text-muted);
+		font-family: var(--mono);
+		font-size: 11px;
+		user-select: none;
+	}
+	.raw summary:hover {
+		color: var(--text-primary);
+	}
+	.raw pre {
+		margin: 0.4rem 0 0;
+		max-height: 16rem;
+		overflow: auto;
+		border: 1px solid var(--border-crisp);
+		border-radius: 6px;
+		background: var(--bg-subtle);
+		padding: 0.6rem 0.7rem;
+		font-size: 11px;
+		line-height: 1.45;
+		white-space: pre-wrap;
+		overflow-wrap: anywhere;
 	}
 	.bars {
 		display: grid;

@@ -105,7 +105,7 @@
 					</details>
 				{/if}
 
-				<span class="subhead">Verdict &amp; trade-offs</span>
+				<span class="subhead">Rationale &amp; trade-offs</span>
 				<ul class="bullets">
 					{#each items as item}
 						<li>{item}</li>
@@ -144,7 +144,7 @@
 		padding: 0.875rem 1rem;
 		border: 1px solid var(--border-crisp);
 		border-left: 3px solid var(--border-strong);
-		border-radius: 8px;
+		border-radius: 6px;
 		background: var(--bg-surface);
 		animation: step-in 200ms var(--ease-out-soft) both;
 	}
@@ -206,8 +206,8 @@
 		font-size: 11px;
 		white-space: nowrap;
 	}
-	.tag.mode.llm { color: #0F766E; background: #F0FDFA; border-color: #99F6E4; font-weight: 600; }
-	.tag.mode.det { color: #475569; background: #F8FAFC; border-color: #CBD5E1; font-weight: 600; }
+	.tag.mode.llm { color: #4338CA; background: #EEF2FF; border-color: #C7D2FE; font-weight: 600; }
+	.tag.mode.det { color: #B45309; background: #FEF3C7; border-color: #FCD34D; font-weight: 600; }
 	.tag.model {
 		max-width: min(100%, 320px);
 		overflow: hidden;
