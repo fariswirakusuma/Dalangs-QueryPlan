@@ -95,6 +95,7 @@
       "/presets/duckdb_event_warehouse.json",
       "/presets/sqlite_sensor_log.json",
       "/presets/tsql_orders_year.json",
+      "/presets/pg_point_lookup.json",
       "/presets/warehouse_mesh.json",
       "/schemas/local-site-action.schema.json",
       "/schemas/batch-request.schema.json",

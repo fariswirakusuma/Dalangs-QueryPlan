@@ -229,8 +229,10 @@ The wasm module is the only place cost math runs. Its request envelope is `{id, 
 | `duckdb_event_warehouse` | `FULL_SCAN_OPTIMAL` from columnar zone maps |
 | `sqlite_sensor_log` | `WRITE_AMPLIFICATION_REJECT` on a write-heavy table |
 | `tsql_orders_year` | `NON_SARGABLE_PREDICATE` from `YEAR(date_column) = ...` |
+| `pg_point_lookup` | `NONE`, already optimal: a single-row primary-key lookup on `orders` |
 | `warehouse_mesh` | — |
 
+The preset bar covers all five `bottleneck` outcomes: `MISSING_INDEX` (`pg_enrollment_oltp`, `mysql_inventory_innodb`), `FULL_SCAN_OPTIMAL` (`duckdb_event_warehouse`), `WRITE_AMPLIFICATION_REJECT` (`sqlite_sensor_log`), `NON_SARGABLE_PREDICATE` (`tsql_orders_year`), and `NONE` (`pg_point_lookup`).
 
 The **Compute Plan** control uses `compileSql` + `computePlan` for one statement; the **Run Stateful Batch (N statements)** control runs `analyzeBatch` through `web/src/lib/agents/batchClient.ts`, which resolves the published schemas, validates the request, and rejects a sixth summary or a payload over 12 KiB instead of truncating it. [`docs/engine.md`](docs/engine.md) lists the SQL subset that is actually shipped, the join-ordering strategy, and the remaining limits (left-deep DP, no `ORDER BY`/`LIMIT`, what-if only for simple blocks).
 

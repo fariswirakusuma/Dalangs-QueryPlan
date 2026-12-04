@@ -154,6 +154,7 @@ test('every preset example query runs against its own catalog', async ({ page })
 		'DuckDB · Warehouse Aggregation',
 		'SQLite · Write-Heavy Telemetry',
 		'SQL Server · Non-SARGable Filter',
+		'PostgreSQL · Point Lookup',
 		'Warehouse Mesh'
 	]) {
 		await page.locator('#preset').selectOption({ label: preset });
