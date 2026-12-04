@@ -255,6 +255,17 @@ The **Catalog** panel is one hierarchy: a scope bar with `X Databases · Y Schem
 
 **Import or attach schema** accepts pasted DDL/CSV or uploaded `.sql`, `.csv`, and `.zip` files, including drag-and-drop. A ZIP is read by a zero-dependency reader (`web/src/lib/catalog/zipReader.ts`) that supports store (method 0) and deflate (method 8 via `DecompressionStream`), rejects encrypted entries and ZIP64/multi-disk archives, and enforces a 5 MB decompressed cap both from the entry header and while the stream is read. Only `.sql` and `.csv` entries are imported. Every file is parsed in the Web Worker before anything changes, so a bad file imports nothing. Choose **Replace active catalog** to adopt the parsed tables, or **Merge / Attach into session** to add only tables that are not already present. A script that declares more than 16 databases opens the selective mount picker instead of failing.
 
+### Sample SQL Files
+
+`samples/` holds schema, query, seed, CSV, and federation fixtures for MySQL, PostgreSQL, DuckDB, SQLite, and SQL Server. [`samples/README.md`](samples/README.md) indexes every file with its engine, statement type, expected bottleneck, and import steps. The two MySQL files remain the smallest end-to-end path: nine InnoDB tables, then a five-table join over `orders`, `customer`, `dining`, `waiter`, and `manager`, filtered to `order_status = 'COMPLETED'` from December 2026.
+
+1. **Schema:** `Catalog → Import or attach schema → Upload files → Import files`, choose `samples/mysql_restaurant_schema.sql`, then **Replace active catalog**. The importer detects the engine (`MySQL (InnoDB)`) from the DDL, so no dialect has to be chosen by hand. **Merge / Attach into session** adds only tables that are not already present, and only when the active catalog uses the same engine; a different engine is refused instead of mixing physical profiles.
+2. **Query:** `Query → Load query .sql`, choose `samples/mysql_restaurant_query.sql`, then **Compute Plan**.
+
+The other engines follow the same two steps with their matching schema/query pair. Each query file holds one statement and avoids `ORDER BY`, `LIMIT`, `OFFSET`, and `TOP`, which the parser rejects.
+
+The importer reads only schema DDL from a `.sql` file: `SELECT` statements are ignored, and a file with no `CREATE TABLE` produces no tables. Nothing from any sample is executed against a database; destructive statements are simulated on the ephemeral catalog and never run.
+
 ### Profile 0.3 conformance
 
 The runtime follows six stages: **discovery**, **model policy preflight**, **consent**, **local Wasm grounding**, **bounded orchestration**, and **fail-closed / `unknown_outcome` audit**. [`docs/conformance.md`](docs/conformance.md) maps each stage to its code path and maps the implementation to the 3 Tenets and the 7 MVP Interoperability Checks.

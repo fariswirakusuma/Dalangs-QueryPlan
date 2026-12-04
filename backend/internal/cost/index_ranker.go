@@ -71,10 +71,6 @@ func writeOverheadPct(cols int, covering bool) float64 {
 	return math.Round(pct*10) / 10
 }
 
-func buildCandidates(cat catalog.Catalog, spec PlanSpec, before Plan) []Candidate {
-	return buildCandidatesFor(cat, spec, before, DialectPostgres)
-}
-
 // buildCandidatesFor applies one dialect's index rules. The important ones:
 // DuckDB gets no B-tree candidate at all, InnoDB never duplicates the primary
 // key into a secondary index, and covering indexes use INCLUDE where the

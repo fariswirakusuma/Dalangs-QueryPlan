@@ -42,6 +42,10 @@ const (
 	MaxSummaryBytes      = 2500
 	MaxLLMPayloadBytes   = 12 << 10
 	CrossDatabasePenalty = 1.5 // per extra database in one query block
+	// classifyScript bounds: at most 200 per-statement entries and 2 KiB of
+	// JSON, so a large import cannot grow the response without limit.
+	MaxScriptStatements   = 200
+	MaxScriptSummaryBytes = 2 << 10
 )
 
 var ErrLimit = errors.New("batch: hard limit exceeded")
@@ -107,6 +111,24 @@ type StatementResult struct {
 	Bottleneck string   `json:"bottleneck,omitempty"`
 	Features   []string `json:"features,omitempty"`
 	Error      string   `json:"error,omitempty"`
+}
+
+// ScriptStatement is one classification row of an imported script. It carries
+// only the kind and effect, never the SQL text.
+type ScriptStatement struct {
+	Kind   string `json:"kind"`
+	Effect string `json:"effect_classification"`
+}
+
+// ScriptSummary is what the catalog importer reads instead of re-detecting
+// statements in TypeScript. Counters cover the whole script; Statements may be
+// trimmed to stay inside MaxScriptSummaryBytes.
+type ScriptSummary struct {
+	Statements  []ScriptStatement `json:"statements"`
+	Read        int               `json:"read"`
+	Write       int               `json:"write"`
+	Destructive int               `json:"destructive"`
+	Ignored     int               `json:"ignored"`
 }
 
 // PlanSummary is the only shape the orchestrator LLM is allowed to read.
@@ -414,6 +436,51 @@ func Analyze(req Request) (Response, Trace, error) {
 	return resp, trace, nil
 }
 
+// ClassifyScript classifies every statement of an imported script without
+// running it. Kind and effect come from the same classify/classifyEffect pair
+// the batch uses, so the importer and the engine cannot disagree; Ignored
+// counts statements the DDL-only importer will not mount.
+func ClassifyScript(sql string) ScriptSummary {
+	summary := ScriptSummary{Statements: make([]ScriptStatement, 0)}
+	for _, stmt := range catalog.SplitStatements(sql) {
+		kind, err := classify(stmt)
+		entry := ScriptStatement{Kind: kind}
+		if err != nil {
+			entry.Kind = "unsupported"
+		} else {
+			entry.Effect = classifyEffect(kind, stmt)
+			switch entry.Effect {
+			case "read":
+				summary.Read++
+			case "write":
+				summary.Write++
+			case "destructive":
+				summary.Destructive++
+			}
+		}
+		if entry.Kind != "ddl" {
+			summary.Ignored++
+		}
+		if len(summary.Statements) < MaxScriptStatements {
+			summary.Statements = append(summary.Statements, entry)
+		}
+	}
+	fitScriptSummary(&summary)
+	return summary
+}
+
+// fitScriptSummary drops trailing per-statement rows until the encoded summary
+// fits. The counters stay whole-script, so trimming never hides risk.
+func fitScriptSummary(summary *ScriptSummary) {
+	for len(summary.Statements) > 0 {
+		b, _ := json.Marshal(summary)
+		if len(b) <= MaxScriptSummaryBytes {
+			return
+		}
+		summary.Statements = summary.Statements[:len(summary.Statements)-1]
+	}
+}
+
 func checkLimits(req Request) error {
 	var bytes int
 	for _, stmt := range req.Statements {
@@ -659,28 +726,6 @@ func planText(node cost.Node) string {
 		text = text[:240] + "…"
 	}
 	return text
-}
-
-func bottleneckText(root cost.Node) string {
-	var found *cost.Node
-	var walk func(n *cost.Node)
-	walk = func(n *cost.Node) {
-		if n.IsBottleneck && (found == nil || n.Cost > found.Cost) {
-			found = n
-		}
-		for i := range n.Children {
-			walk(&n.Children[i])
-		}
-	}
-	walk(&root)
-	if found == nil {
-		return ""
-	}
-	label := found.Op + " " + found.Relation
-	if found.Index != "" {
-		label += " via " + found.Index
-	}
-	return label
 }
 
 // packSummaries keeps the top-k by cost and trims each item until the whole

@@ -3,7 +3,7 @@ description: Writes and validates agent-manifest.json, dalangs_network.json, JSO
 mode: subagent
 ---
 
-Scope: `web/static/` contracts (`agent-manifest.json`, `dalangs_network.json`, `links.json`, `schemas/`), `contracts/` (docs only; the proxy owns `openapi.yaml` semantics), `README.md`, `docs/`, `assets/`.
+Scope: `web/static/` contracts (`agent-manifest.json`, `dalangs_network.json`, `links.json`, `schemas/`), `contracts/` (docs only; the proxy owns `openapi.yaml` semantics), `README.md`, `docs/`, `assets/`. `samples/` is owned by Quality & E2E; reference it from the docs, do not edit its fixtures.
 
 Rules:
 
@@ -16,4 +16,5 @@ Rules:
 - Every callable agent and tool keeps an explicit JSON Schema input/output contract for pre-execution validation; document `PlanSummary`, `audit_receipt.json`, and `telemetry.json` fields.
 - Keep names consistent with the published network: `query_orchestrator`, `plan_detector`, `index_projector`, plus the external peer agent. Never "Agent 1/2/3" in docs or diagrams.
 - The contract is a static shared specification, not a service. Do not describe it as receiving requests.
+- Document import behaviour factually: the importer detects the engine, imports DDL and CTAS, ignores SELECT/seed statements, never executes destructive statements, and refuses a cross-engine merge. The `samples/` index is the canonical scenario list; link to it instead of duplicating it.
 - Run `./scripts/verify.sh` after touching a contract; it parses both manifests. Flag any claim that does not match shipped behaviour instead of documenting the intention.

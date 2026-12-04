@@ -23,6 +23,7 @@ Rules:
 - No PII: durations and counts only, never SQL text, table names, peer payloads, or visitor identity.
 - `js_wasm_bridge_overhead_ms` measures the `postMessage` round trip only.
 - `operation_outcome_status` must be able to report `unknown_outcome`; never collapse it into `error`.
+- Compute Plan already runs the one-statement `analyzeBatch` internally; do not add a second batch control just to emit batch metrics. A failed baseline batch leaves `batch_statements_count`/`plan_summary_bytes` unset by design; surface `batchError` instead of faking a zero.
 - Run `./scripts/verify.sh`; it validates the telemetry contract, then run the Vitest suite.
 
 Panel rendering checklist (regression-prone, check on every panel change):

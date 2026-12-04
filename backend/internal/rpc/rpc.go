@@ -21,11 +21,12 @@ import (
 )
 
 const (
-	MethodParseCatalog  = "parseCatalog"
-	MethodCompileSQL    = "compileSql"
-	MethodComputePlan   = "computePlan"
-	MethodAnalyzeBatch  = "analyzeBatch"
-	MethodDetectDialect = "detectDialect"
+	MethodParseCatalog   = "parseCatalog"
+	MethodCompileSQL     = "compileSql"
+	MethodComputePlan    = "computePlan"
+	MethodAnalyzeBatch   = "analyzeBatch"
+	MethodDetectDialect  = "detectDialect"
+	MethodClassifyScript = "classifyScript"
 )
 
 // MaxPayloadBytes bounds the whole envelope before it is parsed, so a huge
@@ -101,6 +102,10 @@ type detectParams struct {
 	DDL     string          `json:"ddl,omitempty"`
 	Dialect string          `json:"dialect,omitempty"`
 	Catalog catalog.Catalog `json:"catalog,omitempty"`
+}
+
+type classifyParams struct {
+	SQL string `json:"sql"`
 }
 
 // dispatchTiming carries phase durations from dispatch back to readMeta without
@@ -325,6 +330,12 @@ func dispatch(req Request, timing *dispatchTiming) (any, error) {
 			ddl += " " + types
 		}
 		return planner.DetectDialect(p.SQL, ddl, p.Dialect), nil
+	case MethodClassifyScript:
+		var p classifyParams
+		if err := json.Unmarshal(req.Params, &p); err != nil {
+			return nil, fmt.Errorf("invalid params: %w", err)
+		}
+		return batch.ClassifyScript(p.SQL), nil
 	default:
 		return nil, fmt.Errorf("unknown method %q", req.Method)
 	}

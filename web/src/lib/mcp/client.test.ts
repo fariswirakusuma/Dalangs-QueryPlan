@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { MetadataMcpClient } from './client';
-import type { McpServer } from '#lib/agents/mcpClient';
+import { MetadataMcpClient, type McpServer } from './client';
 
 afterEach(() => {
 	vi.unstubAllGlobals();

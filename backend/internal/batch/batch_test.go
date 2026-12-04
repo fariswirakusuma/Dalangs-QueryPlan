@@ -744,6 +744,57 @@ func TestDestructiveClassification(t *testing.T) {
 	}
 }
 
+func TestClassifyScriptCountsEffects(t *testing.T) {
+	const script = `
+-- schema first, then a workload that must not be imported
+CREATE TABLE shop.public.orders (id BIGINT PRIMARY KEY, customer_id BIGINT);
+INSERT INTO shop.public.orders (id) VALUES (1);
+SELECT id FROM shop.public.orders;
+DROP TABLE shop.public.orders;
+`
+	got := ClassifyScript(script)
+	if got.Read != 1 || got.Write != 2 || got.Destructive != 1 || got.Ignored != 2 {
+		t.Fatalf("counts read=%d write=%d destructive=%d ignored=%d, want 1/2/1/2 (%+v)",
+			got.Read, got.Write, got.Destructive, got.Ignored, got.Statements)
+	}
+	want := []ScriptStatement{
+		{Kind: "ddl", Effect: "write"},
+		{Kind: "insert", Effect: "write"},
+		{Kind: "select", Effect: "read"},
+		{Kind: "ddl", Effect: "destructive"},
+	}
+	if len(got.Statements) != len(want) {
+		t.Fatalf("want %d statement rows, got %+v", len(want), got.Statements)
+	}
+	for i := range want {
+		if got.Statements[i] != want[i] {
+			t.Fatalf("statement %d = %+v, want %+v", i, got.Statements[i], want[i])
+		}
+	}
+}
+
+func TestClassifyScriptCountsUnsupportedAsIgnored(t *testing.T) {
+	got := ClassifyScript("VACUUM shop;")
+	if got.Ignored != 1 || len(got.Statements) != 1 || got.Statements[0].Kind != "unsupported" {
+		t.Fatalf("unsupported statement not ignored: %+v", got)
+	}
+}
+
+func TestClassifyScriptIsBounded(t *testing.T) {
+	const total = MaxScriptStatements + 50
+	got := ClassifyScript(strings.Repeat("CREATE TABLE t (id INT);", total))
+	if got.Write != total || got.Ignored != 0 {
+		t.Fatalf("counters must cover the whole script: %+v", got)
+	}
+	if len(got.Statements) > MaxScriptStatements {
+		t.Fatalf("statement rows not capped: %d", len(got.Statements))
+	}
+	b, _ := json.Marshal(got)
+	if len(b) > MaxScriptSummaryBytes {
+		t.Fatalf("summary is %d bytes, want <= %d", len(b), MaxScriptSummaryBytes)
+	}
+}
+
 func TestDestructiveStatementLeavesCatalogUsable(t *testing.T) {
 	resp := run(t, Request{Databases: singleShard(), Statements: []Statement{
 		{SQL: "DROP TABLE shop.public.orders"},

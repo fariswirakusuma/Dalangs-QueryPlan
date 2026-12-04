@@ -1,5 +1,5 @@
 <script lang="ts">
-	import type { McpServer } from '#lib/agents/mcpClient';
+	import type { McpServer } from '#lib/mcp/client';
 	import { validateMcpUrl } from '#lib/agents/peerUrl';
 
 	let {

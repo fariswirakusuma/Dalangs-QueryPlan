@@ -26,7 +26,10 @@ const identPattern = `(?:"[^"]+"|` + "`[^`]+`" + `|\[[^\]]+\]|[\w.]+)`
 var (
 	blockComment = regexp.MustCompile(`(?s)/\*.*?\*/`)
 	lineComment  = regexp.MustCompile(`(?m)--.*$`)
-	createTable  = regexp.MustCompile(`(?is)^create\s+table\s+(?:if\s+not\s+exists\s+)?(` + identPattern + `)\s*\(`)
+	createTable  = regexp.MustCompile(`(?is)^create\s+(?:or\s+replace\s+)?table\s+(?:if\s+not\s+exists\s+)?(` + identPattern + `)\s*\(`)
+	createCTAS   = regexp.MustCompile(`(?is)^create\s+(?:or\s+replace\s+)?table\s+(?:if\s+not\s+exists\s+)?(` + identPattern + `)\s+as\s+(.+)$`)
+	asAlias      = regexp.MustCompile(`(?is)^(.+)\s+as\s+(` + identPattern + `)\s*$`)
+	castType     = regexp.MustCompile(`(?is)cast\s*\(.+?\s+as\s+([a-z][a-z0-9_ ]*(?:\([0-9, ]+\))?)\s*\)`)
 	createIndex  = regexp.MustCompile(`(?is)^create\s+(unique\s+)?index\s+(?:if\s+not\s+exists\s+)?(` + identPattern + `)\s+on\s+(` + identPattern + `)\s*\(([^)]*)\)`)
 	constraint   = regexp.MustCompile(`(?is)^(primary|unique|constraint|foreign|check|index|key)\b`)
 	primaryKey   = regexp.MustCompile(`(?is)primary\s+key\s*\(([^)]*)\)`)
@@ -52,14 +55,23 @@ func Parse(format, table string, content []byte) (Catalog, error) {
 	}
 }
 
-func parseSQL(src string) (Catalog, error) {
+// SplitStatements strips SQL comments and splits a script on top-level
+// semicolons, ignoring separators inside quotes or parentheses. Parse and the
+// batch classifier share it so both agree on what one statement is.
+func SplitStatements(src string) []string {
 	src = lineComment.ReplaceAllString(blockComment.ReplaceAllString(src, " "), " ")
-	cat := Catalog{}
+	out := make([]string, 0, 8)
 	for _, stmt := range splitTop(stripSemicolons(src), ';') {
-		stmt = strings.TrimSpace(stmt)
-		if stmt == "" {
-			continue
+		if s := strings.TrimSpace(stmt); s != "" {
+			out = append(out, s)
 		}
+	}
+	return out
+}
+
+func parseSQL(src string) (Catalog, error) {
+	cat := Catalog{}
+	for _, stmt := range SplitStatements(src) {
 		if m := createTable.FindStringSubmatchIndex(stmt); m != nil {
 			name := lastPart(stmt[m[2]:m[3]])
 			body, ok := parenBody(stmt, m[1]-1)
@@ -67,6 +79,12 @@ func parseSQL(src string) (Catalog, error) {
 				return Catalog{}, fmt.Errorf("catalog: unterminated CREATE TABLE %s", name)
 			}
 			cat.Tables = append(cat.Tables, buildTable(name, body))
+			continue
+		}
+		if m := createCTAS.FindStringSubmatchIndex(stmt); m != nil {
+			if t, ok := buildCTAS(lastPart(stmt[m[2]:m[3]]), stmt[m[4]:m[5]]); ok {
+				cat.Tables = append(cat.Tables, t)
+			}
 			continue
 		}
 		if m := createIndex.FindStringSubmatch(stmt); m != nil {
@@ -98,11 +116,21 @@ func buildTable(name, body string) Table {
 		}
 		if constraint.MatchString(part) {
 			if m := primaryKey.FindStringSubmatch(part); m != nil {
+				pk := Index{Name: "pk_" + name, Unique: true}
 				for _, col := range splitTop(m[1], ',') {
-					if colName := leadingIdent(col); colName != "" {
-						t.Columns = append(t.Columns, Column{Name: colName, Distinct: DefaultRows, Indexed: true})
-						t.Indexes = append(t.Indexes, Index{Name: "pk_" + name, Columns: []string{colName}, Unique: true})
+					colName := leadingIdent(col)
+					if colName == "" {
+						continue
 					}
+					if i := columnIndex(t.Columns, colName); i >= 0 {
+						t.Columns[i].Indexed = true
+					} else {
+						t.Columns = append(t.Columns, Column{Name: colName, Distinct: DefaultRows, Indexed: true})
+					}
+					pk.Columns = append(pk.Columns, colName)
+				}
+				if len(pk.Columns) > 0 {
+					t.Indexes = append(t.Indexes, pk)
 				}
 			}
 			continue
@@ -121,6 +149,156 @@ func buildTable(name, body string) Table {
 		}
 	}
 	return t
+}
+
+// columnIndex finds a declared column by name so a table-level constraint can
+// flag it instead of appending a duplicate.
+func columnIndex(columns []Column, name string) int {
+	for i := range columns {
+		if columns[i].Name == name {
+			return i
+		}
+	}
+	return -1
+}
+
+// buildCTAS infers a table shape from CREATE TABLE ... AS SELECT. The catalog
+// only needs names and widths for costing; a SELECT * with no raw table to
+// resolve is skipped rather than inventing columns.
+func buildCTAS(name, query string) (Table, bool) {
+	list := trimSelectModifier(topLevelSelectList(query))
+	if list == "" {
+		return Table{}, false
+	}
+	t := Table{Name: name, Rows: DefaultRows, PageSize: 8192}
+	seen := map[string]bool{}
+	for _, item := range splitTop(list, ',') {
+		col, ok := ctasColumn(item)
+		if !ok || seen[col.Name] {
+			continue
+		}
+		seen[col.Name] = true
+		t.Columns = append(t.Columns, col)
+	}
+	return t, len(t.Columns) > 0
+}
+
+func ctasColumn(item string) (Column, bool) {
+	item = strings.TrimSpace(item)
+	if item == "" || item == "*" || strings.HasSuffix(item, ".*") {
+		return Column{}, false
+	}
+	expr, name := item, ""
+	if m := asAlias.FindStringSubmatch(item); m != nil {
+		expr, name = m[1], lastPart(m[2])
+	} else if plainIdent.MatchString(item) {
+		name = lastPart(item)
+	} else {
+		return Column{}, false
+	}
+	typ := ""
+	if m := castType.FindStringSubmatch(expr); m != nil {
+		typ = strings.ToLower(strings.TrimSpace(m[1]))
+	} else if strings.HasPrefix(strings.ToLower(strings.TrimSpace(expr)), "extract(") {
+		typ = "integer"
+	}
+	return Column{Name: name, Distinct: DefaultRows / 10, Type: typ}, true
+}
+
+var plainIdent = regexp.MustCompile(`^` + identPattern + `$`)
+
+// topLevelSelectList returns the outermost SELECT list of a CTAS body: the text
+// between the first depth-0 SELECT and the first depth-0 FROM or set operator.
+// Taking the first SELECT keeps a UNION's first arm and skips a WITH preamble,
+// whose CTE bodies are parenthesised.
+func topLevelSelectList(q string) string {
+	lower := strings.ToLower(q)
+	depth, quote := 0, byte(0)
+	selectEnd, stop := -1, -1
+	for i := 0; i < len(lower); i++ {
+		c := lower[i]
+		if quote != 0 {
+			if c == quote {
+				quote = 0
+			}
+			continue
+		}
+		switch c {
+		case '\'', '"', '`':
+			quote = c
+		case '(':
+			depth++
+		case ')':
+			if depth > 0 {
+				depth--
+			}
+		default:
+			if depth != 0 {
+				continue
+			}
+			if selectEnd < 0 {
+				if keywordAt(lower, i, "select") {
+					selectEnd, i = i+6, i+5
+				}
+				continue
+			}
+			if keywordAt(lower, i, "from") || keywordAt(lower, i, "union") ||
+				keywordAt(lower, i, "intersect") || keywordAt(lower, i, "except") {
+				stop = i
+				i = len(lower)
+			}
+		}
+	}
+	if selectEnd < 0 {
+		return ""
+	}
+	if stop < 0 {
+		stop = len(lower)
+	}
+	if stop <= selectEnd {
+		return ""
+	}
+	return q[selectEnd:stop]
+}
+
+// trimSelectModifier drops a leading ALL/DISTINCT (and DISTINCT ON (...)) so the
+// first inferred column is a real expression, not the modifier word.
+func trimSelectModifier(list string) string {
+	list = strings.TrimSpace(list)
+	lower := strings.ToLower(list)
+	switch {
+	case keywordAt(lower, 0, "all"):
+		return strings.TrimSpace(list[3:])
+	case keywordAt(lower, 0, "distinct"):
+		list = strings.TrimSpace(list[8:])
+		if !keywordAt(strings.ToLower(list), 0, "on") {
+			return list
+		}
+		if open := strings.IndexByte(list, '('); open >= 0 {
+			if body, ok := parenBody(list, open); ok {
+				return strings.TrimSpace(list[open+1+len(body)+1:])
+			}
+		}
+		return list
+	}
+	return list
+}
+
+func keywordAt(s string, i int, keyword string) bool {
+	if i+len(keyword) > len(s) || s[i:i+len(keyword)] != keyword {
+		return false
+	}
+	if i > 0 && identChar(s[i-1]) {
+		return false
+	}
+	if i+len(keyword) < len(s) && identChar(s[i+len(keyword)]) {
+		return false
+	}
+	return true
+}
+
+func identChar(c byte) bool {
+	return c == '_' || c >= 'a' && c <= 'z' || c >= '0' && c <= '9'
 }
 
 func attachIndex(cat *Catalog, tableName string, idx Index) {

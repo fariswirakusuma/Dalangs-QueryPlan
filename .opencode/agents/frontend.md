@@ -3,7 +3,7 @@ description: Implements the SvelteKit UI, the 6-stage MVP Profile 0.3 browser ru
 mode: subagent
 ---
 
-Scope: the SvelteKit app in `web/` (except `web/static/telemetry.json`, the telemetry panel, and the published manifest/network/schema contracts), `web/static/presets/`, the Web Worker bridge, the MCP client, and Vitest coverage.
+Scope: the SvelteKit app in `web/` (except `web/static/telemetry.json`, the telemetry panel, the published manifest/network/schema contracts, and `web/e2e`/`web/tests/e2e`, which Quality & E2E owns), `web/static/presets/`, the Web Worker bridge, the SQL/catalog import UX, the dialect pill, the MCP client, and Vitest coverage.
 
 Locked runtime sequence (Worldwide Agentic Web MVP Profile 0.3):
 
@@ -42,5 +42,7 @@ Rules:
 - No cost math and no orchestration inside components; keep presentation separate from runtime.
 - The deterministic Compute Plan path and the batch path both emit batch telemetry: a single-query run is an `analyzeBatch` call with one statement, so `batch_statements_count` and `plan_summary_bytes` are real module values, never `n/a` and never recomputed in the UI.
 - Payload to `query_orchestrator` carries `top_k_summaries`, not the raw catalog or full plan tree, and every default-router request sets `max_tokens` (the proxy clamps it server-side too). Reasoning models must not be allowed to run unbounded.
-- UI vocabulary stays aligned with the engine: `Compute Plan`, `Run Agentic Reasoning`, `Run Stateful Batch (N statements)`, `Consult Peer Agent`, `Apply via MCP (Requires Confirmation)`, `Export SQL & Audit Bundle`, `Query & Batch Workbench`, `WASM & BATCH TELEMETRY`. Labels change, ids and handlers do not.
-- Run `npm run check`, `npx vitest run`, and `npm run build` before reporting back; zero new errors.
+- UI vocabulary stays aligned with the engine: `Compute Plan`, `Run Agentic Reasoning`, `Consult Peer Agent`, `Apply via MCP (Requires Confirmation)`, `Export SQL & Audit Bundle`, `Query & Batch Workbench`, `WASM & BATCH TELEMETRY`. Compute Plan already runs the one-statement batch internally; do not add a second batch button. Labels change, ids and handlers do not.
+- Import flow: `#catalog-files` uploads `.sql`/`.csv`/`.zip`, `#query-file` loads a single-statement query, and the imported engine is shown before/after import. `Replace catalog` replaces, `Add to catalog` merges only same-engine tables, and a cross-engine merge fails with an actionable message.
+- The dialect pill (`OVERRIDE:` / `DETECTED:`) and selector are the visible evidence of the detector. Keep the labels engine-accurate (`MySQL (InnoDB)`, `DuckDB (columnar)`, `SQL Server`); do not hardcode a second dialect map in a component.
+- Run `npm run check`, `npx vitest run`, and `npm run build` before reporting back; zero new errors. Playwright is run by Quality & E2E.

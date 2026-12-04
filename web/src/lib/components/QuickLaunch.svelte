@@ -16,6 +16,17 @@
 		tsql_orders_year: '1.8B orders · non-SARGable date filter',
 		warehouse: '3-DB federation · Postgres OLTP + DuckDB warehouse + Parquet lake'
 	};
+
+	// What the Wasm classifier is expected to report for each preset's query.
+	const presetOutcome: Record<string, string> = {
+		ecommerce: 'MISSING INDEX',
+		pg_enrollment_oltp: 'MISSING INDEX',
+		mysql_inventory_innodb: 'MISSING INDEX',
+		duckdb_event_warehouse: 'FULL SCAN OK',
+		sqlite_sensor_log: 'WRITE AMPLIFICATION',
+		tsql_orders_year: 'NON-SARGABLE',
+		warehouse: 'MISSING INDEX'
+	};
 </script>
 
 <Panel as="article" title="Quick launch" tag="load catalog preset -> workbench">
@@ -26,6 +37,9 @@
 				<span class="preset-top">
 					<span class="preset-name">{preset.display_name ?? preset.name}</span>
 					<span class="badge">[{facts.badge}]</span>
+				</span>
+				<span class="preset-outcome" title="Expected outcome for this preset's example query">
+					EXPECTED · {presetOutcome[preset.name] ?? 'MIXED'}
 				</span>
 				<span class="preset-blurb">
 					{presetCopy[preset.name] ?? `${facts.tableCount} tables · ${facts.databaseNames.join(', ')}`}
@@ -78,6 +92,12 @@
 		color: var(--text-muted);
 		font-size: 11.5px;
 		line-height: 1.3;
+	}
+	.preset-outcome {
+		color: #475569;
+		font-family: var(--mono);
+		font-size: 9.5px;
+		letter-spacing: 0.04em;
 	}
 	.preset-facts {
 		color: var(--text-primary);

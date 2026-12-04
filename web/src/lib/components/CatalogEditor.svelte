@@ -3,8 +3,10 @@
 	import {
 		readCatalogFiles,
 		type CatalogImportFile,
-		type CatalogImportMode
+		type CatalogImportMode,
+		type CatalogImportResult
 	} from '#lib/catalog/import';
+	import { dialectLabel } from '#lib/catalog/dialects';
 
 	let {
 		catalog,
@@ -23,7 +25,7 @@
 		busy: boolean;
 		onSelectPreset: (name: string) => void;
 		onParse?: (format: 'sql' | 'csv', content: string) => Promise<string | null>;
-		onImport?: (files: CatalogImportFile[], mode: CatalogImportMode) => Promise<string | null>;
+		onImport?: (files: CatalogImportFile[], mode: CatalogImportMode) => Promise<CatalogImportResult>;
 		onAddIndex: (table: string, index: CatalogIndex) => void;
 		onDeleteIndex: (table: string, name: string) => void;
 	} = $props();
@@ -36,6 +38,22 @@
 	let dragging = $state(false);
 	let importing = $state(false);
 	let importError = $state('');
+	let importNotice = $state<CatalogImportResult | null>(null);
+	// One line: what landed, the engine, and what was skipped without running.
+	const importStatus = $derived.by(() => {
+		const notice = importNotice;
+		if (!notice) return '';
+		const count = notice.tables ?? 0;
+		const parts = [`Imported ${count} table${count === 1 ? '' : 's'}`];
+		if (notice.dialect) parts.push(dialectLabel(notice.dialect));
+		if (notice.databases > 0) parts.push(`${notice.databases} database(s)`);
+		if (notice.destructive) {
+			parts.push('contains destructive statements — ignored, nothing executed');
+		} else if (notice.ignored) {
+			parts.push(`${notice.ignored} workload statement(s) — ignored, nothing executed`);
+		}
+		return `${parts.join(' · ')}.`;
+	});
 
 	// Add-index form.
 	let addingIndex = $state(false);
@@ -63,9 +81,12 @@
 		}
 		importing = true;
 		importError = '';
+		importNotice = null;
 		try {
 			if (onImport) {
-				importError = (await onImport(entries, mode)) ?? '';
+				const result = await onImport(entries, mode);
+				importError = result.error ?? '';
+				importNotice = result.error ? null : result;
 			} else if (onParse && entries.length === 1) {
 				const kind = entries[0].name.toLowerCase().endsWith('.csv') ? 'csv' : 'sql';
 				importError = (await onParse(kind, entries[0].content)) ?? '';
@@ -220,7 +241,7 @@
 			aria-pressed={mode === 'replace'}
 			onclick={() => (mode = 'replace')}
 		>
-			Replace active catalog
+			Replace catalog
 		</button>
 		<button
 			class="mode"
@@ -229,7 +250,7 @@
 			aria-pressed={mode === 'merge'}
 			onclick={() => (mode = 'merge')}
 		>
-			Merge / Attach into session
+			Add to catalog
 		</button>
 	</div>
 
@@ -242,7 +263,7 @@
 			aria-selected={tab === 'paste'}
 			onclick={() => (tab = 'paste')}
 		>
-			Paste DDL / CSV
+			Paste
 		</button>
 		<button
 			class="tab"
@@ -252,15 +273,15 @@
 			aria-selected={tab === 'upload'}
 			onclick={() => (tab = 'upload')}
 		>
-			Upload .sql / .zip
+			Upload files
 		</button>
 	</div>
 
 	{#if tab === 'paste'}
 		<form onsubmit={submitPaste}>
-			<label for="format">Source format</label>
+			<label for="format">Source</label>
 			<select id="format" bind:value={format}>
-				<option value="sql">SQL DDL</option>
+				<option value="sql">SQL schema (DDL or CREATE TABLE AS SELECT)</option>
 				<option value="csv">CSV (one table)</option>
 			</select>
 			<textarea
@@ -292,6 +313,7 @@
 				ondrop={onDrop}
 			>
 				<input
+					id="catalog-files"
 					type="file"
 					accept=".sql,.csv,.zip"
 					multiple
@@ -300,8 +322,8 @@
 						event.currentTarget.value = '';
 					}}
 				/>
-				<span class="drop-title">Drop .sql, .csv or .zip here</span>
-				<span class="drop-hint">or click to choose files</span>
+				<span class="drop-title">Drop or choose files</span>
+				<span class="drop-hint">.sql, .csv, .zip</span>
 			</label>
 			{#if files.length > 0}
 				<ul class="file-list">
@@ -322,9 +344,13 @@
 	{/if}
 
 	<p class="hint">
-		Parsed inside the Web Worker. ATTACH URIs lose userinfo and credential query params before
-		they leave this page. A script declaring more than 16 databases opens the mount picker.
+		Parsed inside the Web Worker; ATTACH URIs lose userinfo and credential params before they
+		leave this page. One engine per import. More than 16 declared databases opens the mount
+		picker.
 	</p>
+	{#if importStatus}
+		<p class="import-ok" role="status">{importStatus}</p>
+	{/if}
 	{#if importError}
 		<p class="error" role="alert">{importError}</p>
 	{/if}
@@ -661,6 +687,13 @@
 
 	.file-size {
 		color: var(--text-muted);
+	}
+
+	.import-ok {
+		margin: 0.35rem 0 0;
+		color: #0f766e;
+		font-family: var(--mono);
+		font-size: 11.5px;
 	}
 
 	.error {

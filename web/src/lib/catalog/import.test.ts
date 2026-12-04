@@ -87,4 +87,9 @@ describe('declaredTableTargets', () => {
 			things: { schema: 'public' }
 		});
 	});
+
+	it('places a CREATE OR REPLACE TABLE ... AS SELECT under its schema', () => {
+		const sql = 'CREATE OR REPLACE TABLE mart.dim_date AS SELECT date_key FROM raw.orders;';
+		expect(declaredTableTargets(sql)).toEqual({ dim_date: { schema: 'mart' } });
+	});
 });
