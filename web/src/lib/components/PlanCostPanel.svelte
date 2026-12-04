@@ -28,6 +28,19 @@
 	};
 
 	const width = (value: number, max: number) => (max <= 0 ? 0 : Math.max(2, (value / max) * 100));
+	// A rejected candidate changes nothing; showing identical before/after
+	// columns and a "0.0% cheaper" badge reads like a failed run.
+	const changed = $derived(plan.deltaPercent > 0.005);
+	const BOTTLENECK_LABELS: Record<string, string> = {
+		missing_index: 'MISSING INDEX',
+		full_scan_optimal: 'FULL SCAN OPTIMAL',
+		write_amplification_reject: 'WRITE AMPLIFICATION',
+		non_sargable_predicate: 'NON-SARGABLE FILTER',
+		none: 'NONE'
+	};
+	const bottleneckLabel = $derived(
+		BOTTLENECK_LABELS[bottleneck] ?? (bottleneck ? bottleneck.toUpperCase() : '—')
+	);
 
 	// One disclosure holds what the two raw dumps used to show: the module's
 	// PlanSummary payload, the detected dialect and the lowered spec.
@@ -44,32 +57,39 @@
 </script>
 
 <div class="head">
-	<div class="paths">
+	{#if changed}
+		<div class="paths">
+			<span class="tag">{plan.before.root.op}</span>
+			<span class="arrow" aria-hidden="true">→</span>
+			<span class="tag ok">{plan.after.root.op}</span>
+		</div>
+		<span class="delta down">{plan.deltaPercent.toFixed(1)}% cheaper</span>
+	{:else}
 		<span class="tag">{plan.before.root.op}</span>
-		<span class="arrow" aria-hidden="true">→</span>
-		<span class="tag ok">{plan.after.root.op}</span>
-	</div>
-	<span class="delta" class:down={plan.deltaPercent > 0}>{plan.deltaPercent.toFixed(1)}% cheaper</span>
+		<span class="delta">No change proposed</span>
+	{/if}
 </div>
 
 <p class="summary">{summary}</p>
 
 <dl class="metrics" aria-label="Plan metrics">
 	<div class="metric">
-		<dt>Baseline Cost</dt>
+		<dt>{changed ? 'Baseline Cost' : 'Current Cost'}</dt>
 		<dd class="font-mono tabular-nums">{rows(plan.before.total)}</dd>
 	</div>
-	<div class="metric">
-		<dt>Projected Cost</dt>
-		<dd class="font-mono tabular-nums">{rows(plan.after.total)}</dd>
-	</div>
-	<div class="metric">
-		<dt>Delta %</dt>
-		<dd class="font-mono tabular-nums" class:reduction={plan.deltaPercent > 0}>{plan.deltaPercent.toFixed(1)}%</dd>
-	</div>
+	{#if changed}
+		<div class="metric">
+			<dt>Projected Cost</dt>
+			<dd class="font-mono tabular-nums">{rows(plan.after.total)}</dd>
+		</div>
+		<div class="metric">
+			<dt>Delta %</dt>
+			<dd class="font-mono tabular-nums reduction">{plan.deltaPercent.toFixed(1)}%</dd>
+		</div>
+	{/if}
 	<div class="metric">
 		<dt>Bottleneck</dt>
-		<dd class="bottleneck">{bottleneck || '—'}</dd>
+		<dd class="bottleneck">{bottleneckLabel}</dd>
 	</div>
 	<div class="metric">
 		<dt>Summary Bytes</dt>
@@ -83,20 +103,30 @@
 </details>
 
 <div class="bars">
-	<div class="bar-row">
-		<span class="bar-label">before</span>
-		<div class="track">
-			<div class="fill before" style="width: {width(plan.before.total, plan.before.total)}%"></div>
+	{#if changed}
+		<div class="bar-row">
+			<span class="bar-label">before</span>
+			<div class="track">
+				<div class="fill before" style="width: {width(plan.before.total, plan.before.total)}%"></div>
+			</div>
+			<span class="bar-value">{rows(plan.before.total)}</span>
 		</div>
-		<span class="bar-value">{rows(plan.before.total)}</span>
-	</div>
-	<div class="bar-row">
-		<span class="bar-label">after</span>
-		<div class="track">
-			<div class="fill after" style="width: {width(plan.after.total, plan.before.total)}%"></div>
+		<div class="bar-row">
+			<span class="bar-label">after</span>
+			<div class="track">
+				<div class="fill after" style="width: {width(plan.after.total, plan.before.total)}%"></div>
+			</div>
+			<span class="bar-value">{rows(plan.after.total)}</span>
 		</div>
-		<span class="bar-value">{rows(plan.after.total)}</span>
-	</div>
+	{:else}
+		<div class="bar-row">
+			<span class="bar-label">current</span>
+			<div class="track">
+				<div class="fill after" style="width: 100%"></div>
+			</div>
+			<span class="bar-value">{rows(plan.before.total)}</span>
+		</div>
+	{/if}
 </div>
 
 <div class="table-scroll">
@@ -112,7 +142,7 @@
 		</thead>
 		<tbody>
 			<tr>
-				<td>before</td>
+				<td>{changed ? 'before' : 'current'}</td>
 				<td class="path">
 					{plan.before.root.op} · {plan.before.root.relation}
 					{#if plan.before.root.index}<span class="muted"> on {plan.before.root.index}</span>{/if}
@@ -121,16 +151,18 @@
 				<td class="num font-mono tabular-nums">{rows(plan.before.root.pages)}</td>
 				<td class="num font-mono tabular-nums">{rows(plan.before.total)}</td>
 			</tr>
-			<tr>
-				<td>after</td>
-				<td class="path">
-					{plan.after.root.op} · {plan.after.root.relation}
-					{#if plan.after.root.index}<span class="muted"> on {plan.after.root.index}</span>{/if}
-				</td>
-				<td class="num font-mono tabular-nums">{rows(plan.after.root.rows)}</td>
-				<td class="num font-mono tabular-nums">{rows(plan.after.root.pages)}</td>
-				<td class="num font-mono tabular-nums">{rows(plan.after.total)}</td>
-			</tr>
+			{#if changed}
+				<tr>
+					<td>after</td>
+					<td class="path">
+						{plan.after.root.op} · {plan.after.root.relation}
+						{#if plan.after.root.index}<span class="muted"> on {plan.after.root.index}</span>{/if}
+					</td>
+					<td class="num font-mono tabular-nums">{rows(plan.after.root.rows)}</td>
+					<td class="num font-mono tabular-nums">{rows(plan.after.root.pages)}</td>
+					<td class="num font-mono tabular-nums">{rows(plan.after.total)}</td>
+				</tr>
+			{/if}
 		</tbody>
 	</table>
 </div>
@@ -216,9 +248,10 @@
 	.metric dd.bottleneck {
 		color: #BE123C;
 		font-family: var(--mono);
-		font-size: 11.5px;
-		font-weight: 500;
-		overflow-wrap: anywhere;
+		font-size: 10.5px;
+		font-weight: 600;
+		letter-spacing: 0.02em;
+		white-space: nowrap;
 	}
 	.raw {
 		margin: 0 0 0.85rem;

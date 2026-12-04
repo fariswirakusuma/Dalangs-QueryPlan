@@ -219,6 +219,13 @@ func TestClassifyBottleneckKinds(t *testing.T) {
 			wantDetail: "2400 row changes/s",
 		},
 		{
+			name: "already indexed",
+			w: Workload{Dialect: "postgres", Table: "orders", RowCount: 1_000_000,
+				CandidateCount: 0, UsesIndex: true},
+			want:       BottleneckNone,
+			wantDetail: "probes an index",
+		},
+		{
 			name: "non sargable predicate",
 			w: Workload{Dialect: "tsql", Table: "orders", FilterColumn: "order_date",
 				Sql:      "SELECT [id] FROM [orders] WHERE YEAR([order_date]) = 2026",

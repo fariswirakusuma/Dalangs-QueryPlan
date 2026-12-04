@@ -547,6 +547,7 @@ func (s *session) planQuery(index int, sql, ddl string) (PlanSummary, queryCost,
 		BestReductionPct: cost.BestReduction(candidates),
 		BestWritePct:     cost.BestWriteOverhead(candidates),
 		Pages:            root.Pages,
+		UsesIndex:        cost.UsesIndexScan(root),
 	})
 
 	summary := PlanSummary{

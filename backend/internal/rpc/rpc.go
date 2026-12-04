@@ -312,6 +312,7 @@ func dispatch(req Request, timing *dispatchTiming) (any, error) {
 			BestReductionPct: cost.BestReduction(result.Candidates),
 			BestWritePct:     cost.BestWriteOverhead(result.Candidates),
 			Pages:            result.Before.Root.Pages,
+			UsesIndex:        cost.UsesIndexScan(result.Before.Root),
 		})
 		return result, nil
 	case MethodDetectDialect:
