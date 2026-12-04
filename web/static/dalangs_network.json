@@ -90,6 +90,7 @@
               "duckdb_event_warehouse",
               "sqlite_sensor_log",
               "tsql_orders_year",
+              "pg_point_lookup",
               "warehouse",
               "custom"
             ]

@@ -1,0 +1,21 @@
+{
+  "name": "pg_point_lookup",
+  "display_name": "PostgreSQL · Point Lookup",
+  "dialect": "postgres",
+  "tables": [
+    {
+      "name": "orders",
+      "rows": 500000000,
+      "pageSize": 8192,
+      "columns": [
+        { "name": "id", "distinct": 500000000, "indexed": true, "type": "bigint" },
+        { "name": "customer_id", "distinct": 20000000, "indexed": false, "type": "bigint" },
+        { "name": "status", "distinct": 6, "indexed": false, "type": "text" },
+        { "name": "total_cents", "distinct": 90000000, "indexed": false, "type": "bigint" }
+      ],
+      "indexes": [
+        { "name": "pk_orders", "columns": ["id"], "unique": true }
+      ]
+    }
+  ]
+}

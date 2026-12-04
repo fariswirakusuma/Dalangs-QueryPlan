@@ -10,6 +10,7 @@
 	const presetCopy: Record<string, string> = {
 		ecommerce: '5M orders · multi-table JOIN & filter latency',
 		pg_enrollment_oltp: '480M enrollments · selective join & index projection',
+		pg_point_lookup: '500M orders · primary-key point lookup',
 		mysql_inventory_innodb: '750M order lines · InnoDB secondary lookup',
 		duckdb_event_warehouse: '1.9B events · columnar aggregation & zone maps',
 		sqlite_sensor_log: '900M readings · write-heavy telemetry',
@@ -21,6 +22,7 @@
 	const presetOutcome: Record<string, string> = {
 		ecommerce: 'MISSING INDEX',
 		pg_enrollment_oltp: 'MISSING INDEX',
+		pg_point_lookup: 'NONE',
 		mysql_inventory_innodb: 'MISSING INDEX',
 		duckdb_event_warehouse: 'FULL SCAN OK',
 		sqlite_sensor_log: 'WRITE AMPLIFICATION',
