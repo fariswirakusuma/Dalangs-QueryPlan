@@ -21,6 +21,9 @@
 		fallbackReason,
 		batch,
 		batchError,
+		statements,
+		statementIndex,
+		onStatementChange,
 		dialect,
 		dialectOverride,
 		onDialectChange,
@@ -48,6 +51,9 @@
 		fallbackReason: string;
 		batch: BatchResult | null;
 		batchError: string | null;
+		statements: string[];
+		statementIndex: number;
+		onStatementChange: (index: number) => void;
 		dialect: DialectDetection | null;
 		dialectOverride: 'auto' | SqlDialect;
 		onDialectChange: (value: 'auto' | SqlDialect) => void;
@@ -79,6 +85,9 @@
 		{fallbackReason}
 		{batch}
 		{batchError}
+		{statements}
+		{statementIndex}
+		{onStatementChange}
 		{dialect}
 		{dialectOverride}
 		{onDialectChange}

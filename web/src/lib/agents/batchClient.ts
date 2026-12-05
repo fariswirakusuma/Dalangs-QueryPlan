@@ -13,6 +13,8 @@ import { validateAgainst } from './validator';
 
 export const MAX_SUMMARIES = 5;
 export const MAX_SUMMARY_BYTES = 12 * 1024;
+/** Mirrors the published batch-request schema's `statements.maxItems`. */
+export const MAX_BATCH_STATEMENTS = 500;
 
 export type BatchStage = 'request' | 'result' | 'summary_limit' | 'summary_bytes';
 
@@ -100,6 +102,17 @@ export function singleStatementBatch(
 	schema = 'public',
 	dialect = 'postgres'
 ): BatchRequest {
+	return statementsBatch(catalog, [sql], database, dialect, schema);
+}
+
+/** Every statement of the editor script, capped at the schema's 500 limit. */
+export function statementsBatch(
+	catalog: Catalog,
+	statements: string[],
+	database = 'dalangs',
+	dialect = 'postgres',
+	schema = 'public'
+): BatchRequest {
 	const present = <T>(value: T | undefined, key: string): Record<string, T> =>
 		value === undefined ? {} : { [key]: value };
 	return {
@@ -140,7 +153,11 @@ export function singleStatementBatch(
 				]
 			}
 		],
-		statements: [{ sql }]
+		statements: statements
+			.map((sql) => sql.trim())
+			.filter(Boolean)
+			.slice(0, MAX_BATCH_STATEMENTS)
+			.map((sql) => ({ sql }))
 	};
 }
 

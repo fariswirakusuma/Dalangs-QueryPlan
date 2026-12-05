@@ -2,10 +2,12 @@ import { describe, expect, it, vi } from 'vitest';
 import {
 	BatchClient,
 	BatchError,
+	MAX_BATCH_STATEMENTS,
 	MAX_SUMMARY_BYTES,
 	MAX_SUMMARIES,
 	resolveLocalRefs,
 	singleStatementBatch,
+	statementsBatch,
 	validateBatchRequest,
 	validateBatchResult
 } from './batchClient';
@@ -130,6 +132,16 @@ describe('singleStatementBatch', () => {
 			columns: [{ name: 'id', type: 'bigint' }],
 			indexes: [{ include: ['status'], covering: true }]
 		});
+	});
+});
+
+describe('statementsBatch', () => {
+	it('keeps every non-empty statement and caps at the schema limit', () => {
+		const shaped = statementsBatch(catalog, ['SELECT 1', '  ', 'SELECT 2'], 'ecommerce');
+		expect(shaped.statements).toEqual([{ sql: 'SELECT 1' }, { sql: 'SELECT 2' }]);
+
+		const many = Array.from({ length: MAX_BATCH_STATEMENTS + 5 }, (_, i) => `SELECT ${i}`);
+		expect(statementsBatch(catalog, many).statements).toHaveLength(MAX_BATCH_STATEMENTS);
 	});
 });
 

@@ -58,6 +58,9 @@
 			fallbackReason={session.fallbackReason}
 			batch={session.batch}
 			batchError={session.batchError}
+			statements={session.statements}
+			statementIndex={session.statementIndex}
+			onStatementChange={(index) => session.setStatement(index)}
 			dialect={session.dialect}
 			dialectOverride={session.dialectOverride}
 			onDialectChange={(value) => session.setDialect(value)}

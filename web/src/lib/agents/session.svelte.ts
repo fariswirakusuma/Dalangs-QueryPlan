@@ -32,7 +32,7 @@ import { AgentRuntime, type ActionClient, type PeerResult, type RunResult } from
 import { composeSummary, detectBottleneck, projectIndexes } from './wasmVerifierTool';
 import { toRunError, type RunError } from './errors';
 import { exampleQuery } from './examples';
-import { BatchClient, singleStatementBatch } from './batchClient';
+import { BatchClient, statementsBatch } from './batchClient';
 import { ModelPolicyError, preflightModel, type ModelSlot } from './modelPolicy';
 import {
 	MetadataMcpClient,
@@ -56,6 +56,7 @@ import {
 	type TablePlacement
 } from '#lib/catalog/import';
 import { dialectLabel } from '#lib/catalog/dialects';
+import { splitStatements } from '#lib/catalog/sqlStatements';
 import type { FederatedPreset } from '#lib/catalog/presets';
 import { resolveDeclaredServer } from '#lib/mcp/endpoint';
 import { validateMcpUrl } from './peerUrl';
@@ -136,6 +137,8 @@ export class PlaygroundSession {
 	dialectOverride = $state<'auto' | SqlDialect>('auto');
 	/** Last detectDialect answer; null until the worker has seen the query. */
 	dialect = $state<DialectDetection | null>(null);
+	/** Which statement of a multi-statement script the plan path analyzes. */
+	statementIndex = $state(0);
 
 	/** Per-agent pipeline state for the progress indicator. */
 	agentStatus = $state<Record<string, 'active' | 'done' | 'failed' | 'fallback'>>({});
@@ -208,7 +211,27 @@ export class PlaygroundSession {
 	}
 	set sql(value: string) {
 		this.queries.sql = value;
+		// Keep a still-valid selection across keystrokes; only a shorter script
+		// forces the index back into range.
+		const count = splitStatements(value).length;
+		if (this.statementIndex > Math.max(0, count - 1)) {
+			this.statementIndex = Math.max(0, count - 1);
+		}
 		this.#scheduleDetect();
+	}
+	/** The parsed statements of the editor script; empty for comments only. */
+	get statements(): string[] {
+		return splitStatements(this.sql);
+	}
+	/** The selected statement the plan/agent loop sees; raw SQL when unsplit. */
+	get activeSql(): string {
+		const statements = this.statements;
+		if (statements.length === 0) return this.sql;
+		return statements[Math.min(this.statementIndex, statements.length - 1)];
+	}
+	setStatement(index: number): void {
+		const count = this.statements.length;
+		this.statementIndex = Math.min(Math.max(0, Math.trunc(index)), Math.max(0, count - 1));
 	}
 	/** The active preset's declared engine; a parsed catalog defaults to Postgres. */
 	get presetDialect(): string {
@@ -448,6 +471,7 @@ export class PlaygroundSession {
 	selectPreset(name: string): void {
 		this.catalogStore.selectPreset(name);
 		this.queries.reset(exampleQuery(this.presetName, this.catalog));
+		this.statementIndex = 0;
 		this.dialectOverride = 'auto';
 		this.dialect = null;
 		this.appliedIndexes = [];
@@ -597,6 +621,7 @@ export class PlaygroundSession {
 
 	loadQuery(index: number): void {
 		this.queries.load(index);
+		this.statementIndex = 0;
 	}
 
 	/** Parses DDL/CSV inside the worker and adopts the result as the catalog. */
@@ -725,6 +750,7 @@ export class PlaygroundSession {
 				this.tablePlacements = placements;
 				this.catalogStore.adopt({ tables: [...tables.values()] });
 				this.queries.reset(exampleQuery('custom', this.catalog));
+				this.statementIndex = 0;
 				this.dialect = null;
 				this.#scheduleDetect();
 			} else {
@@ -824,7 +850,7 @@ export class PlaygroundSession {
 			'computePlan',
 			{
 				catalog: $state.snapshot(this.catalog),
-				sql: this.sql,
+				sql: this.activeSql,
 				dialect: this.dialectOverride === 'auto' ? '' : this.dialectOverride
 			},
 			signal
@@ -854,11 +880,14 @@ export class PlaygroundSession {
 		this.#telemetry!.record('tool_call_count', 1);
 		this.#telemetry!.record('operation_outcome_status', 'success');
 
-		// The same query as a one-statement batch: the module then reports the
-		// batch counters, and its summaries are the only plan data a model sees.
+		// The selected statement as a one-statement plan call; the batch below
+		// grounds every statement of the script.
 		await this.#runBaselineBatch(signal);
 
-		const bottleneck = detectBottleneck(plan, this.batch?.top_k_summaries?.[0]);
+		const summary =
+			this.batch?.top_k_summaries?.find((entry) => entry.statement === this.statementIndex) ??
+			this.batch?.top_k_summaries?.[0];
+		const bottleneck = detectBottleneck(plan, summary);
 		const projection = projectIndexes(plan);
 		return {
 			mode: 'deterministic',
@@ -886,12 +915,13 @@ export class PlaygroundSession {
 	async #runBaselineBatch(signal: AbortSignal): Promise<void> {
 		try {
 			const client = new BatchClient(this.#getBridge());
+			// The batch grounds the whole script; the plan above shows one statement.
+			const statements = this.statements.length > 0 ? this.statements : [this.sql];
 			this.batch = await client.run(
-				singleStatementBatch(
+				statementsBatch(
 					$state.snapshot(this.catalog),
-					this.sql,
+					statements,
 					this.presetName || 'dalangs',
-					'public',
 					this.resolvedDialect
 				),
 				signal
@@ -959,7 +989,7 @@ export class PlaygroundSession {
 
 			this.#stage('orchestration', 'active');
 			const result = await this.#runtime.run({
-				query: this.sql,
+				query: this.activeSql,
 				catalog: $state.snapshot(this.catalog),
 				preset: this.presetName,
 				// A failed batch leaves the run with the query alone.
@@ -1023,7 +1053,7 @@ export class PlaygroundSession {
 		}
 		try {
 			this.peerResult = await this.#runtime.callPeer({
-				query: this.sql,
+				query: this.activeSql,
 				// A peer can answer a query before a plan exists; say so instead
 				// of leaving Ask Peer Network disabled until Compute was pressed.
 				planSummary: this.result?.summary.plan_summary ?? 'No plan computed yet.',
@@ -1197,6 +1227,7 @@ export class PlaygroundSession {
 		}
 		this.catalogStore.adopt(catalog);
 		this.queries.reset(exampleQuery('custom', this.catalog));
+		this.statementIndex = 0;
 		this.dialect = null;
 		this.#scheduleDetect();
 		this.mcpNote = `MCP catalog adopted: ${parsed.databases.length} database(s), ${catalog.tables.length} table(s).`;

@@ -19,6 +19,9 @@
 		fallbackReason = '',
 		batch = null,
 		batchError = null,
+		statements = [],
+		statementIndex = 0,
+		onStatementChange = () => {},
 		dialect = null,
 		dialectOverride = 'auto',
 		onDialectChange = () => {},
@@ -46,6 +49,9 @@
 		fallbackReason?: string;
 		batch?: BatchResult | null;
 		batchError?: string | null;
+		statements?: string[];
+		statementIndex?: number;
+		onStatementChange?: (index: number) => void;
 		dialect?: DialectDetection | null;
 		dialectOverride?: 'auto' | SqlDialect;
 		onDialectChange?: (value: 'auto' | SqlDialect) => void;
@@ -84,6 +90,11 @@
 			? `${confidence}% · ${dialect.cues.slice(0, 2).join(' · ')}`
 			: 'No dialect cue yet'
 	);
+	// A compact one-line preview so every statement is distinguishable.
+	const statementLabel = (sql: string): string => {
+		const flat = sql.replace(/\s+/g, ' ').trim();
+		return flat.length > 32 ? `${flat.slice(0, 32)}…` : flat;
+	};
 
 	// Ask Peer is never a dead button: without a target it focuses the URL field
 	// and explains what to enter, instead of silently disabling.
@@ -192,11 +203,31 @@
 	{#if running}
 		<button class="btn-stop" onclick={onCancel}>Stop Run</button>
 	{/if}
+	{#if statements.length > 1}
+		<label class="statement-picker" for="statement-select">
+			<span>Statement</span>
+			<select
+				id="statement-select"
+				value={statementIndex}
+				onchange={(event) => onStatementChange(Number(event.currentTarget.value))}
+				disabled={running}
+			>
+				{#each statements as statement, index (index)}
+					<option value={index}>{index + 1} · {statementLabel(statement)}</option>
+				{/each}
+			</select>
+		</label>
+	{/if}
 	<button class="btn-peer" onclick={askPeer} disabled={running || peerBusy}>
 		{peerBusy ? 'Consulting Peer…' : 'Consult Peer Agent'}
 	</button>
 	<span class="shortcut-hint">Ctrl + Enter runs Compute Plan</span>
 </div>
+{#if statements.length > 1}
+	<p class="statement-hint">
+		Batch grounds all {statements.length} statements; the plan shows statement {statementIndex + 1}.
+	</p>
+{/if}
 <p class="run-hint">
 	<strong>Compute Plan</strong> runs the deterministic Go Wasm engine locally. <strong>Run Agentic Reasoning</strong>
 	streams the same plan through the three-agent LLM loop.
@@ -451,6 +482,39 @@
 	.action-row button:disabled {
 		opacity: 0.55;
 		cursor: not-allowed;
+	}
+
+	.statement-picker {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.35rem;
+		color: var(--text-muted);
+		font-family: var(--mono);
+		font-size: 10px;
+		font-weight: 700;
+		letter-spacing: 0.06em;
+		text-transform: uppercase;
+	}
+
+	.statement-picker select {
+		max-width: 16rem;
+		border: 1px solid var(--border-crisp);
+		border-radius: 5px;
+		background: var(--bg-surface);
+		color: var(--text-primary);
+		font-family: var(--mono);
+		font-size: 11px;
+		font-weight: 400;
+		letter-spacing: 0;
+		text-transform: none;
+		padding: 0.15rem 0.3rem;
+	}
+
+	.statement-hint {
+		margin: 0.4rem 0 0;
+		color: var(--text-muted);
+		font-family: var(--mono);
+		font-size: 11px;
 	}
 
 	.btn-compute {
