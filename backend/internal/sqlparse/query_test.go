@@ -355,3 +355,77 @@ func TestParseQueryGroupAndOrderForms(t *testing.T) {
 		t.Fatalf("ordinal GROUP BY not recorded: %+v", stmt)
 	}
 }
+
+func TestParseQueryDialectAggregates(t *testing.T) {
+	cases := []struct {
+		sql  string
+		name string
+	}{
+		{`SELECT STRING_AGG(name, ',' ORDER BY name) AS s FROM t`, "string_agg"},
+		{`SELECT PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY x) AS p FROM t`, "percentile_cont"},
+		{`SELECT GROUP_CONCAT(name ORDER BY name SEPARATOR ';') AS g FROM t`, "group_concat"},
+		{`SELECT ARRAY_AGG(x ORDER BY y) AS a FROM t`, "array_agg"},
+		{`SELECT JSONB_AGG(x) AS j FROM t`, "jsonb_agg"},
+		{`SELECT APPROX_COUNT_DISTINCT(x) AS n FROM t`, "approx_count_distinct"},
+		{`SELECT LIST(x ORDER BY y) AS l FROM t`, "list"},
+		{`SELECT GROUPING(x) AS gx FROM t`, "grouping"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			stmt := parseQuery(t, tc.sql)
+			if len(stmt.Aggregates) != 1 {
+				t.Fatalf("want 1 aggregate, got %+v", stmt.Aggregates)
+			}
+			if !strings.EqualFold(stmt.Aggregates[0].Name, tc.name) {
+				t.Fatalf("aggregate = %q, want %q", stmt.Aggregates[0].Name, tc.name)
+			}
+		})
+	}
+}
+
+func TestParseQueryColumnsExcludeProjection(t *testing.T) {
+	stmt := parseQuery(t, `SELECT COLUMNS(*) EXCLUDE (x) FROM t`)
+	if len(stmt.Exprs) != 1 {
+		t.Fatalf("COLUMNS(*) EXCLUDE not consumed as a projection: %+v", stmt.Exprs)
+	}
+}
+
+func TestParseQueryWindowSuffixesAndExpressions(t *testing.T) {
+	stmt := parseQuery(t, `SELECT FIRST_VALUE(x) IGNORE NULLS OVER (PARTITION BY g ORDER BY y) AS fv FROM t`)
+	if len(stmt.Windows) != 1 || !strings.EqualFold(stmt.Windows[0].Name, "first_value") {
+		t.Fatalf("FIRST_VALUE IGNORE NULLS window lost: %+v", stmt.Windows)
+	}
+	if len(stmt.Windows[0].PartitionBy) != 1 || len(stmt.Windows[0].OrderBy) != 1 {
+		t.Fatalf("window partition/order lost: %+v", stmt.Windows[0])
+	}
+
+	for _, sql := range []string{
+		`SELECT ROW_NUMBER() OVER (ORDER BY SUM(x) DESC) AS rn FROM t`,
+		`SELECT ROW_NUMBER() OVER (ORDER BY 1) AS rn FROM t`,
+		`SELECT SUM(x) OVER (PARTITION BY g ORDER BY y ROWS BETWEEN 1 PRECEDING AND CURRENT ROW) AS s FROM t`,
+	} {
+		stmt := parseQuery(t, sql)
+		if len(stmt.Windows) != 1 {
+			t.Fatalf("%q: window not parsed: %+v", sql, stmt.Windows)
+		}
+	}
+}
+
+func TestParseQueryWindowPartitionExpressionKeepsOrderBy(t *testing.T) {
+	stmt := parseQuery(t, `SELECT ROW_NUMBER() OVER (PARTITION BY meta->>'tier' ORDER BY y) AS rn FROM t`)
+	if len(stmt.Windows) != 1 {
+		t.Fatalf("window lost: %+v", stmt.Windows)
+	}
+	win := stmt.Windows[0]
+	if len(win.PartitionBy) != 0 || len(win.OrderBy) != 1 || win.OrderBy[0].Name != "y" {
+		t.Fatalf("partition expression swallowed ORDER BY: %+v", win)
+	}
+}
+
+func TestParseQueryGroupExpressionBeforeOrderBy(t *testing.T) {
+	stmt := parseQuery(t, `SELECT meta->>'tier' AS tier, COUNT(*) AS n
+		FROM t GROUP BY meta->>'tier' ORDER BY 1`)
+	if !stmt.GroupByOther || len(stmt.GroupBy) != 1 || stmt.GroupBy[0].Name != "meta" {
+		t.Fatalf("GROUP BY expression lost: %+v", stmt.GroupBy)
+	}
+}

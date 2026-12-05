@@ -333,3 +333,37 @@ func TestAnalyzeMVPAnalyticalQuery(t *testing.T) {
 		t.Fatalf("analytical features missing: %v", res.Features)
 	}
 }
+
+func TestAnalyzeDialectAggregatesAndWindows(t *testing.T) {
+	cat := catalog.Catalog{Tables: []catalog.Table{{
+		Name: "t", Rows: 100_000, PageSize: 8192,
+		Columns: []catalog.Column{
+			{Name: "name", Distinct: 10_000, Type: "text"},
+			{Name: "x", Distinct: 50_000, Type: "numeric"},
+			{Name: "y", Distinct: 1_000, Type: "integer"},
+			{Name: "g", Distinct: 20, Type: "text"},
+		},
+	}}}
+	cases := []string{
+		`SELECT STRING_AGG(name, ',' ORDER BY name) AS s FROM t`,
+		`SELECT PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY x) AS p FROM t`,
+		`SELECT GROUP_CONCAT(name ORDER BY name SEPARATOR ';') AS g FROM t`,
+		`SELECT ARRAY_AGG(x ORDER BY y) AS a FROM t`,
+		`SELECT JSONB_AGG(x) AS j FROM t`,
+		`SELECT APPROX_COUNT_DISTINCT(x) AS n FROM t`,
+		`SELECT LIST(x ORDER BY y) AS l FROM t`,
+		`SELECT FIRST_VALUE(x) IGNORE NULLS OVER (PARTITION BY g ORDER BY y) AS fv FROM t`,
+		`SELECT ROW_NUMBER() OVER (ORDER BY SUM(x) DESC) AS rn FROM t`,
+		`SELECT GROUPING(x) AS gx FROM t`,
+		`SELECT COLUMNS(*) EXCLUDE (x) FROM t`,
+	}
+	for _, sql := range cases {
+		res, err := Analyze(sql, cat, DefaultOptions())
+		if err != nil {
+			t.Fatalf("%q must analyze: %v", sql, err)
+		}
+		if res.Total <= 0 {
+			t.Fatalf("%q has no cost: %+v", sql, res)
+		}
+	}
+}

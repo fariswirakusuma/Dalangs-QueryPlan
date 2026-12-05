@@ -354,13 +354,47 @@ func (p *parser) parseOrderItem(stmt *SelectStmt) error {
 	return nil
 }
 
+// parseWindowOrderItem records a plain column and safely skips any expression
+// (function, ordinal, arithmetic) in an OVER (ORDER BY ...) list.
+func (p *parser) parseWindowOrderItem(win *WindowExpr) {
+	if p.peek().Kind == KindNumber {
+		p.next()
+		p.parseOrderModifiers()
+		return
+	}
+	start := p.i
+	ref, err := p.parseColumnRef()
+	if err == nil && p.atOrderItemBoundary() {
+		win.OrderBy = append(win.OrderBy, ref)
+		p.parseOrderModifiers()
+		return
+	}
+	p.i = start
+	p.skipOrderExpression()
+	p.parseOrderModifiers()
+}
+
+// parseWindowPartitionItem records a plain column and skips a partition
+// expression without losing the following ORDER BY clause.
+func (p *parser) parseWindowPartitionItem(win *WindowExpr) {
+	start := p.i
+	ref, err := p.parseColumnRef()
+	if err == nil && p.atOrderItemBoundary() {
+		win.PartitionBy = append(win.PartitionBy, ref)
+		return
+	}
+	p.i = start
+	p.skipOrderExpression()
+}
+
 func (p *parser) atOrderItemBoundary() bool {
 	tok := p.peek()
 	switch {
 	case tok.Kind == KindComma, tok.Kind == KindEOF, tok.Kind == KindRParen:
 		return true
 	}
-	for _, kw := range []string{"asc", "desc", "nulls", "limit", "offset", "fetch", "qualify"} {
+	for _, kw := range []string{"asc", "desc", "nulls", "limit", "offset", "fetch", "qualify",
+		"rows", "range", "groups", "order", "partition"} {
 		if tok.IsKeyword(kw) {
 			return true
 		}
@@ -392,7 +426,9 @@ func (p *parser) skipOrderExpression() {
 			}
 			if tok.IsKeyword("asc") || tok.IsKeyword("desc") || tok.IsKeyword("nulls") ||
 				tok.IsKeyword("limit") || tok.IsKeyword("offset") || tok.IsKeyword("fetch") ||
-				tok.IsKeyword("qualify") || tok.IsKeyword("having") {
+				tok.IsKeyword("qualify") || tok.IsKeyword("having") ||
+				tok.IsKeyword("rows") || tok.IsKeyword("range") || tok.IsKeyword("groups") ||
+				tok.IsKeyword("order") || tok.IsKeyword("partition") {
 				return
 			}
 		}
@@ -624,7 +660,7 @@ func (p *parser) parseSelectFunction(stmt *SelectStmt) error {
 	start := p.i
 	name := p.peek()
 	close := p.matchParen(start + 1)
-	window := close >= 0 && close+1 < len(p.tokens) && p.tokens[close+1].IsKeyword("over")
+	window := close >= 0 && p.windowSuffixAfter(close)
 	if !isAggregate(name.Text) && !window {
 		// CAST/COALESCE/EXTRACT and other scalar functions: keep the alias and
 		// the referenced columns for output and covering analysis.
@@ -660,7 +696,7 @@ func (p *parser) parseSelectFunction(stmt *SelectStmt) error {
 	}
 	p.next()
 
-	if err := p.skipFilterClause(); err != nil {
+	if err := p.skipFuncSuffixes(); err != nil {
 		return err
 	}
 	if p.peek().IsKeyword("over") {
@@ -845,11 +881,7 @@ func (p *parser) parseWindow(fn FuncCall) (WindowExpr, error) {
 			}
 			p.next()
 			for {
-				ref, err := p.parseColumnRef()
-				if err != nil {
-					return WindowExpr{}, err
-				}
-				win.PartitionBy = append(win.PartitionBy, ref)
+				p.parseWindowPartitionItem(&win)
 				if p.peek().Kind != KindComma {
 					break
 				}
@@ -862,20 +894,7 @@ func (p *parser) parseWindow(fn FuncCall) (WindowExpr, error) {
 			}
 			p.next()
 			for {
-				ref, err := p.parseColumnRef()
-				if err != nil {
-					return WindowExpr{}, err
-				}
-				win.OrderBy = append(win.OrderBy, ref)
-				if p.peek().IsKeyword("asc") || p.peek().IsKeyword("desc") {
-					p.next()
-				}
-				if p.peek().IsKeyword("nulls") {
-					p.next()
-					if p.peek().IsKeyword("first") || p.peek().IsKeyword("last") {
-						p.next()
-					}
-				}
+				p.parseWindowOrderItem(&win)
 				if p.peek().Kind != KindComma {
 					break
 				}
@@ -935,17 +954,81 @@ func (p *parser) skipBalancedParens() error {
 	return nil
 }
 
-// skipFilterClause consumes `FILTER (WHERE ...)`, which does not change the
-// aggregate's shape for costing.
-func (p *parser) skipFilterClause() error {
-	if !p.peek().IsKeyword("filter") {
-		return nil
+// skipFuncSuffixes consumes FILTER (WHERE ...), WITHIN GROUP (ORDER BY ...)
+// and RESPECT/IGNORE NULLS in any order. They do not change the cost shape.
+func (p *parser) skipFuncSuffixes() error {
+	for {
+		switch {
+		case p.peek().IsKeyword("filter"):
+			p.next()
+			if err := p.skipBalancedParens(); err != nil {
+				return p.errorf(p.peek(), "expected ( after FILTER")
+			}
+		case p.peek().IsKeyword("within"):
+			p.next()
+			if tok := p.peek(); !tok.IsKeyword("group") {
+				return p.errorf(tok, "expected GROUP after WITHIN, found %s", tok.describe())
+			}
+			p.next()
+			if err := p.skipBalancedParens(); err != nil {
+				return p.errorf(p.peek(), "expected ( after WITHIN GROUP")
+			}
+		case p.peek().IsKeyword("respect"), p.peek().IsKeyword("ignore"):
+			p.next()
+			if tok := p.peek(); !tok.IsKeyword("nulls") {
+				return p.errorf(tok, "expected NULLS after %s, found %s", strings.ToUpper(p.tokens[p.i-1].Text), tok.describe())
+			}
+			p.next()
+		default:
+			return nil
+		}
 	}
-	p.next()
-	if err := p.skipBalancedParens(); err != nil {
-		return p.errorf(p.peek(), "expected ( after FILTER")
+}
+
+// windowSuffixAfter reports whether the tokens following the function's closing
+// parenthesis lead to OVER, skipping FILTER, WITHIN GROUP and null treatment.
+func (p *parser) windowSuffixAfter(close int) bool {
+	i := close + 1
+	for i < len(p.tokens) {
+		tok := p.tokens[i]
+		switch {
+		case tok.IsKeyword("over"):
+			return true
+		case tok.IsKeyword("filter"):
+			i++
+			if i >= len(p.tokens) || p.tokens[i].Kind != KindLParen {
+				return false
+			}
+			next := p.matchParen(i)
+			if next < 0 {
+				return false
+			}
+			i = next + 1
+		case tok.IsKeyword("within"):
+			i++
+			if i >= len(p.tokens) || !p.tokens[i].IsKeyword("group") {
+				return false
+			}
+			i++
+			if i >= len(p.tokens) || p.tokens[i].Kind != KindLParen {
+				return false
+			}
+			next := p.matchParen(i)
+			if next < 0 {
+				return false
+			}
+			i = next + 1
+		case tok.IsKeyword("respect"), tok.IsKeyword("ignore"):
+			if i+1 < len(p.tokens) && p.tokens[i+1].IsKeyword("nulls") {
+				i += 2
+				continue
+			}
+			return false
+		default:
+			return false
+		}
 	}
-	return nil
+	return false
 }
 
 // skipWindowClause consumes `OVER ( ... )` in a predicate. The frame contents
@@ -1036,10 +1119,25 @@ func (p *parser) parseJoinSource() (JoinClause, error) {
 	return join, nil
 }
 
+// isAggregate lists the cross-dialect aggregate names the parser records. A
+// name absent here still parses as a scalar projection, but its output shape is
+// not tracked as an aggregate.
 func isAggregate(name string) bool {
 	switch strings.ToLower(name) {
-	case "count", "sum", "avg", "min", "max", "stddev", "stddev_pop", "stddev_samp",
-		"variance", "var_pop", "var_samp", "array_agg", "string_agg", "bool_and", "bool_or":
+	case "count", "sum", "avg", "min", "max",
+		"stddev", "stddev_pop", "stddev_samp", "stdev", "stdevp",
+		"variance", "var_pop", "var_samp", "var", "varp",
+		"array_agg", "string_agg", "group_concat", "list",
+		"bool_and", "bool_or", "every", "bit_and", "bit_or", "bit_xor", "checksum_agg",
+		"json_agg", "jsonb_agg", "json_arrayagg", "json_objectagg",
+		"json_group_array", "json_group_object",
+		"histogram", "approx_count_distinct", "approx_quantile",
+		"quantile_cont", "quantile_disc", "percentile_cont", "percentile_disc",
+		"median", "mode", "arg_min", "arg_max", "any_value", "first", "last",
+		"grouping", "grouping_id",
+		"corr", "covar_pop", "covar_samp",
+		"regr_avgx", "regr_avgy", "regr_count", "regr_intercept",
+		"regr_r2", "regr_slope", "regr_sxx", "regr_sxy", "regr_syy":
 		return true
 	}
 	return false
@@ -1468,7 +1566,7 @@ func (p *parser) parseFuncPredicate() (Expr, error) {
 	}
 	p.next()
 
-	if err := p.skipFilterClause(); err != nil {
+	if err := p.skipFuncSuffixes(); err != nil {
 		return nil, err
 	}
 	if err := p.skipWindowClause(); err != nil {
