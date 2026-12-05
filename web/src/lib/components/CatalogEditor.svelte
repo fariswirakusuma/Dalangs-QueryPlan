@@ -470,6 +470,7 @@
 		border: 1px solid transparent;
 		border-radius: 4px;
 		background: transparent;
+		box-shadow: none;
 		color: var(--text-muted);
 		font-size: 15px;
 		line-height: 1;

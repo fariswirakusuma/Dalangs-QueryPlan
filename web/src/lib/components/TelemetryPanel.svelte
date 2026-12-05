@@ -250,7 +250,7 @@ import { formatDuration } from '#lib/format';
 	.num { font-family: var(--mono); font-variant-numeric: tabular-nums; }
 
 	.filters { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-bottom: 0.65rem; }
-	.pill { border: 1px solid var(--border-crisp); background: var(--bg-surface); color: var(--text-muted); border-radius: 999px; padding: 0.3rem 0.65rem; font-size: 11px; font-weight: 600; cursor: pointer; }
+	.pill { border: 1px solid var(--border-crisp); background: var(--bg-surface); color: var(--text-muted); border-radius: 999px; padding: 0.3rem 0.65rem; font-size: 11px; font-weight: 600; box-shadow: none; cursor: pointer; }
 	.pill.active { color: #0F766E; background: #F0FDFA; border-color: #99F6E4; }
 
 	.table-scroll { overflow-x: auto; border: 1px solid var(--border-crisp); border-radius: 6px; }
