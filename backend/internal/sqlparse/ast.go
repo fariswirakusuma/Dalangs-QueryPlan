@@ -27,12 +27,15 @@ type SelectStmt struct {
 	// Clauses after HAVING. Cost records them as features and ignores them.
 	DistinctOn []ColumnRef
 	GroupByAll bool
-	OrderBy    []ColumnRef
-	OrderByAll bool
-	Qualify    Expr
-	Top        int // T-SQL SELECT TOP n
-	Limit      int // 0 when absent
-	Offset     int
+	// GroupByOther records a non-column GROUP BY form (ordinal, ROLLUP, CUBE,
+	// GROUPING SETS) that cost ignores.
+	GroupByOther bool
+	OrderBy      []ColumnRef
+	OrderByAll   bool
+	Qualify      Expr
+	Top          int // T-SQL SELECT TOP n
+	Limit        int // 0 when absent
+	Offset       int
 
 	// Query-level structure. Only ParseQuery sets them.
 	CTEs      []CTE
@@ -221,6 +224,19 @@ type IsNullExpr struct {
 	Pos     Position
 }
 
+// ChainExpr is a base column with postfix operators (JSON access, cast,
+// arithmetic) and an optional final comparison. The chain is non-sargable, but
+// the leftmost column is still the filter column for costing.
+type ChainExpr struct {
+	Column   ColumnRef
+	Chain    string
+	Op       string
+	Literal  *Literal
+	Other    *ColumnRef
+	Subquery *SelectStmt
+	Pos      Position
+}
+
 func (*AndExpr) isExpr()         {}
 func (*OrExpr) isExpr()          {}
 func (*CompareExpr) isExpr()     {}
@@ -231,3 +247,4 @@ func (*FuncCompareExpr) isExpr() {}
 func (*ArithExpr) isExpr()       {}
 func (*BetweenExpr) isExpr()     {}
 func (*IsNullExpr) isExpr()      {}
+func (*ChainExpr) isExpr()       {}

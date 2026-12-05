@@ -207,6 +207,11 @@ func joinKey(sc *scope, joined catalog.Table, on Expr) (string, float64, bool, e
 				continue
 			}
 			left, right = node.Column, *node.Other
+		case *ChainExpr:
+			if node.Op != "=" || node.Other == nil {
+				continue
+			}
+			left, right = node.Column, *node.Other
 		default:
 			continue
 		}

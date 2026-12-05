@@ -297,3 +297,39 @@ func TestAnalyzeCastJoinKeyAndBooleanFilter(t *testing.T) {
 		t.Fatalf("tables/features missing: %v %v", res.Tables, res.Features)
 	}
 }
+
+// The MVP analytical query exercises JSON access, casts, FILTER aggregates,
+// ROLLUP, a window QUALIFY and ordinal ORDER BY at once.
+func TestAnalyzeMVPAnalyticalQuery(t *testing.T) {
+	cat := catalog.Catalog{Tables: []catalog.Table{{
+		Name: "t", Rows: 1_000_000, PageSize: 8192,
+		Columns: []catalog.Column{
+			{Name: "meta", Distinct: 500_000, Type: "jsonb"},
+			{Name: "payload", Distinct: 400_000, Type: "jsonb"},
+			{Name: "created_at", Distinct: 900_000, Type: "timestamptz"},
+			{Name: "a", Distinct: 1_000, Type: "integer"},
+			{Name: "b", Distinct: 10_000, Type: "integer"},
+			{Name: "x", Distinct: 100_000, Type: "numeric"},
+			{Name: "y", Distinct: 100, Type: "integer"},
+		},
+	}}}
+	res, err := Analyze(`SELECT meta->>'tier' AS tier, COUNT(DISTINCT a,b) AS n, SUM(x) FILTER (WHERE y > 0) AS s
+		FROM t
+		WHERE payload @> '{"k":1}' AND created_at::date >= '2026-01-01'
+		GROUP BY ROLLUP(meta->>'tier')
+		QUALIFY ROW_NUMBER() OVER (PARTITION BY meta->>'tier' ORDER BY SUM(x) DESC) <= 5
+		ORDER BY 2 DESC
+		LIMIT 10`, cat, DefaultOptions())
+	if err != nil {
+		t.Fatalf("MVP analytical query must analyze: %v", err)
+	}
+	if res.Total <= 0 || res.Rows <= 0 {
+		t.Fatalf("plan has no cost/rows: %+v", res)
+	}
+	if res.Projectable {
+		t.Fatal("aggregate/expression block must not be projectable")
+	}
+	if !featureHasPrefix(res.Features, "group_by:") || !featureHasPrefix(res.Features, "non_sargable:") {
+		t.Fatalf("analytical features missing: %v", res.Features)
+	}
+}

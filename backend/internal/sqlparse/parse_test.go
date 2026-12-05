@@ -59,9 +59,9 @@ func TestLexProducesKindsAndPositions(t *testing.T) {
 }
 
 func TestLexTracksLineAndColumn(t *testing.T) {
-	tokens, err := Lex("SELECT *\nFROM orders\nWHERE broken = -1")
+	tokens, err := Lex("SELECT *\nFROM orders\nWHERE broken = ^1")
 	if err == nil {
-		t.Fatalf("expected an error for the stray '-', got %+v", tokens)
+		t.Fatalf("expected an error for the stray '^', got %+v", tokens)
 	}
 	if !strings.Contains(err.Error(), "line 3, column 16") {
 		t.Fatalf("position not tracked: %v", err)
@@ -308,4 +308,39 @@ func FuzzParseQuery(f *testing.F) {
 			return
 		}
 	})
+}
+
+func TestLexNewOperators(t *testing.T) {
+	src := "a - b / c % 2 || d :: int -> 'x' ->> 'y' #> '{a}' #>> '{b}' " +
+		"@> '{}' <@ '{}' ? 'k' ?| ARRAY['a'] ?& ARRAY['b'] ~ 'x' ~* 'y' !~ 'z' !~* 'w'"
+	tokens, err := Lex(src)
+	if err != nil {
+		t.Fatalf("lex: %v", err)
+	}
+	var ops []string
+	for _, tok := range tokens {
+		if tok.Kind == KindOperator {
+			ops = append(ops, tok.Text)
+		}
+	}
+	want := []string{"-", "/", "%", "||", "::", "->", "->>", "#>", "#>>", "@>", "<@", "?", "?|", "?&", "~", "~*", "!~", "!~*"}
+	if strings.Join(ops, " ") != strings.Join(want, " ") {
+		t.Fatalf("operators = %v, want %v", ops, want)
+	}
+}
+
+func TestLexMinusDoesNotBeatComments(t *testing.T) {
+	tokens, err := Lex("x - 1\ny--not a minus\nz")
+	if err != nil {
+		t.Fatalf("lex: %v", err)
+	}
+	var words []string
+	for _, tok := range tokens {
+		if tok.Kind == KindIdent {
+			words = append(words, tok.Text)
+		}
+	}
+	if strings.Join(words, ",") != "x,y,z" {
+		t.Fatalf("comment/minus disambiguation failed: %v", words)
+	}
 }

@@ -255,6 +255,10 @@ func ownFilter(where sqlparse.Expr, sources []*source, s *source) (string, float
 			if columnBelongsTo(node.Column, sources, s) {
 				return node.Column.Name, cost.DefaultSelectivity, true
 			}
+		case *sqlparse.ChainExpr:
+			if columnBelongsTo(node.Column, sources, s) {
+				return node.Column.Name, cost.DefaultSelectivity, true
+			}
 		}
 	}
 	return "", 1, false
@@ -349,6 +353,11 @@ func collectExprColumns(expr sqlparse.Expr, add func(sqlparse.ColumnRef)) {
 		add(node.Column)
 	case *sqlparse.IsNullExpr:
 		add(node.Column)
+	case *sqlparse.ChainExpr:
+		add(node.Column)
+		if node.Other != nil {
+			add(*node.Other)
+		}
 	}
 }
 

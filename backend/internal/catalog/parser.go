@@ -26,8 +26,8 @@ const identPattern = `(?:"[^"]+"|` + "`[^`]+`" + `|\[[^\]]+\]|[\w.]+)`
 var (
 	blockComment = regexp.MustCompile(`(?s)/\*.*?\*/`)
 	lineComment  = regexp.MustCompile(`(?m)--.*$`)
-	createTable  = regexp.MustCompile(`(?is)^create\s+(?:or\s+replace\s+)?table\s+(?:if\s+not\s+exists\s+)?(` + identPattern + `)\s*\(`)
-	createCTAS   = regexp.MustCompile(`(?is)^create\s+(?:or\s+replace\s+)?table\s+(?:if\s+not\s+exists\s+)?(` + identPattern + `)\s+as\s+(.+)$`)
+	createTable  = regexp.MustCompile(`(?is)^create\s+(?:or\s+replace\s+)?(?:temporary\s+|temp\s+)?table\s+(?:if\s+not\s+exists\s+)?(` + identPattern + `)\s*\(`)
+	createCTAS   = regexp.MustCompile(`(?is)^create\s+(?:or\s+replace\s+)?(?:temporary\s+|temp\s+)?table\s+(?:if\s+not\s+exists\s+)?(` + identPattern + `)\s+as\s+(.+)$`)
 	asAlias      = regexp.MustCompile(`(?is)^(.+)\s+as\s+(` + identPattern + `)\s*$`)
 	castType     = regexp.MustCompile(`(?is)cast\s*\(.+?\s+as\s+([a-z][a-z0-9_ ]*(?:\([0-9, ]+\))?)\s*\)`)
 	createIndex  = regexp.MustCompile(`(?is)^create\s+(unique\s+)?index\s+(?:if\s+not\s+exists\s+)?(` + identPattern + `)\s+on\s+(` + identPattern + `)\s*\(([^)]*)\)`)

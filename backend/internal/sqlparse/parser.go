@@ -39,7 +39,9 @@ var reserved = map[string]bool{
 	"by": true, "all": true, "exists": true, "in": true, "recursive": true,
 	"over": true, "partition": true, "window": true, "asc": true, "desc": true,
 	"nulls": true, "first": true, "last": true, "rows": true, "range": true,
-	"groups": true,
+	"groups": true, "qualify": true, "fetch": true, "top": true, "filter": true,
+	"between": true, "ilike": true, "rollup": true, "cube": true,
+	"grouping": true, "sets": true, "ties": true, "percent": true, "is": true,
 }
 
 // maxQueryDepth bounds CTE/derived/subquery nesting for ParseQuery. The batch
@@ -288,11 +290,28 @@ func (p *parser) parseSelectBlock() (*SelectStmt, error) {
 			p.next()
 		} else {
 			for {
-				ref, err := p.parseColumnRef()
-				if err != nil {
-					return nil, err
+				switch {
+				case p.peek().Kind == KindNumber:
+					// Ordinal position: valid SQL, ignored for costing.
+					p.next()
+					stmt.GroupByOther = true
+				case p.peek().IsKeyword("rollup"), p.peek().IsKeyword("cube"), p.peek().IsKeyword("grouping"):
+					if err := p.parseGroupingForm(stmt); err != nil {
+						return nil, err
+					}
+				default:
+					ref, err := p.parseColumnRef()
+					if err != nil {
+						return nil, err
+					}
+					stmt.GroupBy = append(stmt.GroupBy, ref)
+					if tok := p.peek(); tok.Kind == KindStar || (tok.Kind == KindOperator && isChainOp(tok.Text)) {
+						// A GROUP BY expression (JSON access, arithmetic): keep the
+						// base column and consume the rest without pricing it.
+						stmt.GroupByOther = true
+						p.skipOrderExpression()
+					}
 				}
-				stmt.GroupBy = append(stmt.GroupBy, ref)
 				if p.peek().Kind != KindComma {
 					break
 				}
@@ -314,6 +333,98 @@ func (p *parser) parseSelectBlock() (*SelectStmt, error) {
 		return nil, err
 	}
 	return stmt, nil
+}
+
+func (p *parser) parseOrderItem(stmt *SelectStmt) error {
+	if p.peek().Kind == KindNumber {
+		p.next() // ordinal position
+		p.parseOrderModifiers()
+		return nil
+	}
+	start := p.i
+	ref, err := p.parseColumnRef()
+	if err == nil && p.atOrderItemBoundary() {
+		stmt.OrderBy = append(stmt.OrderBy, ref)
+		p.parseOrderModifiers()
+		return nil
+	}
+	p.i = start
+	p.skipOrderExpression()
+	p.parseOrderModifiers()
+	return nil
+}
+
+func (p *parser) atOrderItemBoundary() bool {
+	tok := p.peek()
+	switch {
+	case tok.Kind == KindComma, tok.Kind == KindEOF, tok.Kind == KindRParen:
+		return true
+	}
+	for _, kw := range []string{"asc", "desc", "nulls", "limit", "offset", "fetch", "qualify"} {
+		if tok.IsKeyword(kw) {
+			return true
+		}
+	}
+	return false
+}
+
+func (p *parser) parseOrderModifiers() {
+	if p.peek().IsKeyword("asc") || p.peek().IsKeyword("desc") {
+		p.next()
+	}
+	if p.peek().IsKeyword("nulls") {
+		p.next()
+		if p.peek().IsKeyword("first") || p.peek().IsKeyword("last") {
+			p.next()
+		}
+	}
+}
+
+// skipOrderExpression consumes one ORDER BY expression (SUM(x), a + b, ...)
+// up to the next top-level comma or clause keyword.
+func (p *parser) skipOrderExpression() {
+	depth := 0
+	for {
+		tok := p.peek()
+		if depth == 0 {
+			if tok.Kind == KindComma || tok.Kind == KindEOF || tok.Kind == KindRParen {
+				return
+			}
+			if tok.IsKeyword("asc") || tok.IsKeyword("desc") || tok.IsKeyword("nulls") ||
+				tok.IsKeyword("limit") || tok.IsKeyword("offset") || tok.IsKeyword("fetch") ||
+				tok.IsKeyword("qualify") || tok.IsKeyword("having") {
+				return
+			}
+		}
+		switch tok.Kind {
+		case KindLParen:
+			depth++
+		case KindRParen:
+			if depth == 0 {
+				return
+			}
+			depth--
+		}
+		p.next()
+	}
+}
+
+// parseGroupingForm consumes ROLLUP(...) / CUBE(...) / GROUPING SETS (...).
+// The grouping shape does not change the row estimate here.
+func (p *parser) parseGroupingForm(stmt *SelectStmt) error {
+	if p.peek().IsKeyword("grouping") {
+		p.next()
+		if p.peek().IsKeyword("sets") {
+			p.next()
+		}
+	} else {
+		p.next() // ROLLUP or CUBE
+	}
+	if err := p.skipBalancedParens(); err != nil {
+		return err
+	}
+	stmt.GroupByOther = true
+	return nil
 }
 
 // parseTailClauses consumes the clauses after HAVING. The cost model records
@@ -340,19 +451,8 @@ func (p *parser) parseTailClauses(stmt *SelectStmt) error {
 				continue
 			}
 			for {
-				ref, err := p.parseColumnRef()
-				if err != nil {
+				if err := p.parseOrderItem(stmt); err != nil {
 					return err
-				}
-				stmt.OrderBy = append(stmt.OrderBy, ref)
-				if p.peek().IsKeyword("asc") || p.peek().IsKeyword("desc") {
-					p.next()
-				}
-				if p.peek().IsKeyword("nulls") {
-					p.next()
-					if p.peek().IsKeyword("first") || p.peek().IsKeyword("last") {
-						p.next()
-					}
 				}
 				if p.peek().Kind != KindComma {
 					break
@@ -361,6 +461,10 @@ func (p *parser) parseTailClauses(stmt *SelectStmt) error {
 			}
 		case p.peek().IsKeyword("limit"):
 			p.next()
+			if p.peek().IsKeyword("all") {
+				p.next()
+				continue
+			}
 			n, err := p.parseRowCount()
 			if err != nil {
 				return err
@@ -390,6 +494,11 @@ func (p *parser) parseTailClauses(stmt *SelectStmt) error {
 			}
 			if p.peek().IsKeyword("only") {
 				p.next()
+			} else if p.peek().IsKeyword("with") {
+				p.next()
+				if p.peek().IsKeyword("ties") {
+					p.next()
+				}
 			}
 			stmt.Limit = n
 		default:
@@ -551,6 +660,9 @@ func (p *parser) parseSelectFunction(stmt *SelectStmt) error {
 	}
 	p.next()
 
+	if err := p.skipFilterClause(); err != nil {
+		return err
+	}
 	if p.peek().IsKeyword("over") {
 		win, err := p.parseWindow(fn)
 		if err != nil {
@@ -798,6 +910,52 @@ func (p *parser) skipFrame() error {
 		}
 		p.next()
 	}
+}
+
+// skipBalancedParens consumes one balanced ( ... ) group, including its
+// contents, whatever they are.
+func (p *parser) skipBalancedParens() error {
+	if tok := p.peek(); tok.Kind != KindLParen {
+		return p.errorf(tok, "expected (, found %s", tok.describe())
+	}
+	p.next()
+	depth := 1
+	for depth > 0 {
+		tok := p.peek()
+		switch tok.Kind {
+		case KindEOF:
+			return p.errorf(tok, "unterminated parenthesised clause")
+		case KindLParen:
+			depth++
+		case KindRParen:
+			depth--
+		}
+		p.next()
+	}
+	return nil
+}
+
+// skipFilterClause consumes `FILTER (WHERE ...)`, which does not change the
+// aggregate's shape for costing.
+func (p *parser) skipFilterClause() error {
+	if !p.peek().IsKeyword("filter") {
+		return nil
+	}
+	p.next()
+	if err := p.skipBalancedParens(); err != nil {
+		return p.errorf(p.peek(), "expected ( after FILTER")
+	}
+	return nil
+}
+
+// skipWindowClause consumes `OVER ( ... )` in a predicate. The frame contents
+// may contain aggregates, so the tokens are skipped rather than parsed.
+func (p *parser) skipWindowClause() error {
+	if !p.peek().IsKeyword("over") {
+		return nil
+	}
+	p.next()
+	return p.skipBalancedParens()
 }
 
 func (p *parser) parseOptionalAlias() string {
@@ -1171,6 +1329,12 @@ func (p *parser) parsePredicate() (Expr, error) {
 		return nil, err
 	}
 
+	if chained, ok, err := p.parsePostfixChain(column, tok.Pos); err != nil {
+		return nil, err
+	} else if ok {
+		return chained, nil
+	}
+
 	tok = p.peek()
 	switch {
 	case tok.IsKeyword("like"), tok.IsKeyword("ilike"):
@@ -1279,6 +1443,10 @@ func (p *parser) parseFuncPredicate() (Expr, error) {
 	name := p.next()
 	p.next() // (
 	fn := FuncCall{Name: name.Text, Pos: name.Pos}
+	if p.peek().IsKeyword("distinct") {
+		fn.Distinct = true
+		p.next()
+	}
 	if p.peek().Kind == KindStar {
 		p.next()
 		fn.Star = true
@@ -1299,6 +1467,13 @@ func (p *parser) parseFuncPredicate() (Expr, error) {
 		return nil, p.errorf(close, "expected ) after %s, found %s", fn.Name, close.describe())
 	}
 	p.next()
+
+	if err := p.skipFilterClause(); err != nil {
+		return nil, err
+	}
+	if err := p.skipWindowClause(); err != nil {
+		return nil, err
+	}
 
 	op := p.peek()
 	if op.Kind != KindOperator {
@@ -1323,6 +1498,144 @@ func (p *parser) parseFuncPredicate() (Expr, error) {
 // mistaken for a column reference on the right of a comparison.
 func isBoolOrNull(tok Token) bool {
 	return tok.IsKeyword("null") || tok.IsKeyword("true") || tok.IsKeyword("false")
+}
+
+// parsePostfixChain consumes JSON access, casts and arithmetic applied to a
+// column, plus the optional final comparison. It reports ok=false when the next
+// token is not part of a chain so the ordinary comparison path handles it.
+func (p *parser) parsePostfixChain(column ColumnRef, pos Position) (Expr, bool, error) {
+	chain := ""
+	for {
+		tok := p.peek()
+		op := ""
+		switch {
+		case tok.Kind == KindOperator && isChainOp(tok.Text):
+			op = tok.Text
+		case tok.Kind == KindStar:
+			op = "*"
+		default:
+			if chain == "" {
+				return nil, false, nil
+			}
+			cmp := p.peek()
+			if cmp.Kind != KindOperator || !isCompareOp(cmp.Text) {
+				return nil, true, p.errorf(cmp, "expected a comparison operator after a %s expression", chain)
+			}
+			p.next()
+			node := &ChainExpr{Column: column, Chain: chain, Op: cmp.Text, Pos: pos}
+			if p.looksLikeQueryParen() {
+				sub, err := p.parseSubqueryParen()
+				if err != nil {
+					return nil, true, err
+				}
+				node.Subquery = sub
+				return node, true, nil
+			}
+			lit, other, err := p.parseChainOperand()
+			if err != nil {
+				return nil, true, err
+			}
+			node.Literal, node.Other = lit, other
+			return node, true, nil
+		}
+
+		p.next()
+		chain += op
+		if op == "::" {
+			if err := p.skipTypeName(); err != nil {
+				return nil, true, err
+			}
+			continue
+		}
+		lit, other, err := p.parseChainOperand()
+		if err != nil {
+			return nil, true, err
+		}
+		if isBooleanChainOp(op) {
+			return &ChainExpr{Column: column, Chain: chain, Op: op, Literal: lit, Other: other, Pos: pos}, true, nil
+		}
+	}
+}
+
+func isCompareOp(op string) bool {
+	switch op {
+	case "=", "<>", "!=", "<", "<=", ">", ">=":
+		return true
+	}
+	return false
+}
+
+func isChainOp(op string) bool {
+	switch op {
+	case "->", "->>", "#>", "#>>", "@>", "<@", "?", "?|", "?&",
+		"~", "~*", "!~", "!~*", "::", "||", "/", "%":
+		return true
+	}
+	return false
+}
+
+func isBooleanChainOp(op string) bool {
+	switch op {
+	case "@>", "<@", "?", "?|", "?&", "~", "~*", "!~", "!~*":
+		return true
+	}
+	return false
+}
+
+// parseChainOperand consumes one operand of a chain or comparison. ARRAY[...]
+// lexes its bracket body as a quoted identifier, so that token is consumed as
+// the list without evaluating it.
+func (p *parser) parseChainOperand() (*Literal, *ColumnRef, error) {
+	tok := p.peek()
+	switch tok.Kind {
+	case KindString, KindNumber:
+		lit, err := p.parseLiteral()
+		return &lit, nil, err
+	case KindIdent:
+		if isBoolOrNull(tok) {
+			lit, err := p.parseLiteral()
+			return &lit, nil, err
+		}
+		if tok.IsKeyword("array") {
+			p.next()
+			if p.peek().Kind == KindLParen {
+				return nil, nil, p.skipBalancedParens()
+			}
+			if p.peek().Kind == KindIdent {
+				p.next() // bracket body arrives as a quoted identifier
+			}
+			return nil, nil, nil
+		}
+		ref, err := p.parseColumnRef()
+		return nil, &ref, err
+	case KindLParen:
+		return nil, nil, p.skipBalancedParens()
+	}
+	return nil, nil, p.errorf(tok, "expected a value after an operator, found %s", tok.describe())
+}
+
+func (p *parser) skipTypeName() error {
+	tok := p.peek()
+	if tok.Kind != KindIdent {
+		return p.errorf(tok, "expected a type name after ::, found %s", tok.describe())
+	}
+	p.next()
+	for p.peek().Kind == KindDot {
+		p.next()
+		if part := p.peek(); part.Kind == KindIdent {
+			p.next()
+		}
+	}
+	if p.peek().Kind == KindLParen {
+		if err := p.skipBalancedParens(); err != nil {
+			return err
+		}
+	}
+	// `text[]` lexes the empty bracket body as a quoted identifier.
+	for p.peek().Kind == KindIdent && p.peek().Quoted && strings.TrimSpace(p.peek().Text) == "" {
+		p.next()
+	}
+	return nil
 }
 
 func (p *parser) parseIn(column ColumnRef, negated bool, pos Position) (Expr, error) {

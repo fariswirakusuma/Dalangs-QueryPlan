@@ -277,3 +277,81 @@ func TestParseQueryFunctionPredicateComparesToAColumn(t *testing.T) {
 		t.Fatalf("function-to-column comparison lost: %#v", stmt.Where)
 	}
 }
+
+func TestParseQueryPostfixPredicates(t *testing.T) {
+	cases := []struct {
+		name string
+		sql  string
+		col  string
+		op   string
+	}{
+		{"json text access", `SELECT * FROM t WHERE meta->>'tier' = 'GOLD'`, "meta", "="},
+		{"jsonb contains", `SELECT * FROM t WHERE payload @> '{"a":1}'`, "payload", "@>"},
+		{"json key exists", `SELECT * FROM t WHERE tags ? 'x'`, "tags", "?"},
+		{"json any key", `SELECT * FROM t WHERE tags ?| ARRAY['a','b']`, "tags", "?|"},
+		{"json all keys", `SELECT * FROM t WHERE tags ?& ARRAY['a','b']`, "tags", "?&"},
+		{"cast", `SELECT * FROM t WHERE col::INTEGER = 1`, "col", "="},
+		{"concat", `SELECT * FROM t WHERE a || b = 'x'`, "a", "="},
+		{"division", `SELECT * FROM t WHERE a / b > 2`, "a", ">"},
+		{"multiplication", `SELECT * FROM t WHERE a * b >= 2`, "a", ">="},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			stmt := parseQuery(t, tc.sql)
+			chain, ok := stmt.Where.(*ChainExpr)
+			if !ok {
+				t.Fatalf("want ChainExpr, got %T", stmt.Where)
+			}
+			if chain.Column.Name != tc.col || chain.Op != tc.op {
+				t.Fatalf("chain = %+v, want column %q op %q", chain, tc.col, tc.op)
+			}
+		})
+	}
+}
+
+func TestParseQueryAggregatePredicatesAndWindows(t *testing.T) {
+	stmt := parseQuery(t, `SELECT a FROM t GROUP BY a HAVING COUNT(DISTINCT a, b) > 1`)
+	having, ok := stmt.Having.(*FuncCompareExpr)
+	if !ok || having.Function != "COUNT" || having.Column.Name != "a" || having.Op != ">" {
+		t.Fatalf("COUNT(DISTINCT a,b) lost: %#v", stmt.Having)
+	}
+
+	stmt = parseQuery(t, `SELECT meta->>'tier' AS tier, SUM(x) FILTER (WHERE y > 0) AS s
+		FROM t GROUP BY meta->>'tier'`)
+	if len(stmt.Aggregates) != 1 || stmt.Aggregates[0].Alias != "s" {
+		t.Fatalf("FILTER aggregate lost: %+v", stmt.Aggregates)
+	}
+
+	stmt = parseQuery(t, `SELECT a FROM t
+		QUALIFY ROW_NUMBER() OVER (PARTITION BY a ORDER BY SUM(x) DESC) <= 3`)
+	qualify, ok := stmt.Qualify.(*FuncCompareExpr)
+	if !ok || qualify.Function != "ROW_NUMBER" || qualify.Op != "<=" {
+		t.Fatalf("window QUALIFY lost: %#v", stmt.Qualify)
+	}
+}
+
+func TestParseQueryGroupAndOrderForms(t *testing.T) {
+	cases := []string{
+		`SELECT a, COUNT(*) FROM t GROUP BY 1 ORDER BY 1 DESC LIMIT 10`,
+		`SELECT a, COUNT(*) FROM t GROUP BY ROLLUP(a, b)`,
+		`SELECT a, COUNT(*) FROM t GROUP BY CUBE(a, b)`,
+		`SELECT a, COUNT(*) FROM t GROUP BY GROUPING SETS ((a), (b))`,
+		`SELECT a, SUM(x) FROM t GROUP BY a ORDER BY SUM(x) DESC`,
+		`SELECT a, b FROM t ORDER BY a + b`,
+		`SELECT a FROM t LIMIT ALL`,
+		`SELECT a FROM t ORDER BY 1 OFFSET 5 ROWS FETCH NEXT 3 ROWS WITH TIES`,
+	}
+	for _, sql := range cases {
+		if stmt := parseQuery(t, sql); stmt == nil {
+			t.Fatalf("parse returned nil for %q", sql)
+		}
+	}
+	stmt := parseQuery(t, `SELECT a, COUNT(*) FROM t GROUP BY ROLLUP(a, b)`)
+	if !stmt.GroupByOther {
+		t.Fatalf("ROLLUP not recorded: %+v", stmt)
+	}
+	stmt = parseQuery(t, `SELECT a, COUNT(*) FROM t GROUP BY 1`)
+	if !stmt.GroupByOther {
+		t.Fatalf("ordinal GROUP BY not recorded: %+v", stmt)
+	}
+}
