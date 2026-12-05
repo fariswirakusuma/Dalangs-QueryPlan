@@ -155,6 +155,17 @@ func estimate(sc *scope, table catalog.Table, expr Expr) (float64, bool, error) 
 			return 0, false, nil
 		}
 		return cost.DefaultSelectivity, true, nil
+	case *ChainExpr:
+		// JSON access / cast / arithmetic blocks the index, but the leftmost
+		// base column still filters rows.
+		tbl, err := sc.resolve(node.Column)
+		if err != nil {
+			return 0, false, err
+		}
+		if tbl.Name != table.Name {
+			return 0, false, nil
+		}
+		return cost.DefaultSelectivity, true, nil
 	}
 	return 0, false, nil
 }

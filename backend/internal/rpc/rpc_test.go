@@ -567,8 +567,8 @@ func TestComputePlanReturnsAnalyzerErrorWhenBothFail(t *testing.T) {
 		"params": map[string]any{
 			"catalog": shopCatalog(),
 			// Compile rejects COUNT( before FROM; the analyzer gets further and
-			// fails on the positional ORDER BY it cannot resolve.
-			"sql": "SELECT COUNT(*) FROM orders ORDER BY 1",
+			// fails on a predicate that starts with a literal.
+			"sql": "SELECT COUNT(*) FROM orders WHERE 1 = 1",
 		},
 	})
 	if resp.Error == "" {

@@ -149,6 +149,8 @@ func (e *env) detectPredicates(expr sqlparse.Expr, sources []*source) {
 		}
 	case *sqlparse.ArithExpr:
 		e.addFeature("non_sargable:" + node.Column.Name + node.ArithOp + node.Amount.Text)
+	case *sqlparse.ChainExpr:
+		e.addFeature("non_sargable:" + strings.ToLower(node.Chain) + "(" + node.Column.Name + ")")
 	case *sqlparse.InExpr:
 		// The column is still indexable; no feature.
 	}

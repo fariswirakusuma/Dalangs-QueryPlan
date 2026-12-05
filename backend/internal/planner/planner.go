@@ -462,7 +462,7 @@ func (e *env) evalBlock(stmt *sqlparse.SelectStmt, depth int, outer func(sqlpars
 	}
 	if len(stmt.GroupBy) > 0 || len(stmt.Aggregates) > 0 || stmt.Distinct ||
 		stmt.Having != nil || len(stmt.Windows) > 0 || len(stmt.Consts) > 0 || len(stmt.Scalars) > 0 ||
-		len(stmt.Exprs) > 0 || stmt.Qualify != nil || stmt.GroupByAll {
+		len(stmt.Exprs) > 0 || stmt.Qualify != nil || stmt.GroupByAll || stmt.GroupByOther {
 		b.projectable = false
 	}
 	e.applyOperators(b, stmt, sources)
@@ -745,7 +745,7 @@ const (
 )
 
 func (e *env) applyOperators(b *block, stmt *sqlparse.SelectStmt, sources []*source) {
-	if len(stmt.GroupBy) > 0 || len(stmt.Aggregates) > 0 || stmt.GroupByAll {
+	if len(stmt.GroupBy) > 0 || len(stmt.Aggregates) > 0 || stmt.GroupByAll || stmt.GroupByOther {
 		groups := estimateGroups(stmt, sources, b.rows)
 		hash := chooseAggregate(b.rows, groups)
 		b.node = aggregateNode(b.node, groups, hash)
@@ -793,6 +793,9 @@ func (e *env) detectBlock(stmt *sqlparse.SelectStmt) {
 	}
 	if stmt.GroupByAll {
 		e.addFeature("group_by_all")
+	}
+	if stmt.GroupByOther {
+		e.addFeature("group_by:expr")
 	}
 	if len(stmt.Windows) > 0 {
 		e.addFeature("window:" + strings.ToLower(stmt.Windows[0].Name))
@@ -1016,6 +1019,25 @@ func stripOuter(expr sqlparse.Expr, local, outer func(sqlparse.ColumnRef) bool) 
 		}
 		return node, false, nil
 	case *sqlparse.IsNullExpr:
+		if !local(node.Column) {
+			if outer != nil && outer(node.Column) {
+				return nil, true, nil
+			}
+		}
+		return node, false, nil
+	case *sqlparse.ChainExpr:
+		if node.Other != nil {
+			columnLocal := local(node.Column)
+			otherLocal := local(*node.Other)
+			if columnLocal && otherLocal {
+				return node, false, nil
+			}
+			if (columnLocal || otherLocal) && outer != nil &&
+				((!columnLocal && outer(node.Column)) || (!otherLocal && outer(*node.Other))) {
+				return node, true, nil
+			}
+			return node, false, nil
+		}
 		if !local(node.Column) {
 			if outer != nil && outer(node.Column) {
 				return nil, true, nil

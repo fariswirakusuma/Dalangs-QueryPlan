@@ -412,3 +412,27 @@ func TestParseRealWorldFixtures(t *testing.T) {
 		})
 	}
 }
+
+func TestParseTempAndTemporaryTables(t *testing.T) {
+	src := `
+CREATE TEMP TABLE scratch (id INT, label TEXT);
+CREATE TEMPORARY TABLE scratch_ctas AS SELECT id, label FROM scratch;
+CREATE OR REPLACE TEMP TABLE replaced (id INT);
+`
+	cat, err := Parse("sql", "", []byte(src))
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	if len(cat.Tables) != 3 {
+		t.Fatalf("want 3 temp tables, got %d (%+v)", len(cat.Tables), cat.Tables)
+	}
+	if tbl, ok := cat.Table("scratch"); !ok || len(tbl.Columns) != 2 {
+		t.Fatalf("CREATE TEMP TABLE columns not parsed: %+v", cat.Tables)
+	}
+	if tbl, ok := cat.Table("scratch_ctas"); !ok || len(tbl.Columns) != 2 {
+		t.Fatalf("CREATE TEMPORARY TABLE AS columns not inferred: %+v", cat.Tables)
+	}
+	if _, ok := cat.Table("replaced"); !ok {
+		t.Fatalf("CREATE OR REPLACE TEMP TABLE not parsed: %+v", cat.Tables)
+	}
+}

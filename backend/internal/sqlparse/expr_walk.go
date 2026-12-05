@@ -66,6 +66,11 @@ func collectColumns(expr Expr, out map[string]bool) {
 		out[node.Column.Name] = true
 	case *IsNullExpr:
 		out[node.Column.Name] = true
+	case *ChainExpr:
+		out[node.Column.Name] = true
+		if node.Other != nil {
+			out[node.Other.Name] = true
+		}
 	}
 }
 
@@ -88,6 +93,10 @@ func HasSubquery(expr Expr) bool {
 		return false
 	case *ArithExpr:
 		return false
+	case *BetweenExpr, *IsNullExpr:
+		return false
+	case *ChainExpr:
+		return node.Subquery != nil
 	}
 	return false
 }

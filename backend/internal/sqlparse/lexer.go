@@ -191,7 +191,7 @@ func (l *lexer) next() (Token, error) {
 	case '*':
 		l.advance()
 		return Token{Kind: KindStar, Text: "*", Pos: start}, nil
-	case '=', '<', '>', '!', '+':
+	case '=', '<', '>', '!', '+', '-', '/', '%', '|', '#', '@', '?', '~', ':':
 		return l.lexOperator()
 	}
 
@@ -267,21 +267,32 @@ func (l *lexer) lexWord() (Token, error) {
 	return Token{Kind: KindIdent, Text: b.String(), Pos: start}, nil
 }
 
+// lexOperator matches the longest operator the DFA recognises. `--` and `/*`
+// never reach here: the comment states in next() consume them first.
 func (l *lexer) lexOperator() (Token, error) {
 	start := l.pos()
-	first := l.advance()
-	if c, ok := l.peek(); ok {
-		switch string(first) + string(c) {
-		case "!=", "<>", "<=", ">=":
-			l.advance()
-			return Token{Kind: KindOperator, Text: string(first) + string(c), Pos: start}, nil
+	for _, op := range []string{"->>", "#>>", "!~*", "?|", "?&", "@>", "<@", "<>", "<=", ">=", "!=", "!~", "~*", "->", "#>", "::", "||"} {
+		if l.matchOperator(op) {
+			return Token{Kind: KindOperator, Text: op, Pos: start}, nil
 		}
 	}
+	first := l.advance()
 	switch first {
-	case '=', '<', '>', '+':
+	case '=', '<', '>', '!', '+', '-', '/', '%', '|', '#', '@', '?', '~', ':':
 		return Token{Kind: KindOperator, Text: string(first), Pos: start}, nil
 	}
 	return Token{}, fmt.Errorf("%s: unexpected operator %q", start, string(first))
+}
+
+// matchOperator consumes op when it is the next input.
+func (l *lexer) matchOperator(op string) bool {
+	if !l.hasPrefix(op) {
+		return false
+	}
+	for range []rune(op) {
+		l.advance()
+	}
+	return true
 }
 
 func isIdentStart(r rune) bool {
