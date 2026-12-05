@@ -17,7 +17,7 @@ export const PRESET_QUERIES: Record<string, string> = {
 	mysql_inventory_innodb:
 		"SELECT `l`.`id`, `l`.`sku_id`, `p`.`sku` FROM `order_lines` `l` JOIN `products` `p` ON `l`.`sku_id` = `p`.`id` WHERE `l`.`sku_id` = 99123 AND `l`.`created_at` >= '2026-01-01';",
 	duckdb_event_warehouse:
-		"SELECT region, channel, COUNT(*) AS events, SUM(amount_cents) AS gross FROM fact_events WHERE status = 'paid' AND event_ts >= '2026-01-01' GROUP BY region, channel;",
+		"SELECT d.year, c.region, COUNT(DISTINCT f.order_id) AS total_orders, SUM(f.quantity * p.unit_price) AS gross_amount FROM fct_order_items f JOIN dim_date d ON f.date_key = d.date_key JOIN dim_customer c ON f.customer_id = c.customer_id JOIN dim_product p ON f.product_id = p.product_id WHERE d.year = 2026 GROUP BY d.year, c.region ORDER BY gross_amount DESC;",
 	sqlite_sensor_log:
 		"SELECT id, value, recorded_at FROM sensor_readings WHERE status = 'warning';",
 	tsql_orders_year:

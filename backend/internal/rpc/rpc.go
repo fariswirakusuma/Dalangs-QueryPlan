@@ -238,13 +238,9 @@ func dispatch(req Request, timing *dispatchTiming) (any, error) {
 			// breaking the unmarshal.
 			var asSQL string
 			if err := json.Unmarshal(trimmedQuery, &asSQL); err == nil {
-				started := time.Now()
-				lowered, err := sqlparse.Compile(asSQL, p.Catalog)
-				if err != nil {
-					return nil, err
+				if strings.TrimSpace(p.SQL) == "" {
+					p.SQL = asSQL
 				}
-				timing.parseLowerMS = float64(time.Since(started).Nanoseconds()) / 1e6
-				spec = lowered
 			} else {
 				if err := json.Unmarshal(trimmedQuery, &spec); err != nil {
 					return nil, fmt.Errorf("invalid params: query must be a SQL string or a plan spec: %w", err)
@@ -260,21 +256,7 @@ func dispatch(req Request, timing *dispatchTiming) (any, error) {
 				MaxDepth:     16,
 				Dialect:      p.Dialect,
 			})
-			switch {
-			case compileErr == nil:
-				spec = lowered
-				if aerr == nil {
-					features = analysis.Features
-					dialectInfo = analysis.Dialect
-				}
-			case aerr != nil || hasSetOp(analysis.Features):
-				// Compile owns the positioned error for statements outside the
-				// single-block subset (UNION, ORDER BY, LIMIT).
-				return nil, compileErr
-			default:
-				// Aggregations and subqueries lower through the DAG planner, whose
-				// plan is authoritative. cost.Project cannot replay operators, so
-				// this result carries no what-if projection.
+			usePlanner := func() {
 				features = analysis.Features
 				dialectInfo = analysis.Dialect
 				timing.costSolveMS = analysis.PlanMS
@@ -284,6 +266,26 @@ func dispatch(req Request, timing *dispatchTiming) (any, error) {
 					After:    cost.Plan{Root: root, Total: analysis.Total},
 					Spec:     analysis.Spec,
 					PlanTree: &cost.PlanTreeResult{Baseline: root, Projected: root},
+				}
+			}
+			switch {
+			case compileErr != nil:
+				if aerr != nil || hasSetOp(analysis.Features) {
+					// Both failed, or a set operation needs the positioned
+					// single-block error: Compile owns the message.
+					return nil, compileErr
+				}
+				// Aggregations, CTEs and expressions lower through the DAG planner.
+				usePlanner()
+			case aerr == nil && !analysis.Projectable:
+				// The single-block lowering succeeded, but the block carries an
+				// aggregate/CTE/expression: the DAG plan is the real shape.
+				usePlanner()
+			default:
+				spec = lowered
+				if aerr == nil {
+					features = analysis.Features
+					dialectInfo = analysis.Dialect
 				}
 			}
 		}

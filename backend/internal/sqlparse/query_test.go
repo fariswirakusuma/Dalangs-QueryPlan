@@ -103,8 +103,7 @@ func TestParseQueryNonSargablePredicates(t *testing.T) {
 func TestParseQueryRejectsConstructsOutsideTheSubset(t *testing.T) {
 	cases := map[string]string{
 		"SELECT * FROM orders o CROSS JOIN customers c": "CROSS joins are not supported",
-		"SELECT * FROM orders ORDER BY id":              "ORDER BY is not supported",
-		"SELECT * FROM orders LIMIT 10":                 "LIMIT is not supported",
+		"SELECT * FROM orders o FULL JOIN customers c":  "FULL joins are not supported",
 	}
 	for sql, want := range cases {
 		tokens, err := Lex(sql)
@@ -118,6 +117,117 @@ func TestParseQueryRejectsConstructsOutsideTheSubset(t *testing.T) {
 		if !strings.Contains(err.Error(), "line 1, column") {
 			t.Fatalf("%q: error must carry a position, got %v", sql, err)
 		}
+	}
+}
+
+func TestParseQueryAggregateDistinctAndArithmeticArg(t *testing.T) {
+	stmt := parseQuery(t, `SELECT d.year, c.region,
+		COUNT(DISTINCT f.order_id) AS total_orders,
+		SUM(f.quantity * p.unit_price) AS gross_amount
+	FROM mart.fct_order_items f
+	JOIN mart.dim_date d ON f.date_key = d.date_key
+	JOIN mart.dim_customer c ON f.customer_id = c.customer_id
+	JOIN mart.dim_product p ON f.product_id = p.product_id
+	WHERE d.year = 2026
+	GROUP BY d.year, c.region
+	ORDER BY gross_amount DESC`)
+	if len(stmt.Aggregates) != 2 {
+		t.Fatalf("want 2 aggregates, got %+v", stmt.Aggregates)
+	}
+	count := stmt.Aggregates[0]
+	if !count.Distinct || !count.HasArg || count.Column.Table != "f" || count.Column.Name != "order_id" {
+		t.Fatalf("COUNT(DISTINCT ...) not recorded: %+v", count)
+	}
+	if stmt.Aggregates[1].Alias != "gross_amount" {
+		t.Fatalf("SUM alias lost: %+v", stmt.Aggregates[1])
+	}
+	if len(stmt.OrderBy) != 1 || stmt.OrderBy[0].Name != "gross_amount" {
+		t.Fatalf("ORDER BY lost: %+v", stmt.OrderBy)
+	}
+	if len(stmt.GroupBy) != 2 || len(stmt.Joins) != 3 {
+		t.Fatalf("GROUP BY/joins lost: %+v %+v", stmt.GroupBy, stmt.Joins)
+	}
+}
+
+func TestParseQueryExpressionProjections(t *testing.T) {
+	stmt := parseQuery(t, `SELECT f.quantity * p.unit_price AS gross,
+		f.quantity + 1 next_qty,
+		CASE WHEN d.year = 2026 THEN 'new' ELSE 'old' END AS era,
+		CAST(f.quantity AS BIGINT) AS qty,
+		COALESCE(c.region, 'unknown') AS region
+	FROM orders f JOIN products p ON f.product_id = p.product_id`)
+	if len(stmt.Exprs) != 5 {
+		t.Fatalf("want 5 expression projections, got %+v", stmt.Exprs)
+	}
+	if stmt.Exprs[0].Alias != "gross" || len(stmt.Exprs[0].Columns) != 2 {
+		t.Fatalf("arithmetic projection: %+v", stmt.Exprs[0])
+	}
+	if stmt.Exprs[1].Alias != "next_qty" || !hasProjectionColumn(stmt.Exprs[1], "quantity") {
+		t.Fatalf("implicit alias lost: %+v", stmt.Exprs[1])
+	}
+	if stmt.Exprs[2].Alias != "era" || !hasProjectionColumn(stmt.Exprs[2], "year") {
+		t.Fatalf("CASE projection: %+v", stmt.Exprs[2])
+	}
+	if stmt.Exprs[3].Alias != "qty" || !hasProjectionColumn(stmt.Exprs[3], "quantity") {
+		t.Fatalf("CAST projection: %+v", stmt.Exprs[3])
+	}
+	if stmt.Exprs[4].Alias != "region" || !hasProjectionColumn(stmt.Exprs[4], "region") {
+		t.Fatalf("COALESCE projection: %+v", stmt.Exprs[4])
+	}
+}
+
+func hasProjectionColumn(expr ExprProjection, name string) bool {
+	for _, col := range expr.Columns {
+		if strings.EqualFold(col.Name, name) {
+			return true
+		}
+	}
+	return false
+}
+
+func TestParseQueryTailClauses(t *testing.T) {
+	stmt := parseQuery(t, `SELECT DISTINCT ON (customer_id) customer_id, COUNT(*) AS n
+		FROM orders GROUP BY ALL QUALIFY COUNT(*) > 1
+		ORDER BY ALL LIMIT 10 OFFSET 5 ROWS`)
+	if !stmt.Distinct || len(stmt.DistinctOn) != 1 || !stmt.GroupByAll || !stmt.OrderByAll {
+		t.Fatalf("DISTINCT ON / GROUP BY ALL / ORDER BY ALL lost: %+v", stmt)
+	}
+	if stmt.Qualify == nil || stmt.Limit != 10 || stmt.Offset != 5 {
+		t.Fatalf("QUALIFY/LIMIT/OFFSET lost: %+v", stmt)
+	}
+
+	fetch := parseQuery(t, `SELECT id FROM orders ORDER BY id OFFSET 20 ROWS FETCH NEXT 5 ROWS ONLY`)
+	if fetch.Limit != 5 || fetch.Offset != 20 {
+		t.Fatalf("FETCH NEXT lost: %+v", fetch)
+	}
+
+	top := parseQuery(t, `SELECT TOP 7 [id] FROM [orders]`)
+	if top.Top != 7 {
+		t.Fatalf("SELECT TOP lost: %+v", top)
+	}
+}
+
+func TestParseQueryRangeNullAndILikePredicates(t *testing.T) {
+	stmt := parseQuery(t, `SELECT id FROM orders
+		WHERE id BETWEEN 10 AND 20 AND deleted_at IS NOT NULL AND status ILIKE 'pa%'`)
+	and, ok := stmt.Where.(*AndExpr)
+	if !ok {
+		t.Fatalf("want AND root, got %T", stmt.Where)
+	}
+	tree, ok := and.Left.(*AndExpr)
+	if !ok {
+		t.Fatalf("want nested AND, got %T", and.Left)
+	}
+	between, ok := tree.Left.(*BetweenExpr)
+	if !ok || between.Column.Name != "id" || between.Low.Text != "10" || between.High.Text != "20" {
+		t.Fatalf("BETWEEN lost: %#v", tree.Left)
+	}
+	isNull, ok := tree.Right.(*IsNullExpr)
+	if !ok || isNull.Column.Name != "deleted_at" || !isNull.Negated {
+		t.Fatalf("IS NOT NULL lost: %#v", tree.Right)
+	}
+	if _, ok := and.Right.(*LikeExpr); !ok {
+		t.Fatalf("ILIKE not parsed as LIKE: %T", and.Right)
 	}
 }
 

@@ -45,7 +45,7 @@ import { classifyStatement, type ApplyRequest } from '#lib/mcp/apply';
 import { SlyCredentialStore } from './slydataGuard';
 import { buildExportBundle, bundleFiles, type ExportFile } from '#lib/export/bundle';
 import { buildSchemaSql } from '#lib/export/schema';
-import { mergeCatalogHierarchy, type CatalogTarget } from '#lib/catalog/tree';
+import { mergeCatalogHierarchy, withQualifiedAliases, type CatalogTarget } from '#lib/catalog/tree';
 import {
 	declaredDatabases,
 	declaredTableTargets,
@@ -782,6 +782,19 @@ export class PlaygroundSession {
 		return out;
 	}
 
+	/**
+	 * The catalog a Wasm action reads: the live flat tables plus a qualified
+	 * alias per tree placement, so `mart.fct` / `db.mart.fct` resolve in SQL.
+	 * Aliases are built per call, so the UI tree still shows each table once.
+	 */
+	#catalogForWasm(): Catalog {
+		return withQualifiedAliases(
+			this.catalog.tables,
+			this.catalogDatabases,
+			this.presetName || 'dalangs'
+		);
+	}
+
 	/** Reads one metric from the last run, for the status cards. */
 	metric(name: string): MetricValue | undefined {
 		return this.rows.find((row) => row.definition.name === name)?.value;
@@ -846,10 +859,11 @@ export class PlaygroundSession {
 		// $state.snapshot unwraps Svelte's reactive proxies: a proxy cannot be
 		// structured-cloned into the Web Worker. `sql` lets the module compile and
 		// detect the dialect in the same call; '' means auto.
+		const catalog = $state.snapshot(this.#catalogForWasm());
 		const call = await bridge.call<RunResult['plan']>(
 			'computePlan',
 			{
-				catalog: $state.snapshot(this.catalog),
+				catalog,
 				sql: this.activeSql,
 				dialect: this.dialectOverride === 'auto' ? '' : this.dialectOverride
 			},
@@ -881,8 +895,8 @@ export class PlaygroundSession {
 		this.#telemetry!.record('operation_outcome_status', 'success');
 
 		// The selected statement as a one-statement plan call; the batch below
-		// grounds every statement of the script.
-		await this.#runBaselineBatch(signal);
+		// grounds every statement of the script. Both read the same snapshot.
+		await this.#runBaselineBatch(catalog, signal);
 
 		const summary =
 			this.batch?.top_k_summaries?.find((entry) => entry.statement === this.statementIndex) ??
@@ -912,14 +926,14 @@ export class PlaygroundSession {
 	 * A batch failure is reported on the batch note and never fails the plan:
 	 * Compute Plan keeps the deterministic result the visitor asked for.
 	 */
-	async #runBaselineBatch(signal: AbortSignal): Promise<void> {
+	async #runBaselineBatch(catalog: Catalog, signal: AbortSignal): Promise<void> {
 		try {
 			const client = new BatchClient(this.#getBridge());
 			// The batch grounds the whole script; the plan above shows one statement.
 			const statements = this.statements.length > 0 ? this.statements : [this.sql];
 			this.batch = await client.run(
 				statementsBatch(
-					$state.snapshot(this.catalog),
+					catalog,
 					statements,
 					this.presetName || 'dalangs',
 					this.resolvedDialect

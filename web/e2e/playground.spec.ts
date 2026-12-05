@@ -200,7 +200,7 @@ test('every preset example query runs against its own catalog', async ({ page })
 		'E-Commerce Scale',
 		'PostgreSQL · Selective OLTP Join',
 		'MySQL InnoDB · Secondary Index Lookup',
-		'DuckDB · Warehouse Aggregation',
+		'DuckDB · Star Schema Aggregation',
 		'SQLite · Write-Heavy Telemetry',
 		'SQL Server · Non-SARGable Filter',
 		'PostgreSQL · Point Lookup',

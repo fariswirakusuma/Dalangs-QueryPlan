@@ -58,6 +58,10 @@ func collectColumns(expr Expr, out map[string]bool) {
 		// not become the FilterColumn.
 	case *ArithExpr:
 		// Same as above: `col + 1` is not indexable.
+	case *BetweenExpr:
+		out[node.Column.Name] = true
+	case *IsNullExpr:
+		out[node.Column.Name] = true
 	}
 }
 

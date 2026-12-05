@@ -1,35 +1,57 @@
 {
   "name": "duckdb_event_warehouse",
-  "display_name": "DuckDB · Warehouse Aggregation",
+  "display_name": "DuckDB · Star Schema Aggregation",
   "dialect": "duckdb",
   "tables": [
     {
-      "name": "fact_events",
+      "name": "fct_order_items",
       "rows": 1900000000,
       "pageSize": 8192,
       "columns": [
-        { "name": "event_id", "distinct": 1900000000, "indexed": false, "type": "hugeint" },
-        { "name": "user_id", "distinct": 50000000, "indexed": false, "type": "bigint" },
-        { "name": "region", "distinct": 40, "indexed": false, "type": "varchar" },
-        { "name": "channel", "distinct": 12, "indexed": false, "type": "varchar" },
-        { "name": "status", "distinct": 2, "indexed": false, "type": "varchar" },
-        { "name": "amount_cents", "distinct": 5000000, "indexed": false, "type": "bigint" },
-        { "name": "event_ts", "distinct": 100000000, "indexed": false, "type": "timestamp" }
+        { "name": "order_id", "distinct": 900000000, "indexed": false, "type": "hugeint" },
+        { "name": "customer_id", "distinct": 50000000, "indexed": false, "type": "bigint" },
+        { "name": "date_key", "distinct": 3000, "indexed": false, "type": "int" },
+        { "name": "product_id", "distinct": 2000000, "indexed": false, "type": "bigint" },
+        { "name": "quantity", "distinct": 20, "indexed": false, "type": "hugeint" },
+        { "name": "unit_price", "distinct": 500000, "indexed": false, "type": "bigint" }
       ],
       "indexes": [
       ]
     },
     {
-      "name": "dim_region",
-      "rows": 400,
+      "name": "dim_date",
+      "rows": 3000,
       "pageSize": 8192,
       "columns": [
-        { "name": "region_id", "distinct": 400, "indexed": true, "type": "int" },
-        { "name": "region", "distinct": 400, "indexed": false, "type": "varchar" },
-        { "name": "country", "distinct": 12, "indexed": false, "type": "varchar" }
+        { "name": "date_key", "distinct": 3000, "indexed": true, "type": "int" },
+        { "name": "year", "distinct": 30, "indexed": false, "type": "int" }
       ],
       "indexes": [
-        { "name": "pk_dim_region", "columns": ["region_id"], "unique": true }
+        { "name": "pk_dim_date", "columns": ["date_key"], "unique": true }
+      ]
+    },
+    {
+      "name": "dim_customer",
+      "rows": 50000000,
+      "pageSize": 8192,
+      "columns": [
+        { "name": "customer_id", "distinct": 50000000, "indexed": true, "type": "bigint" },
+        { "name": "region", "distinct": 20, "indexed": false, "type": "varchar" }
+      ],
+      "indexes": [
+        { "name": "pk_dim_customer", "columns": ["customer_id"], "unique": true }
+      ]
+    },
+    {
+      "name": "dim_product",
+      "rows": 2000000,
+      "pageSize": 8192,
+      "columns": [
+        { "name": "product_id", "distinct": 2000000, "indexed": true, "type": "bigint" },
+        { "name": "unit_price", "distinct": 500000, "indexed": false, "type": "bigint" }
+      ],
+      "indexes": [
+        { "name": "pk_dim_product", "columns": ["product_id"], "unique": true }
       ]
     }
   ]

@@ -270,3 +270,21 @@ func TestClassifyBottleneckKinds(t *testing.T) {
 		})
 	}
 }
+
+func TestDetectDialectFromNewCues(t *testing.T) {
+	cases := []struct{ name, sql, ddl, want string }{
+		{"postgres json/uuid", "", "CREATE TABLE t (id UUID PRIMARY KEY, doc BYTEA, tags JSONB);", "postgres"},
+		{"mysql charset", "", "CREATE TABLE t (id INT) DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;", "mysql"},
+		{"duckdb group by all", "SELECT region FROM events GROUP BY ALL", "", "duckdb"},
+		{"sqlite strict", "", "CREATE TABLE t (id INTEGER PRIMARY KEY) STRICT;", "sqlite"},
+		{"tsql datetime2", "", "CREATE TABLE t (id UNIQUEIDENTIFIER PRIMARY KEY, seen DATETIME2);", "tsql"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := DetectDialect(tc.sql, tc.ddl, "")
+			if got.Name != tc.want {
+				t.Fatalf("dialect = %q, want %q (cues %v)", got.Name, tc.want, got.Cues)
+			}
+		})
+	}
+}

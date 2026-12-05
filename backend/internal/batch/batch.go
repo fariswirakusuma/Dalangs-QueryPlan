@@ -404,6 +404,14 @@ func Analyze(req Request) (Response, Trace, error) {
 					}
 				}
 			}
+		case "utility":
+			// PRAGMA/SET/BEGIN/COMMIT/ANALYZE are no-ops. USE still switches the
+			// session default so the import flow keeps resolving bare names.
+			if strings.EqualFold(firstWord(stmt.SQL), "use") {
+				if _, err := s.applyDDL(stmt.SQL); err != nil {
+					result.Error = err.Error()
+				}
+			}
 		case "insert", "update", "delete":
 			affected, err := s.applyDML(stmt.SQL)
 			if err != nil {
@@ -863,20 +871,50 @@ func classify(sql string) (string, error) {
 	switch keyword {
 	case "select", "with":
 		return "select", nil
-	case "create", "drop", "alter", "truncate", "attach", "use":
+	case "create", "drop", "alter", "truncate", "attach":
 		return "ddl", nil
 	case "insert", "update", "delete":
 		return keyword, nil
+	case "pragma", "set", "begin", "commit", "analyze", "use":
+		// Session/utility statements: simulated away, never summarised.
+		return "utility", nil
 	default:
 		return "", fmt.Errorf("batch: unsupported statement %q", keyword)
 	}
 }
 
+// firstWord skips leading -- and /* */ comments so a commented statement is
+// still classified as the statement that follows.
 func firstWord(sql string) string {
-	trimmed := strings.TrimSpace(sql)
+	trimmed := stripLeadingComments(sql)
 	for i, r := range trimmed {
 		if unicode.IsSpace(r) || r == '(' {
 			return trimmed[:i]
+		}
+	}
+	return trimmed
+}
+
+// stripLeadingComments removes any number of leading -- or /* */ comments.
+func stripLeadingComments(sql string) string {
+	trimmed := strings.TrimSpace(sql)
+loop:
+	for len(trimmed) > 0 {
+		switch {
+		case strings.HasPrefix(trimmed, "--"):
+			i := strings.IndexByte(trimmed, '\n')
+			if i < 0 {
+				return ""
+			}
+			trimmed = strings.TrimSpace(trimmed[i+1:])
+		case strings.HasPrefix(trimmed, "/*"):
+			i := strings.Index(trimmed[2:], "*/")
+			if i < 0 {
+				return ""
+			}
+			trimmed = strings.TrimSpace(trimmed[i+4:])
+		default:
+			break loop
 		}
 	}
 	return trimmed
@@ -905,7 +943,7 @@ func classifyEffect(kind, sql string) string {
 }
 
 func isDestructiveDDL(sql string) bool {
-	lower := strings.ToLower(strings.TrimSpace(sql))
+	lower := strings.ToLower(strings.TrimSpace(strings.TrimSuffix(stripLeadingComments(sql), ";")))
 	switch {
 	case strings.HasPrefix(lower, "drop "), strings.HasPrefix(lower, "truncate"):
 		return true
@@ -1010,7 +1048,7 @@ func (s *session) usesDuckDB(dbs map[string]bool) bool {
 }
 
 func (s *session) applyDDL(sql string) ([]string, error) {
-	trimmed := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(sql), ";"))
+	trimmed := strings.TrimSpace(strings.TrimSuffix(stripLeadingComments(sql), ";"))
 	if m := reAttachDB.FindStringSubmatch(trimmed); m != nil {
 		// The URI is redacted before it can be stored anywhere: userinfo and
 		// credential query params never leave the parser boundary.
@@ -1456,7 +1494,7 @@ func (s *session) removeTable(ref tableRef) {
 }
 
 func (s *session) applyDML(sql string) ([]string, error) {
-	trimmed := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(sql), ";"))
+	trimmed := strings.TrimSpace(strings.TrimSuffix(stripLeadingComments(sql), ";"))
 	kind := firstWord(trimmed)
 	fields := strings.Fields(trimmed)
 	tableWord := 2 // INSERT INTO <table>, DELETE FROM <table>
