@@ -98,7 +98,7 @@
 	const optimized = (n: PlanNode) => n.op === 'IndexScan' || n.op === 'IndexOnlyScan';
 </script>
 
-<div class="plan-tree-card">
+<div class="plan-tree-card" class:single={!node.children?.length}>
 	<div class="plan-tree-head">
 		<span class="dot" class:bad-dot={tone === 'baseline'} class:good-dot={tone === 'projected'} aria-hidden="true"
 		></span>{label}
@@ -157,6 +157,10 @@
 		padding: 0.6rem;
 		min-width: 0;
 		overflow-x: auto;
+	}
+	.plan-tree-card.single {
+		max-width: 20rem;
+		margin-inline: auto;
 	}
 	.plan-tree-head {
 		display: flex;

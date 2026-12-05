@@ -132,6 +132,21 @@
 		}
 	}
 
+	// A chosen .sql file fills the textarea for review; Add table submits.
+	async function loadTableFile(event: Event): Promise<void> {
+		const input = event.currentTarget as HTMLInputElement;
+		const file = input.files?.[0];
+		if (!file) return;
+		sqlError = '';
+		try {
+			tableSql = await file.text();
+		} catch (error) {
+			sqlError = error instanceof Error ? error.message : String(error);
+		} finally {
+			input.value = '';
+		}
+	}
+
 	function submitTable(event: SubmitEvent): void {
 		event.preventDefault();
 		formError = '';
@@ -311,6 +326,14 @@
 				<label for="tree-new-sql">
 					CREATE TABLE in <code>{qualified(activeDatabase, activeSchema)}</code>
 				</label>
+				<input
+					id="tree-new-file"
+					class="file-input"
+					type="file"
+					accept=".sql,text/plain"
+					onchange={loadTableFile}
+				/>
+				<label class="file-btn" for="tree-new-file">Choose .sql file</label>
 				<textarea id="tree-new-sql" bind:value={tableSql} rows="4" spellcheck="false" placeholder={sqlPlaceholder}></textarea>
 				<p class="hint">Parsed in Wasm; SELECT/write statements are ignored and nothing is executed.</p>
 				{#if sqlError}<p class="error" role="alert">{sqlError}</p>{/if}
@@ -575,6 +598,37 @@
 		resize: vertical;
 		font-family: var(--mono);
 		font-size: 12px;
+	}
+
+	.file-input {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		opacity: 0;
+		pointer-events: none;
+	}
+
+	.file-btn {
+		justify-self: start;
+		display: inline-flex;
+		align-items: center;
+		border: 1px solid var(--border-crisp);
+		border-radius: 5px;
+		background: #ffffff;
+		padding: 0.25rem 0.55rem;
+		color: var(--text-muted);
+		font-size: 11px;
+		cursor: pointer;
+	}
+
+	.file-btn:hover {
+		border-color: #94a3b8;
+		background: #f1f5f9;
+	}
+
+	.file-btn:focus-visible {
+		outline: 2px solid var(--accent);
+		outline-offset: 2px;
 	}
 
 	.mode-toggle {

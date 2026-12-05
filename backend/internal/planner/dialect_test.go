@@ -243,6 +243,13 @@ func TestClassifyBottleneckKinds(t *testing.T) {
 			wantDetail: "2400 row changes/s",
 		},
 		{
+			name: "no accepted candidate is a full scan",
+			w: Workload{Dialect: "postgres", Table: "orders",
+				RowCount: 10_000, CandidateCount: 0, UsesIndex: false},
+			want:       BottleneckFullScanOptimal,
+			wantDetail: "sequential scan",
+		},
+		{
 			name: "already indexed",
 			w: Workload{Dialect: "postgres", Table: "orders", RowCount: 1_000_000,
 				CandidateCount: 0, UsesIndex: true},

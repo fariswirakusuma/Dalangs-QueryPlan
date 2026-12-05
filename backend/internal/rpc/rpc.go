@@ -312,6 +312,7 @@ func dispatch(req Request, timing *dispatchTiming) (any, error) {
 		result.Features = features
 		rows, writes := tableStats(p.Catalog, result.Spec.Table)
 		result.WriteRatePerSec = writes
+		accepted, bestReduction, bestWrite := cost.AcceptedCandidates(result.Candidates)
 		result.BottleneckKind, result.BottleneckDetail = planner.ClassifyBottleneck(planner.Workload{
 			Dialect:          dialectInfo.Name,
 			Sql:              p.SQL,
@@ -320,9 +321,9 @@ func dispatch(req Request, timing *dispatchTiming) (any, error) {
 			FilterColumn:     result.Spec.FilterColumn,
 			RowCount:         rows,
 			WriteRatePerSec:  writes,
-			CandidateCount:   len(result.Candidates),
-			BestReductionPct: cost.BestReduction(result.Candidates),
-			BestWritePct:     cost.BestWriteOverhead(result.Candidates),
+			CandidateCount:   accepted,
+			BestReductionPct: bestReduction,
+			BestWritePct:     bestWrite,
 			Pages:            result.Before.Root.Pages,
 			UsesIndex:        cost.UsesIndexScan(result.Before.Root),
 		})

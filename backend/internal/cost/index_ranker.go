@@ -242,6 +242,26 @@ func buildCandidatesFor(cat catalog.Catalog, spec PlanSpec, before Plan, dialect
 	return out
 }
 
+// AcceptedCandidates applies the read-gain/write-tradeoff policy the UI uses:
+// keep only candidates at least 5% cheaper with at most 15% more write
+// maintenance. It reports how many pass and the best gain/write among them, so
+// the classifier never calls an all-rejected list a missing index.
+func AcceptedCandidates(cs []Candidate) (count int, bestReduction, bestWrite float64) {
+	for _, c := range cs {
+		if c.CostReductionPct < 5 || c.WriteOverheadPct > 15 {
+			continue
+		}
+		count++
+		if c.CostReductionPct > bestReduction {
+			bestReduction = c.CostReductionPct
+		}
+		if c.WriteOverheadPct > bestWrite {
+			bestWrite = c.WriteOverheadPct
+		}
+	}
+	return count, bestReduction, bestWrite
+}
+
 // BestReduction is the strongest read gain among the scored candidates.
 func BestReduction(candidates []Candidate) float64 {
 	best := 0.0

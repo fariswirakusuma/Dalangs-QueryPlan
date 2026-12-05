@@ -215,5 +215,7 @@
 	}
 	.plan-trees.single {
 		grid-template-columns: minmax(0, 1fr);
+		max-width: 20rem;
+		margin-inline: auto;
 	}
 </style>

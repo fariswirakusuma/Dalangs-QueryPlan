@@ -610,6 +610,7 @@ func (s *session) planQuery(index int, sql, ddl string) (PlanSummary, queryCost,
 	}
 
 	rows, writes := primaryStats(flat, result.Spec.Table)
+	accepted, bestReduction, bestWrite := cost.AcceptedCandidates(candidates)
 	kind, detail := planner.ClassifyBottleneck(planner.Workload{
 		Dialect:          result.Dialect.Name,
 		Sql:              sql,
@@ -618,9 +619,9 @@ func (s *session) planQuery(index int, sql, ddl string) (PlanSummary, queryCost,
 		FilterColumn:     result.Spec.FilterColumn,
 		RowCount:         rows,
 		WriteRatePerSec:  writes,
-		CandidateCount:   len(candidates),
-		BestReductionPct: cost.BestReduction(candidates),
-		BestWritePct:     cost.BestWriteOverhead(candidates),
+		CandidateCount:   accepted,
+		BestReductionPct: bestReduction,
+		BestWritePct:     bestWrite,
 		Pages:            root.Pages,
 		UsesIndex:        cost.UsesIndexScan(root),
 	})
