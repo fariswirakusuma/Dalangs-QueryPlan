@@ -459,9 +459,7 @@
 			box-shadow 0.15s ease,
 			transform 0.15s var(--ease-out-soft);
 	}
-	.toolbar-actions button:hover:not(:disabled) {
-		transform: translateY(-1px);
-	}
+
 	.run-progress {
 		position: relative;
 		height: 3px;
@@ -542,7 +540,6 @@
 
 	.btn-compute:hover:not(:disabled) {
 		background-color: #115e59;
-		transform: translateY(-1px);
 	}
 
 	.btn-compute:active:not(:disabled) {
@@ -572,7 +569,6 @@
 	.btn-agentic:hover:not(:disabled) {
 		background-color: #1e293b;
 		border-color: #0d9488;
-		transform: translateY(-1px);
 	}
 
 	.btn-agentic:active:not(:disabled) {
@@ -628,7 +624,6 @@
 		background-color: #ffffff;
 		border-color: #0f766e;
 		color: #0f766e;
-		transform: translateY(-1px);
 	}
 
 	.batch-error {

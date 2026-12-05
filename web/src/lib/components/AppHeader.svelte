@@ -164,7 +164,6 @@
 	.header-btn:hover:not(:disabled) {
 		border-color: #0d9488;
 		background: #1e293b;
-		transform: translateY(-1px);
 	}
 	.header-btn:active:not(:disabled) {
 		transform: translateY(1px);

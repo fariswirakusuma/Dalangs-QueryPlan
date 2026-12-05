@@ -18,9 +18,12 @@ export async function ready(page: Page) {
 
 /** Runs the plan and waits for the run to finish (the Stop control disappears). */
 export async function runPlan(page: Page) {
-	await page.getByRole("button", { name: /Compute Plan/ }).click();
+	const compute = page.getByRole('button', { name: /Compute Plan/ });
+	// A preset change can disable Compute Plan while the dialect re-detects.
+	await expect(compute).toBeEnabled();
+	await compute.click();
 	await expect(page.getByRole('button', { name: 'Stop' })).toHaveCount(0);
-	await expect(page.getByRole('button', { name: 'Compute Plan' })).toBeEnabled();
+	await expect(compute).toBeEnabled();
 }
 
 /** Switches the workspace tab without losing the in-memory session state. */

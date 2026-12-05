@@ -364,7 +364,6 @@
 	:global(button.copy:hover:not(:disabled)) {
 		border-color: #0F766E;
 		color: #0F766E;
-		transform: translateY(-1px);
 	}
 	:global(button.secondary:active:not(:disabled)),
 	:global(button.ghost:active:not(:disabled)),
