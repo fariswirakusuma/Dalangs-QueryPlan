@@ -8,6 +8,8 @@ export interface SelectedPeerNetwork {
 	definitionRef: string;
 	declaredFront?: string;
 	peerId: string;
+	/** The published network name; the right half of the destination identity. */
+	networkName: string;
 }
 
 export interface PeerSelectionError {
@@ -24,9 +26,10 @@ function build(entry: Record<string, unknown>, fallbackName?: string): SelectedP
 		return { error: 'peer network is missing hocon / network_definition' };
 	}
 	const declaredFront = typeof entry.front_agent === 'string' ? entry.front_agent : undefined;
+	const name = typeof entry.name === 'string' && entry.name ? entry.name : undefined;
 	const peerId =
-		(typeof entry.id === 'string' && entry.id) || fallbackName || (typeof entry.name === 'string' ? entry.name : 'peer');
-	return { definitionRef: definition, declaredFront, peerId };
+		(typeof entry.id === 'string' && entry.id) || fallbackName || name || 'peer';
+	return { definitionRef: definition, declaredFront, peerId, networkName: name ?? fallbackName ?? peerId };
 }
 
 /**
@@ -58,7 +61,7 @@ export function selectPeerNetwork(manifest: unknown, requestedName?: string): Se
 			const names = [single.name, single.id].filter((value): value is string => typeof value === 'string');
 			if (names.includes(requestedName)) return build(single, requestedName);
 		}
-		return { error: `peer manifest has no network named ${requestedName}` };
+		return { error: `Network "${requestedName}" not found in peer manifest` };
 	}
 
 	if (entries.length === 1) return build(entries[0].entry, entries[0].name);

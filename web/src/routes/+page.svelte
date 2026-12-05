@@ -115,6 +115,9 @@
 			<TelemetryTab {session} />
 		</div>
 	{/if}
+	<footer class="colophon">
+		© 2026 Faris Wirakusuma Triawan · Apache-2.0 License
+	</footer>
 </div>
 
 <ConsentModal request={session.consentRequest} onDecide={(decision) => session.decideConsent(decision)} />
@@ -194,6 +197,14 @@
 		margin-inline: auto;
 		padding-inline: clamp(0.75rem, 2vw, 1.5rem);
 		padding-block: 1.25rem 3rem;
+	}
+	.colophon {
+		margin-top: 2rem;
+		border-top: 1px solid var(--border-crisp);
+		padding-top: 0.75rem;
+		color: var(--text-muted);
+		font-size: 11px;
+		text-align: center;
 	}
 	.action-row {
 		display: flex;

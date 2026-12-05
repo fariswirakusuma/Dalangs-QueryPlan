@@ -9,6 +9,8 @@
 // shortcut: a client-side keyword classifier, not a full parser; upgrade when
 // `cmd/wasm` exposes classifyStatement over JSON-RPC.
 
+import { validateAgainst } from '../agents/validator';
+
 export type StatementClass = 'read' | 'write' | 'destructive';
 
 export interface ApplyRequest {
@@ -16,6 +18,24 @@ export interface ApplyRequest {
 	origin: string;
 	ddl: string;
 	classification: StatementClass;
+}
+
+/** Strict shape of the confirmed apply request, validated before the modal. */
+const MCP_APPLY_SCHEMA = {
+	type: 'object',
+	required: ['ddl', 'classification', 'origin', 'server'],
+	additionalProperties: false,
+	properties: {
+		ddl: { type: 'string', minLength: 1 },
+		classification: { type: 'string', enum: ['read', 'write', 'destructive'] },
+		origin: { type: 'string' },
+		server: { type: 'string', minLength: 1 }
+	}
+};
+
+/** Empty means valid; otherwise the reasons the request cannot be shown. */
+export function validateApplyRequest(request: unknown): string[] {
+	return validateAgainst(MCP_APPLY_SCHEMA, request);
 }
 
 const WRITE = new Set(['CREATE', 'INSERT', 'UPDATE', 'DELETE', 'REPLACE', 'MERGE', 'COMMENT']);

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { classifyStatement } from './apply';
+import { classifyStatement, validateApplyRequest } from './apply';
 
 describe('MCP statement classification', () => {
 	it('treats reads as read', () => {
@@ -23,5 +23,30 @@ describe('MCP statement classification', () => {
 
 	it('any destructive statement makes the script destructive', () => {
 		expect(classifyStatement('CREATE INDEX idx ON orders (id); DROP INDEX old_idx;')).toBe('destructive');
+	});
+});
+
+describe('MCP apply request validation', () => {
+	const valid = {
+		server: 'https://db.example/mcp',
+		origin: 'https://db.example',
+		ddl: 'CREATE INDEX idx ON orders (id)',
+		classification: 'write'
+	};
+
+	it('accepts a complete apply request', () => {
+		expect(validateApplyRequest(valid)).toEqual([]);
+	});
+
+	it('fails closed on a missing or empty ddl, origin, or server', () => {
+		expect(validateApplyRequest({ ...valid, ddl: '' })).not.toEqual([]);
+		expect(validateApplyRequest({ ...valid, ddl: undefined })).not.toEqual([]);
+		expect(validateApplyRequest({ ...valid, origin: undefined })).not.toEqual([]);
+		expect(validateApplyRequest({ ...valid, server: '' })).not.toEqual([]);
+	});
+
+	it('rejects an unknown classification and extra properties', () => {
+		expect(validateApplyRequest({ ...valid, classification: 'drop' })).not.toEqual([]);
+		expect(validateApplyRequest({ ...valid, extra: true })).not.toEqual([]);
 	});
 });

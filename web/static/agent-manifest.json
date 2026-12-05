@@ -1,6 +1,8 @@
 {
   "manifest_version": "1.0",
   "spec_profile": "worldwide-agentic-web-mvp/0.3",
+  "license": "Apache-2.0",
+  "author": "Faris Wirakusuma Triawan",
   "network": {
     "id": "dalangs_queryplan",
     "display_name": "Dalangs QueryPlan",

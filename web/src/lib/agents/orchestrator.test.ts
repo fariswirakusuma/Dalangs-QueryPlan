@@ -355,8 +355,33 @@ describe('peer boundary', () => {
 		expect(result.outcome).toBe('answered');
 		expect(result.source).toBe('demo_fallback');
 		expect(metrics.values.get('sly_data_filtered_fields_count')).toBe(0);
-		// Spec-form URL: parent manifest, base fallback, then the demo document.
-		expect(fetchSpy).toHaveBeenCalledTimes(3);
+		// One manifest miss (the site base is the derived URL) then the demo document.
+		expect(fetchSpy).toHaveBeenCalledTimes(2);
+	});
+
+	it('fails closed with the exact-name error instead of retrying another manifest', async () => {
+		const fetchSpy = vi.fn(
+			async () =>
+				new Response(JSON.stringify({ networks: [{ name: 'other', hocon: '/other.json' }] }), {
+					status: 200,
+					headers: { 'Content-Type': 'application/json' }
+				})
+		);
+		vi.stubGlobal('fetch', fetchSpy);
+		const { runtime, consent } = harness();
+
+		const pending = runtime.callPeer({
+			query: 'SELECT 1',
+			planSummary: 'SeqScan',
+			peerUrl: 'https://peer.example/agents/transit'
+		});
+		consent.decide('granted');
+		const result = await pending;
+
+		expect(result.outcome).toBe('refused');
+		expect(result.detail).toBe('Network "transit" not found in peer manifest');
+		// Only the consented site manifest was fetched; no fallback document.
+		expect(fetchSpy).toHaveBeenCalledTimes(1);
 	});
 
 	it('applies the caller per-peer allow-list before the peer manifest can accept more', async () => {
@@ -449,11 +474,12 @@ describe('peer boundary', () => {
 				body: typeof init?.body === 'string' ? init.body : undefined,
 				credentials: init?.credentials
 			});
-			if (urlStr === 'https://peer.example/agents/sql_advisor/agent-manifest.json') {
+			if (urlStr === 'https://peer.example/agents/agent-manifest.json') {
 				return new Response(
 					JSON.stringify({
 						manifest_version: '1.0',
 						network: {
+							name: 'sql_advisor',
 							id: 'peer.sql_advisor',
 							front_agent: 'advisor_front',
 							network_definition: '/agents/sql_advisor/network.json'
@@ -507,21 +533,20 @@ describe('peer boundary', () => {
 		expect(result.outcome).toBe('answered');
 		expect(result.source).toBe('peer_local_runtime');
 		expect(metrics.values.get('sly_data_filtered_fields_count')).toBe(3);
-		// The spec-form URL probes the parent manifest first, then the base
-		// fallback used by this legacy peer layout, the definition, and the model.
-		expect(calls).toHaveLength(4);
+		// The site manifest, the definition, then the caller's own model.
+		expect(calls).toHaveLength(3);
 		// Peer fetches never carry credentials or BYOK keys
-		for (const index of [0, 1, 2]) {
+		for (const index of [0, 1]) {
 			expect(calls[index].method).toBe('GET');
 			expect(calls[index].credentials).toBe('omit');
 			expect(JSON.stringify(calls[index].headers)).not.toContain('sk-visitor-secret-123');
 		}
 		// An undeclared custom peer gets the request text but no private sly_data:
 		// plan_summary and catalog_stats stay in this tab.
-		expect(calls[3].url).toBe('https://api.openai.com/v1/chat/completions');
-		expect(calls[3].body).not.toContain('secretRows');
-		expect(calls[3].body).not.toContain('SeqScan on orders');
-		expect(calls[3].body).toContain('SELECT * FROM orders');
+		expect(calls[2].url).toBe('https://api.openai.com/v1/chat/completions');
+		expect(calls[2].body).not.toContain('secretRows');
+		expect(calls[2].body).not.toContain('SeqScan on orders');
+		expect(calls[2].body).toContain('SELECT * FROM orders');
 	});
 
 	it('sends a custom peer only the allow-list of an exact declared identity', async () => {
@@ -532,7 +557,7 @@ describe('peer boundary', () => {
 				return new Response(
 					JSON.stringify({
 						network: {
-							id: 'dba-policy',
+							id: 'dba_policy',
 							front_agent: 'advisor_front',
 							network_definition: '/network.json'
 						}

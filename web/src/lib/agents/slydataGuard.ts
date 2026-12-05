@@ -67,6 +67,31 @@ function looksLikeSecret(value: unknown): boolean {
 }
 
 /**
+ * Inbound counterpart of exportForPeer: a peer answer may carry at most the
+ * private fields this network allows for that destination. Declared field names
+ * at the top level are stripped too, so a peer cannot smuggle `catalog_stats`
+ * back in through the response body. The input is never mutated.
+ */
+export function stripInboundSlyData(
+	body: unknown,
+	allowed: readonly string[],
+	declared: readonly string[]
+): unknown {
+	if (typeof body !== 'object' || body === null || Array.isArray(body)) return body;
+	const clone = structuredClone(body) as Record<string, unknown>;
+	const allow = new Set(allowed);
+	if (typeof clone.sly_data === 'object' && clone.sly_data !== null && !Array.isArray(clone.sly_data)) {
+		clone.sly_data = Object.fromEntries(
+			Object.entries(clone.sly_data as Record<string, unknown>).filter(([name]) => allow.has(name))
+		);
+	}
+	for (const name of declared) {
+		if (!allow.has(name)) delete clone[name];
+	}
+	return clone;
+}
+
+/**
  * Destination-scoped credential channel for MCP endpoints.
  *
  * `SlyData` deliberately refuses credential-shaped fields, and BYOK keys live in

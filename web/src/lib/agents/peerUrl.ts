@@ -58,8 +58,15 @@ export function validateMcpUrl(rawUrl: string): string {
 export interface PeerReference {
 	manifestUrl: string;
 	networkName?: string;
-	/** If a network reference 404s, retry the raw URL as a site base. */
-	fallbackManifestUrl?: string;
+}
+
+/**
+ * The sly_data destination key: `<origin>/<networkName>`, or `/<networkName>`
+ * for a same-origin manifest path. Exact string equality only, no normalisation.
+ */
+export function destinationIdentity(manifestUrl: string, networkName: string): string {
+	if (manifestUrl.startsWith('/')) return `/${networkName}`;
+	return `${new URL(manifestUrl).origin}/${networkName}`;
 }
 
 /**
@@ -100,8 +107,7 @@ export function parsePeerReference(rawUrl: string): PeerReference {
 	const base = `${url.origin}${basePath ? `/${basePath}` : ''}`;
 	return {
 		manifestUrl: `${base}/agent-manifest.json`,
-		networkName,
-		fallbackManifestUrl: `${url.origin}${path}/agent-manifest.json`
+		networkName
 	};
 }
 

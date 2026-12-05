@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { parsePeerReference, resolvePeerDefinitionUrl, validateMcpUrl } from './peerUrl';
+import {
+	destinationIdentity,
+	parsePeerReference,
+	resolvePeerDefinitionUrl,
+	validateMcpUrl
+} from './peerUrl';
 
 describe('validateMcpUrl', () => {
 	it('accepts https endpoints and localhost http for development', () => {
@@ -26,8 +31,7 @@ describe('parsePeerReference', () => {
 	it('maps the Profile 0.3 network URL to the site manifest', () => {
 		expect(parsePeerReference('https://peer.example/agents/transit')).toEqual({
 			manifestUrl: 'https://peer.example/agents/agent-manifest.json',
-			networkName: 'transit',
-			fallbackManifestUrl: 'https://peer.example/agents/transit/agent-manifest.json'
+			networkName: 'transit'
 		});
 	});
 
@@ -41,6 +45,18 @@ describe('parsePeerReference', () => {
 		expect(parsePeerReference('https://peer.example')).toEqual({
 			manifestUrl: 'https://peer.example/agent-manifest.json'
 		});
+	});
+});
+
+describe('destinationIdentity', () => {
+	it('keys a remote destination by origin and network name', () => {
+		expect(
+			destinationIdentity('https://peer.example/agents/agent-manifest.json', 'transit')
+		).toBe('https://peer.example/transit');
+	});
+
+	it('keys a same-origin manifest path by its path prefix', () => {
+		expect(destinationIdentity('/peers/dba-policy/agent-manifest.json', 'dba_policy')).toBe('/dba_policy');
 	});
 });
 
