@@ -173,6 +173,7 @@
 		border: 0;
 		border-radius: 6px;
 		background: transparent;
+		box-shadow: none;
 		padding: 0.4rem 0.5rem;
 		color: var(--text-primary);
 		font: inherit;

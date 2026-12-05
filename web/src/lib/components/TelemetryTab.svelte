@@ -52,15 +52,15 @@
 		<div><dt>Mode</dt><dd>{session.inferenceTarget}</dd></div>
 		<div><dt>Resolved model</dt><dd><code>{session.resolvedModel || '—'}</code></dd></div>
 	</dl>
-	<table class="models">
+	<table class="models stack">
 		<thead>
 			<tr><th>Agent</th><th>Model &amp; mode</th></tr>
 		</thead>
 		<tbody>
 			{#each session.agentNames as agent (agent)}
 				<tr>
-					<td class="mono">{agent}</td>
-					<td>{session.agentModels[agent] ?? '—'}</td>
+					<td class="mono" data-label="Agent">{agent}</td>
+					<td data-label="Model & mode">{session.agentModels[agent] ?? '—'}</td>
 				</tr>
 			{/each}
 		</tbody>
@@ -84,16 +84,16 @@
 	tag={checkSummary(checks)}
 	info="Each check passes only when this session observed it. Unknown means the session has not exercised that path yet, not that it is broken."
 >
-	<table class="checks">
+	<table class="checks stack">
 		<thead>
 			<tr><th>check</th><th>status</th><th>observed evidence</th></tr>
 		</thead>
 		<tbody>
 			{#each checks as check (check.id)}
 				<tr>
-					<td class="check-label">{check.label}</td>
-					<td><span class="badge {check.status}">{check.status}</span></td>
-					<td class="evidence">{check.evidence}</td>
+					<td class="check-label" data-label="Check">{check.label}</td>
+					<td data-label="Status"><span class="badge {check.status}">{check.status}</span></td>
+					<td class="evidence" data-label="Observed evidence">{check.evidence}</td>
 				</tr>
 			{/each}
 		</tbody>
@@ -113,13 +113,13 @@
 		info="Private context policy: which fields may cross to a peer or upstream. Deny-by-default; local_only never leaves this tab."
 	>
 		<p class="facts-line">policy <code>{session.network?.sly_data.policy}</code></p>
-		<table>
+		<table class="stack">
 			<thead>
 				<tr><th>field</th><th>scope</th></tr>
 			</thead>
 			<tbody>
 				{#each session.network?.sly_data.fields ?? [] as field (field.name)}
-					<tr><td class="mono">{field.name}</td><td>{field.scope}</td></tr>
+					<tr><td class="mono" data-label="Field">{field.name}</td><td data-label="Scope">{field.scope}</td></tr>
 				{/each}
 			</tbody>
 		</table>
@@ -138,16 +138,16 @@
 		{#if session.consentLog.length === 0}
 			<p class="muted small">No consent decision has been taken in this tab.</p>
 		{:else}
-			<table>
+			<table class="stack">
 				<thead>
 					<tr><th>kind</th><th>target</th><th>decision</th></tr>
 				</thead>
 				<tbody>
 					{#each session.consentLog as entry, index (index)}
 						<tr>
-							<td class="mono">{entry.kind}</td>
-							<td class="target">{entry.target}</td>
-							<td class:denied={entry.decision === 'denied'}>{entry.decision}</td>
+							<td class="mono" data-label="Kind">{entry.kind}</td>
+							<td class="target" data-label="Target">{entry.target}</td>
+							<td class:denied={entry.decision === 'denied'} data-label="Decision">{entry.decision}</td>
 						</tr>
 					{/each}
 				</tbody>
@@ -301,5 +301,63 @@
 		color: var(--danger);
 		background: #fef2f2;
 		border: 1px solid #fecaca;
+	}
+
+	/* Phones: every table becomes one card per row, so evidence and targets wrap. */
+	@media (max-width: 700px) {
+		.audit {
+			grid-template-columns: minmax(0, 1fr);
+		}
+		.stack {
+			display: block;
+		}
+		.stack thead {
+			display: none;
+		}
+		.stack tbody {
+			display: block;
+		}
+		.stack tr {
+			display: block;
+			margin-bottom: 0.6rem;
+			border: 1px solid var(--border-crisp);
+			border-radius: 6px;
+			background: var(--bg-subtle);
+			padding: 0.6rem;
+		}
+		.stack td {
+			display: block;
+			min-width: 0;
+			border: 0;
+			padding: 0;
+			line-height: 1.45;
+		}
+		.stack td + td {
+			margin-top: 0.4rem;
+		}
+		.stack td::before {
+			content: attr(data-label);
+			display: block;
+			margin-bottom: 0.15rem;
+			color: var(--text-muted);
+			font-size: 9.5px;
+			font-weight: 700;
+			letter-spacing: 0.07em;
+			text-transform: uppercase;
+		}
+		.stack.checks tr {
+			display: grid;
+			grid-template-columns: minmax(0, 1fr) auto;
+			gap: 0.35rem 0.6rem;
+		}
+		.stack.checks td {
+			margin-top: 0;
+		}
+		.stack.checks td.evidence {
+			grid-column: 1 / -1;
+		}
+		.stack.checks .check-label {
+			white-space: normal;
+		}
 	}
 </style>

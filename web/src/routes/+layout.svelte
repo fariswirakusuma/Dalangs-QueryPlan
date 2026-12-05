@@ -115,7 +115,11 @@
 
 	:global(body) {
 		min-height: 100dvh;
-		background: var(--bg-canvas);
+		background-color: var(--bg-canvas);
+		background-image:
+			linear-gradient(rgba(15, 23, 42, 0.032) 1px, transparent 1px),
+			linear-gradient(90deg, rgba(15, 23, 42, 0.032) 1px, transparent 1px);
+		background-size: 28px 28px;
 		color: var(--text-primary);
 		font-family: var(--sans);
 		font-size: 14px;
@@ -171,16 +175,22 @@
 	:global(button) {
 		cursor: pointer;
 		border: 1px solid var(--border-crisp);
-		border-radius: 6px;
+		border-radius: 4px;
 		background: #FFFFFF;
 		color: #1E293B;
-		padding: 0.45rem 0.85rem;
-		font-weight: 500;
+		padding: 0.5rem 0.85rem;
+		font-size: 12.5px;
+		font-weight: 600;
+		letter-spacing: 0.005em;
+		box-shadow:
+			inset 0 1px 0 #fff,
+			0 1px 0 rgba(15, 23, 42, 0.04);
 		transition:
 			transform 80ms var(--ease-tactile),
 			background-color 120ms ease,
 			border-color 120ms ease,
-			color 120ms ease;
+			color 120ms ease,
+			box-shadow 120ms ease;
 	}
 
 	:global(button:hover:not(:disabled)) {
@@ -189,6 +199,11 @@
 
 	:global(button:active:not(:disabled)) {
 		transform: translateY(1px);
+	}
+
+	:global(button:focus-visible) {
+		outline: 2px solid #0f766e;
+		outline-offset: 2px;
 	}
 
 	:global(button:disabled) {
@@ -259,8 +274,11 @@
 	:global(.panel) {
 		background: #ffffff !important;
 		border-color: rgba(203, 213, 225, 0.8) !important;
+		border-top: 2px solid #CBD5E1 !important;
 		border-radius: 6px !important;
-		box-shadow: var(--shadow-panel) !important;
+		box-shadow:
+			var(--shadow-panel),
+			inset 0 1px 0 #FFFFFF !important;
 		transition:
 			box-shadow 180ms var(--ease-out-soft),
 			border-color 180ms var(--ease-out-soft);
@@ -268,7 +286,9 @@
 	@media (hover: hover) {
 		:global(.panel:hover) {
 			border-color: #94A3B8 !important;
-			box-shadow: var(--shadow-raised) !important;
+			box-shadow:
+				var(--shadow-raised),
+				inset 0 1px 0 #FFFFFF !important;
 		}
 	}
 	:global(.panel-head) {
@@ -334,6 +354,39 @@
 		background: #FFFFFF;
 		border: 1px solid #CBD5E1;
 		color: #1E293B;
+		box-shadow:
+			inset 0 1px 0 #fff,
+			0 2px 0 #E2E8F0;
+	}
+	:global(button.secondary:hover:not(:disabled)),
+	:global(button.ghost:hover:not(:disabled)),
+	:global(button.refresh:hover:not(:disabled)),
+	:global(button.copy:hover:not(:disabled)) {
+		border-color: #0F766E;
+		color: #0F766E;
+	}
+	:global(button.secondary:active:not(:disabled)),
+	:global(button.ghost:active:not(:disabled)),
+	:global(button.refresh:active:not(:disabled)),
+	:global(button.copy:active:not(:disabled)) {
+		transform: translateY(1px);
+		box-shadow: inset 0 1px 0 #fff;
+	}
+	:global(button.primary) {
+		background: #0F766E;
+		color: #FFFFFF;
+		border: 1px solid #0B5D57;
+		box-shadow:
+			inset 0 1px 0 rgba(255, 255, 255, 0.18),
+			0 2px 0 #0B5D57;
+	}
+	:global(button.primary:hover:not(:disabled)) {
+		background: #115E59;
+		border-color: #0B5D57;
+	}
+	:global(button.primary:active:not(:disabled)) {
+		transform: translateY(1px);
+		box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18);
 	}
 	:global(.fallback-banner) {
 		background: #FFFBEB !important;

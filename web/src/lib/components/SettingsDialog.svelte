@@ -673,6 +673,7 @@
 	.ghost {
 		background: transparent;
 		border-color: var(--border-crisp);
+		box-shadow: none;
 	}
 
 	.primary {

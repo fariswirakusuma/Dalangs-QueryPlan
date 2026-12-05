@@ -44,10 +44,13 @@
 		width: 100%;
 		min-width: 0;
 		border: 1px solid var(--border-crisp);
+		border-top: 2px solid #CBD5E1;
 		border-radius: 6px;
 		background: var(--bg-surface);
 		padding: 1rem 1.1rem;
-		box-shadow: var(--shadow-panel);
+		box-shadow:
+			var(--shadow-panel),
+			inset 0 1px 0 #FFFFFF;
 	}
 	.panel-head {
 		display: flex;
@@ -64,6 +67,15 @@
 		align-items: center;
 		gap: 0.35rem;
 		min-width: 0;
+	}
+	/* A quiet index tick: measurement-ledger heading, no numbered markers. */
+	.panel-title::before {
+		content: '';
+		flex: none;
+		width: 3px;
+		height: 12px;
+		border-radius: 1px;
+		background: #0F766E;
 	}
 	h2 {
 		color: var(--text-muted);

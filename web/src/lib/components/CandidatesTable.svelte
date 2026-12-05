@@ -61,11 +61,11 @@
 			<tbody>
 				{#each candidates as c}
 					<tr>
-						<td class="ddl-cell"><code>{c.ddl}</code></td>
-						<td class="num font-mono tabular-nums">{c.costReductionPct.toFixed(1)}%</td>
-						<td class="num font-mono tabular-nums">{fmtSize(c.estimatedSizeKb)}</td>
-						<td class="num font-mono tabular-nums">+{c.writeOverheadPct.toFixed(1)}%</td>
-						<td>
+						<td class="ddl-cell" data-label="DDL"><code>{c.ddl}</code></td>
+						<td class="num font-mono tabular-nums" data-label="Cost reduction">{c.costReductionPct.toFixed(1)}%</td>
+						<td class="num font-mono tabular-nums" data-label="Index size">{fmtSize(c.estimatedSizeKb)}</td>
+						<td class="num font-mono tabular-nums" data-label="Write penalty">+{c.writeOverheadPct.toFixed(1)}%</td>
+						<td data-label="Action">
 							{#if isApplied(c.index.name)}
 								<span class="badge">Applied</span>
 							{:else}
@@ -188,5 +188,68 @@
 		color: #0f766e;
 		font-family: var(--mono);
 		font-size: 12px;
+	}
+
+	/* Phones: one card per candidate, so the DDL gets the full card width. */
+	@media (max-width: 700px) {
+		.table-scroll {
+			overflow-x: visible;
+		}
+		.candidates,
+		.candidates tbody {
+			display: block;
+		}
+		.candidates thead {
+			display: none;
+		}
+		.candidates tr {
+			display: grid;
+			grid-template-columns: repeat(3, minmax(0, 1fr));
+			gap: 0.5rem 0.6rem;
+			margin-bottom: 0.6rem;
+			border: 1px solid var(--border-crisp);
+			border-radius: 6px;
+			background: var(--bg-subtle);
+			padding: 0.6rem;
+		}
+		.candidates td {
+			display: block;
+			min-width: 0;
+			border: 0;
+			padding: 0;
+			line-height: 1.45;
+		}
+		.candidates td::before {
+			content: attr(data-label);
+			display: block;
+			margin-bottom: 0.15rem;
+			color: var(--text-muted);
+			font-size: 9.5px;
+			font-weight: 700;
+			letter-spacing: 0.07em;
+			text-transform: uppercase;
+		}
+		.candidates td.num {
+			text-align: left;
+		}
+		.candidates td.ddl-cell {
+			grid-column: 1 / -1;
+			max-width: none;
+		}
+		.candidates td.ddl-cell code {
+			font-size: 11.5px;
+			line-height: 1.45;
+			white-space: pre-wrap;
+			overflow-wrap: anywhere;
+			word-break: normal;
+		}
+		.candidates td[data-label='Action'] {
+			grid-column: 1 / -1;
+			white-space: normal;
+		}
+		.candidates td[data-label='Action'] .apply-btn {
+			width: 100%;
+			white-space: normal;
+		}
 	}
 </style>

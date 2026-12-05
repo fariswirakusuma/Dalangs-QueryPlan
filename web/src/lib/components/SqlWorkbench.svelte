@@ -353,6 +353,7 @@
 	.chip-add {
 		border: 0;
 		background: transparent;
+		box-shadow: none;
 		cursor: pointer;
 	}
 
@@ -450,7 +451,6 @@
 	}
 
 	.toolbar-actions button {
-		border-radius: 6px;
 		cursor: pointer;
 		transition:
 			background-color 0.15s ease,
@@ -459,9 +459,7 @@
 			box-shadow 0.15s ease,
 			transform 0.15s var(--ease-out-soft);
 	}
-	.toolbar-actions button:hover:not(:disabled) {
-		transform: translateY(-1px);
-	}
+
 	.run-progress {
 		position: relative;
 		height: 3px;
@@ -527,16 +525,26 @@
 	}
 
 	.btn-compute {
-		background-color: #0d9488;
+		border-radius: 4px;
+		background-color: #0f766e;
 		color: #ffffff;
-		border: 1px solid #0f766e;
-		font-size: 0.75rem;
+		border: 1px solid #0b5d57;
+		font-size: 12.5px;
 		font-weight: 700;
-		padding: 0.45rem 0.75rem;
+		letter-spacing: 0.01em;
+		padding: 0.5rem 0.9rem;
+		box-shadow:
+			inset 0 1px 0 rgba(255, 255, 255, 0.18),
+			0 3px 0 #0b5d57;
 	}
 
 	.btn-compute:hover:not(:disabled) {
-		background-color: #0f766e;
+		background-color: #115e59;
+	}
+
+	.btn-compute:active:not(:disabled) {
+		transform: translateY(2px);
+		box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18);
 	}
 
 	.btn-compute:focus-visible {
@@ -545,17 +553,27 @@
 	}
 
 	.btn-agentic {
-		background-color: #eef2ff;
-		color: #3730a3;
-		border: 1px solid #6366f1;
-		font-size: 0.75rem;
-		font-weight: 600;
-		padding: 0.45rem 0.7rem;
+		border-radius: 4px;
+		background-color: #0f172a;
+		color: #f8fafc;
+		border: 1px solid #334155;
+		font-size: 12.5px;
+		font-weight: 700;
+		letter-spacing: 0.01em;
+		padding: 0.5rem 0.9rem;
+		box-shadow:
+			inset 0 1px 0 rgba(255, 255, 255, 0.06),
+			0 3px 0 #020617;
 	}
 
 	.btn-agentic:hover:not(:disabled) {
-		background-color: #e0e7ff;
-		border-color: #4f46e5;
+		background-color: #1e293b;
+		border-color: #0d9488;
+	}
+
+	.btn-agentic:active:not(:disabled) {
+		transform: translateY(2px);
+		box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
 	}
 
 	.tag.key-guard {
@@ -573,13 +591,18 @@
 		background-color: #dc2626;
 		color: #ffffff;
 		border: 1px solid #b91c1c;
-		font-size: 0.75rem;
+		border-radius: 4px;
+		font-size: 12.5px;
 		font-weight: 600;
-		padding: 0.45rem 0.7rem;
+		padding: 0.32rem 0.6rem;
+		box-shadow:
+			inset 0 1px 0 rgba(255, 255, 255, 0.18),
+			0 2px 0 #7f1d1d;
 	}
 
 	.btn-stop:hover:not(:disabled) {
 		background-color: #b91c1c;
+		border-color: #b91c1c;
 	}
 
 	.btn-soft,
@@ -587,15 +610,20 @@
 		background-color: #ffffff;
 		color: #1e293b;
 		border: 1px solid #cbd5e1;
-		font-size: 11.5px;
-		font-weight: 500;
+		border-radius: 4px;
+		font-size: 12.5px;
+		font-weight: 600;
 		padding: 0.32rem 0.6rem;
+		box-shadow:
+			inset 0 1px 0 #fff,
+			0 2px 0 #e2e8f0;
 	}
 
 	.btn-soft:hover:not(:disabled),
 	.btn-peer:hover:not(:disabled) {
-		background-color: #f1f5f9;
-		border-color: #94a3b8;
+		background-color: #ffffff;
+		border-color: #0f766e;
+		color: #0f766e;
 	}
 
 	.batch-error {

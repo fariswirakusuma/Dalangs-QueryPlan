@@ -46,6 +46,7 @@
 		border-bottom: 2px solid transparent;
 		border-radius: 0;
 		background: transparent;
+		box-shadow: none;
 		padding: 0.5rem 0.85rem;
 		color: #475569;
 		font-size: 12px;
@@ -83,6 +84,28 @@
 	@media (max-width: 768px) {
 		.tabs button {
 			min-height: 44px;
+		}
+	}
+	/* Phones: a three-column segmented bar, each label on its own cell. */
+	@media (max-width: 640px) {
+		.tabs {
+			display: grid;
+			grid-template-columns: repeat(3, minmax(0, 1fr));
+			overflow: visible;
+			white-space: normal;
+		}
+		.tabs button {
+			min-height: 44px;
+			padding: 0.45rem 0.35rem;
+			font-size: 10.5px;
+			letter-spacing: 0.03em;
+			white-space: normal;
+			text-align: center;
+			line-height: 1.25;
+		}
+		.tabs button::after {
+			left: 0.35rem;
+			right: 0.35rem;
 		}
 	}
 </style>

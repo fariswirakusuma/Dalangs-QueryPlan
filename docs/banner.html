@@ -17,7 +17,7 @@
 			.laptop { position: absolute; left: 34px; top: 108px; width: 760px; transform: perspective(1700px) rotateY(-12deg) rotateX(3deg) rotateZ(-1deg); transform-origin: 50% 50%; }
 			.lid { position: relative; width: 740px; margin: 0 auto; padding: 9px; border: 1px solid #1e293b; border-radius: 14px; background: linear-gradient(160deg, #1e293b, #0f172a); box-shadow: 0 34px 70px rgba(15, 23, 42, 0.24), 0 0 0 1px rgba(15, 118, 110, 0.1); }
 			.screen { border-radius: 8px; overflow: hidden; background: #f8fafc; border: 1px solid #334155; }
-			.screen img { display: block; width: 720px; height: auto; }
+			.screen img { display: block; width: 720px; height: 430px; object-fit: cover; object-position: top left; }
 			.cam { position: absolute; top: 3px; left: 50%; width: 5px; height: 5px; margin-left: -2.5px; border-radius: 50%; background: #0f172a; box-shadow: 0 0 0 1px #475569; }
 			.base { width: 800px; height: 15px; margin: -1px auto 0; border-radius: 0 0 12px 12px; background: linear-gradient(#e2e8f0, #cbd5e1 55%, #94a3b8); box-shadow: 0 16px 30px rgba(15, 23, 42, 0.16); }
 			.identity { position: absolute; left: 812px; top: 84px; width: 430px; padding: 22px; border: 1px solid #e2e8f0; border-radius: 16px; background: rgba(255, 255, 255, 0.78); box-shadow: 0 18px 40px rgba(15, 23, 42, 0.08); backdrop-filter: blur(8px); }
@@ -54,7 +54,7 @@
 		<div class="laptop">
 			<div class="lid">
 				<div class="cam"></div>
-				<div class="screen"><img src="screenshots/optimization.png" alt="Query Optimization" /></div>
+				<div class="screen"><img src="screenshots/optimization.png" alt="Query &amp; Batch Workbench" /></div>
 			</div>
 			<div class="base"></div>
 		</div>
@@ -77,10 +77,10 @@
 					<div class="kicker">Agentic Web MVP · Profile 0.3</div>
 				</div>
 			</div>
-			<div class="badge">MVP PROFILE 0.3 · WASM + SSE</div>
+			<div class="badge">SQL EXECUTION PLAN OPTIMIZER</div>
 			<h1>SQL plans, priced<br />in the browser.</h1>
 			<p class="desc">
-				Browser-Native Multi-Agent SQL Query Optimizer with Deterministic Go Wasm Cost Verification.
+				Browser-native multi-agent SQL execution plan optimizer with a deterministic Go Wasm cost model and a Profile 0.3 agent runtime.
 			</p>
 			<div class="chips">
 				<span class="chip"><b>1 ms</b> local plan</span>
