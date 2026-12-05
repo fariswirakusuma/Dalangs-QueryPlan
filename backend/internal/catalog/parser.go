@@ -28,12 +28,27 @@ var (
 	lineComment  = regexp.MustCompile(`(?m)--.*$`)
 	createTable  = regexp.MustCompile(`(?is)^create\s+(?:or\s+replace\s+)?(?:temporary\s+|temp\s+)?table\s+(?:if\s+not\s+exists\s+)?(` + identPattern + `)\s*\(`)
 	createCTAS   = regexp.MustCompile(`(?is)^create\s+(?:or\s+replace\s+)?(?:temporary\s+|temp\s+)?table\s+(?:if\s+not\s+exists\s+)?(` + identPattern + `)\s+as\s+(.+)$`)
+	createView   = regexp.MustCompile(`(?is)^create\s+(?:or\s+replace\s+)?(?:temporary\s+|temp\s+)?(?:materialized\s+)?view\s+(?:if\s+not\s+exists\s+)?(` + identPattern + `)\s*(?:\(([^)]*)\))?\s+as\s+(.+)$`)
 	asAlias      = regexp.MustCompile(`(?is)^(.+)\s+as\s+(` + identPattern + `)\s*$`)
 	castType     = regexp.MustCompile(`(?is)cast\s*\(.+?\s+as\s+([a-z][a-z0-9_ ]*(?:\([0-9, ]+\))?)\s*\)`)
 	createIndex  = regexp.MustCompile(`(?is)^create\s+(unique\s+)?index\s+(?:if\s+not\s+exists\s+)?(` + identPattern + `)\s+on\s+(` + identPattern + `)\s*\(([^)]*)\)`)
 	constraint   = regexp.MustCompile(`(?is)^(primary|unique|constraint|foreign|check|index|key)\b`)
 	primaryKey   = regexp.MustCompile(`(?is)primary\s+key\s*\(([^)]*)\)`)
 )
+
+// knownStatement marks scripts that carry real SQL but no catalog object. Such
+// a script yields an empty catalog instead of ErrNoTable, so the importer can
+// report zero mounted objects and let the caller decide.
+var knownStatement = map[string]bool{
+	"select": true, "with": true, "values": true,
+	"insert": true, "update": true, "delete": true, "merge": true,
+	"replace": true, "upsert": true,
+	"create": true, "drop": true, "alter": true, "truncate": true,
+	"attach": true, "use": true, "comment": true, "grant": true,
+	"revoke": true, "vacuum": true, "analyze": true, "refresh": true,
+	"explain": true, "pragma": true, "set": true, "begin": true,
+	"commit": true, "rollback": true,
+}
 
 // Parse turns a .sql or .csv payload into catalog statistics.
 // The size cap is enforced here, before any allocation proportional to the input.
@@ -70,24 +85,38 @@ func SplitStatements(src string) []string {
 }
 
 func parseSQL(src string) (Catalog, error) {
-	cat := Catalog{}
+	cat := Catalog{Tables: []Table{}}
+	recognized := false
 	for _, stmt := range SplitStatements(src) {
 		if m := createTable.FindStringSubmatchIndex(stmt); m != nil {
+			recognized = true
 			name := lastPart(stmt[m[2]:m[3]])
 			body, ok := parenBody(stmt, m[1]-1)
 			if !ok {
 				return Catalog{}, fmt.Errorf("catalog: unterminated CREATE TABLE %s", name)
 			}
-			cat.Tables = append(cat.Tables, buildTable(name, body))
+			upsertTable(&cat, buildTable(name, body))
 			continue
 		}
 		if m := createCTAS.FindStringSubmatchIndex(stmt); m != nil {
+			recognized = true
 			if t, ok := buildCTAS(lastPart(stmt[m[2]:m[3]]), stmt[m[4]:m[5]]); ok {
-				cat.Tables = append(cat.Tables, t)
+				upsertTable(&cat, t)
 			}
 			continue
 		}
+		if m := createView.FindStringSubmatchIndex(stmt); m != nil {
+			recognized = true
+			name := lastPart(stmt[m[2]:m[3]])
+			columns := ""
+			if m[4] >= 0 {
+				columns = stmt[m[4]:m[5]]
+			}
+			upsertTable(&cat, buildView(name, columns, stmt[m[6]:m[7]]))
+			continue
+		}
 		if m := createIndex.FindStringSubmatch(stmt); m != nil {
+			recognized = true
 			tableName := lastPart(m[3])
 			idx := Index{Name: lastPart(m[2]), Unique: strings.TrimSpace(m[1]) != ""}
 			for _, col := range splitTop(m[4], ',') {
@@ -99,12 +128,54 @@ func parseSQL(src string) (Catalog, error) {
 				continue
 			}
 			attachIndex(&cat, tableName, idx)
+			continue
+		}
+		if knownStatement[firstSQLWord(stmt)] {
+			recognized = true
 		}
 	}
 	if len(cat.Tables) == 0 {
+		if recognized {
+			return cat, nil
+		}
 		return Catalog{}, ErrNoTable
 	}
 	return cat, nil
+}
+
+// buildView infers a virtual table for a CREATE [MATERIALIZED] VIEW. An explicit
+// column list wins; otherwise the SELECT list is reused from CTAS inference.
+func buildView(name, columns, query string) Table {
+	t := Table{Name: name, Rows: DefaultRows, PageSize: 8192}
+	for _, part := range splitTop(columns, ',') {
+		if col := leadingIdent(part); col != "" {
+			t.Columns = append(t.Columns, Column{Name: col, Distinct: DefaultRows / 10})
+		}
+	}
+	if len(t.Columns) == 0 {
+		if inferred, ok := buildCTAS(name, query); ok {
+			t.Columns = inferred.Columns
+		}
+	}
+	return t
+}
+
+func upsertTable(cat *Catalog, t Table) {
+	for i := range cat.Tables {
+		if cat.Tables[i].Name == t.Name {
+			cat.Tables[i] = t
+			return
+		}
+	}
+	cat.Tables = append(cat.Tables, t)
+}
+
+func firstSQLWord(stmt string) string {
+	fields := strings.Fields(stmt)
+	if len(fields) == 0 {
+		return ""
+	}
+	return strings.ToLower(strings.Trim(fields[0], ";"))
 }
 
 func buildTable(name, body string) Table {

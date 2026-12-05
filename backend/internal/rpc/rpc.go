@@ -248,6 +248,14 @@ func dispatch(req Request, timing *dispatchTiming) (any, error) {
 			}
 		}
 		if strings.TrimSpace(p.SQL) != "" {
+			if inner, ok := stripExplainPrefix(p.SQL); ok {
+				p.SQL = inner
+			}
+			if kind, effect, kerr := batch.ClassifyStatement(p.SQL); kerr == nil && kind != "select" {
+				// Non-SELECT statements are simulated, never executed. This keeps
+				// Compute Plan usable for DML/DDL and avoids "expected SELECT".
+				return simulateNonSelect(p.SQL, kind, effect, p.Catalog, p.Dialect), nil
+			}
 			started := time.Now()
 			lowered, compileErr := sqlparse.Compile(p.SQL, p.Catalog)
 			timing.parseLowerMS = float64(time.Since(started).Nanoseconds()) / 1e6

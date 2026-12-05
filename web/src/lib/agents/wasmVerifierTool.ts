@@ -32,6 +32,24 @@ export function detectBottleneck(plan: PlanResult, summary?: PlanSummary): Bottl
 			]
 		};
 	}
+	// Non-SELECT plans (UPDATE/DELETE/INSERT/DDL) carry the module verdict
+	// directly on the result, without a batch summary.
+	if (plan.bottleneck_kind) {
+		const kind = plan.bottleneck_kind.toLowerCase();
+		const dialect = plan.detected_dialect ?? '';
+		const engine = ENGINE[dialect] ?? (dialect ? dialect.toUpperCase() : 'the engine');
+		return {
+			bottleneck: kind,
+			detail: plan.bottleneck_detail ?? '',
+			root_cause: `${engine} classified the ${plan.before.root.op} path on ${plan.spec.table}.`,
+			join_and_filter_analysis: `${engine}${dialect ? ` (${dialect})` : ''}: ${plan.before.root.op} on ${plan.spec.table}${plan.spec.filterColumn ? `, filtered by ${plan.spec.filterColumn}` : ''}.`,
+			anti_patterns: [],
+			steps: [
+				`Read the Wasm plan: ${plan.before.root.op} on ${plan.spec.table}, total cost ${plan.before.total.toFixed(0)}.`,
+				`Module verdict: ${kind}${dialect ? ` (${dialect})` : ''}.`
+			]
+		};
+	}
 	const joins = plan.spec.joins?.length ?? 0;
 	const antiPatterns: string[] = [];
 	if (plan.before.root.op === 'SeqScan') antiPatterns.push('full table scan risk');
@@ -214,6 +232,8 @@ export function composeSummary(
 		recommendations.push('keep the scan; no index beats it at this selectivity.');
 	} else if (kind === 'non_sargable_predicate') {
 		recommendations.push('rewrite the predicate to a sargable range, then index the bare column.');
+	} else if (kind === 'none' && /^(update|delete|insert|merge|ddl)$/i.test(plan.before.root.op)) {
+		recommendations.push('simulated write on the ephemeral catalog; nothing executed.');
 	} else if (kind === 'none') {
 		recommendations.push('no change; the current access path is already cheapest.');
 	} else if (evaluated.length > 0) {

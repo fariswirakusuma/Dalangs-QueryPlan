@@ -149,6 +149,17 @@ test('attaches a database and creates a table from SQL', async ({ page }, testIn
 	await expect(catalog.locator('#tree-new-sql')).toHaveCount(0);
 });
 
+test('plans a manipulation statement without executing it', async ({ page }) => {
+	await ready(page);
+	await page.locator('#sql').fill("UPDATE orders SET status = 'PAID' WHERE customer_id = 42;");
+	await runPlan(page);
+
+	await expect(page.getByRole('alert')).toHaveCount(0);
+	const plan = panel(page, 'Plan cost');
+	await expect(plan).toContainText('Update');
+	await expect(plan).toContainText(/simulated UPDATE/i);
+});
+
 test('plans the selected statement of a multi-statement script and batches all of them', async ({ page }) => {
 	await ready(page);
 

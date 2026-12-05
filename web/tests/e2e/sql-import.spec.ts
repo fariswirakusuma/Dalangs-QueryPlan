@@ -111,3 +111,26 @@ test('imports a CSV as one table', async ({ page }, testInfo) => {
 	await expect(catalog.getByRole('button', { name: /\.public\.tmp_readings/ }).first()).toBeVisible();
 	await expect(catalog.getByRole('status')).toContainText('Imported 1 table');
 });
+
+test('imports views and ignores manipulation statements', async ({ page }, testInfo) => {
+	const path = testInfo.outputPath('tmp_views.sql');
+	writeFileSync(
+		path,
+		`CREATE TABLE base_orders (id INT PRIMARY KEY, status TEXT);
+CREATE VIEW v_orders AS SELECT id, status FROM base_orders;
+CREATE MATERIALIZED VIEW m_orders AS SELECT id, status FROM base_orders;
+UPDATE base_orders SET status = 'PAID' WHERE id = 1;`
+	);
+
+	await ready(page);
+	await importFiles(page, path);
+
+	const catalog = panel(page, 'Catalog');
+	await expect(catalog.getByRole('status')).toContainText('Imported 3 tables');
+	await expect(catalog.getByRole('status')).toContainText('ignored');
+
+	await page.locator('#sql').fill('SELECT id FROM v_orders;');
+	await runPlan(page);
+	await expect(page.getByRole('alert')).toHaveCount(0);
+	await expect(panel(page, 'Plan cost')).toContainText('v_orders');
+});

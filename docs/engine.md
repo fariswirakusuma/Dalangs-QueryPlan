@@ -42,7 +42,7 @@ Response: `{ "id": string, "result": object, "error": string, "meta": object }`
 | --- | --- | --- | --- |
 | `parseCatalog` | `format` (`sql`/`csv`), optional `table`, `content` | A flat `Catalog` of tables | The editor's DDL/CSV import; `catalog.MaxInputBytes` caps the payload at 512 KiB |
 | `compileSql` | `sql`, `catalog` | A numeric `PlanSpec` (no SQL text, no AST) | The editor and `run_cost_model` |
-| `computePlan` | `catalog`, `query` (a `PlanSpec` or SQL string) or `sql`, optional `candidates`, optional `dialect` | Before/after plans, delta, recommended index, DDL export, plan trees, candidates, plus `detected_dialect` / `dialect_confidence` / `dialect_cues` / `bottleneck` / `bottleneck_detail` | The editor and `run_cost_model` |
+| `computePlan` | `catalog`, `query` (a `PlanSpec` or SQL string) or `sql`, optional `candidates`, optional `dialect` | Before/after plans, delta, recommended index, DDL export, plan trees, candidates, plus `detected_dialect` / `dialect_confidence` / `dialect_cues` / `bottleneck` / `bottleneck_detail`; non-SELECT DML/DDL is simulated (cost/op only, never executed) | The editor and `run_cost_model` |
 | `detectDialect` | optional `sql`, `ddl`, `dialect`, `catalog` | `{dialect, confidence, cues}` | A dialect probe; `dialect` is an explicit override and `""`/`auto` detects |
 | `analyzeBatch` | A batch request (see below) | Per-statement results plus top-k summaries | The **Run Stateful Batch (N statements)** control via `web/src/lib/agents/batchClient.ts`; the ABI is published by `web/static/schemas/batch-request.schema.json` |
 
