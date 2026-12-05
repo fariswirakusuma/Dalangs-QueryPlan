@@ -81,14 +81,20 @@
 				? `DETECTED: ${dialectLabel(dialect.dialect).toUpperCase()}`
 				: `AUTO · ${dialectLabel(presetDialect).toUpperCase()} CATALOG`
 	);
-	// Confidence is a compact percentage; the cues live in the tooltip only.
+	// A pill with no cue behind it says so in the tooltip instead of printing a
+	// meaningless 0%. Cues live in the tooltip only.
+	const cues = $derived(dialectOverride === 'auto' ? (dialect?.cues ?? []) : []);
 	const confidence = $derived(
-		dialectOverride === 'auto' && dialect ? Math.round(dialect.confidence * 100) : null
+		dialectOverride === 'auto' && dialect && dialect.confidence > 0
+			? Math.round(dialect.confidence * 100)
+			: null
 	);
 	const cueTitle = $derived(
-		dialectOverride === 'auto' && dialect?.cues?.length
-			? `${confidence}% · ${dialect.cues.slice(0, 2).join(' · ')}`
-			: 'No dialect cue yet'
+		dialectOverride !== 'auto'
+			? 'Dialect chosen manually; the detector is bypassed'
+			: cues.length
+				? `${confidence !== null ? `${confidence}% · ` : ''}${cues.slice(0, 2).join(' · ')}`
+				: 'No dialect cue; catalog default'
 	);
 	// A compact one-line preview so every statement is distinguishable.
 	const statementLabel = (sql: string): string => {

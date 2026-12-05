@@ -1,6 +1,6 @@
 <script lang="ts">
-	// Overview tab: the guided launchpad, then the raw contract/runtime state,
-	// then the preset quick launch.
+	// Overview tab: the workbench snapshot and launchpad, then the raw
+	// contract/runtime state, then the preset quick launch.
 	import type { PlaygroundSession } from '#lib/agents/session.svelte';
 	import Launchpad from './Launchpad.svelte';
 	import QuickLaunch from './QuickLaunch.svelte';
@@ -21,7 +21,7 @@
 	} = $props();
 </script>
 
-<Launchpad {onOpenWorkbench} {onRunDemo} />
+<Launchpad {session} {onOpenWorkbench} {onRunDemo} />
 <RuntimeCards {session} {onOpenTelemetry} />
 <div class="quick-launch">
 	<QuickLaunch presets={session.presets} {onLaunchPreset} />

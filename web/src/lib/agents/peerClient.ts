@@ -252,8 +252,6 @@ export class PeerClient {
 		input: { query: string; planSummary: string; catalogStats?: unknown },
 		allowedFields: readonly string[] | null
 	): Promise<PeerResult> {
-		const source = 'peer_local_runtime';
-
 		let manifestUrl = ref.manifestUrl;
 		let requested = ref.networkName;
 		const manifestFetch = await this.#fetchWithConsent(manifestUrl);

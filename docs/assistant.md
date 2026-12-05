@@ -5,8 +5,10 @@ The **SQL Assistant** is a collapsible panel in the right column of the
 questions about SQL, execution plans, indexes, the active catalog, and database
 engineering, grounded in the catalog already loaded into the session.
 
-It is a **UI capability**, not a fourth agent. It reuses the active inference
-slot — the default router or the visitor's BYOK endpoint — and
+It is a **UI capability**, not a fourth agent. It has its own `sql_assistant`
+inference slot: the default router or a BYOK endpoint, configured independently
+in the **Inference** dialog like the three agent slots. When that slot is left on
+inherit, the assistant uses the default slot and then `query_orchestrator`.
 `web/static/agent-manifest.json` and `web/static/dalangs_network.json` stay
 unchanged. The published delegation graph remains the three-agent network
 (`query_orchestrator` → `plan_detector` / `index_projector`); the assistant is
@@ -31,11 +33,12 @@ delegated to.
 3. The last **six** messages of the thread (`ASSISTANT_HISTORY_LIMIT`), then the
    new question. The visible thread is trimmed back to six after every turn.
 
-The endpoint and model are the ones already configured for inference:
-`inference.config()` (the active default slot) or, when no default is set, the
-`query_orchestrator` slot from Settings. A run with no configured slot stops
-before any request and shows *Configure inference or BYOK in Settings to use
-the SQL Assistant.*
+The endpoint and model come from `#assistantConfig()`:
+`agentConfig()['sql_assistant']` first, then `inference.config()` (the default
+slot), then `agentConfig()['query_orchestrator']`. Each slot is set in the
+**Inference** dialog and can be router or BYOK. A run with no configured slot
+stops before any request and shows *Configure inference or BYOK in Settings to
+use the SQL Assistant.*
 
 ## Keys and telemetry
 
@@ -60,8 +63,8 @@ statements still pass through the normal effect classification and guards.
 
 - **No separate model preflight.** The assistant calls `streamChat()` directly
   and skips `preflightModel()`, so its endpoint/model is not checked against
-  `inference.model_policy` or the context window before the request. Settings
-  and `validateInferenceEndpoint()` still apply.
+  `inference.model_policy` or the context window before the request. The
+  Inference dialog and `validateInferenceEndpoint()` still apply.
 - **Router turns inherit the 700-token cap** (`ROUTER_MAX_TOKENS`, clamped again
   by the proxy). BYOK calls send no `max_tokens` and use the provider's default.
 - **Both are bounded by the 115 s turn limit** (`MAX_TURN_MS`), with the panel's
@@ -80,7 +83,7 @@ statements still pass through the normal effect classification and guards.
 | `web/src/lib/assistant/assistant.test.ts` | Prompt scope, catalog cap/truncation, block extraction, history trim |
 | `web/tests/e2e/assistant.spec.ts` | Mocked BYOK turn: catalog-grounded SQL, key absent from the request body, load into editor |
 
-To reproduce: open **Inference**, select the default router or a BYOK endpoint
-and save; expand **SQL Assistant**; ask a question about the active catalog;
-then click **Load into SQL Editor** on a returned block and inspect the SQL
-before running anything.
+To reproduce: open **Inference**, set the **SQL Assistant** slot to the default
+router or a BYOK endpoint and save; expand **SQL Assistant**; ask a question
+about the active catalog; then click **Load into SQL Editor** on a returned
+block and inspect the SQL before running anything.

@@ -342,6 +342,21 @@ export class PlaygroundSession {
 		return this.result?.trace.find((step) => step.model)?.model ?? '';
 	}
 
+	/**
+	 * The SQL Assistant's inference: its own slot first, then the default, then
+	 * the front agent. The assistant is a UI capability, not a network agent.
+	 */
+	#assistantConfig(): InferenceConfig | null {
+		const slots = this.inference.agentConfig();
+		return slots['sql_assistant'] ?? this.inference.config() ?? slots['query_orchestrator'] ?? null;
+	}
+
+	/** Which AI the assistant chat runs on, for the panel summary. */
+	get assistantModel(): string {
+		const slot = this.#assistantConfig();
+		return slot ? `${slot.mode === 'byok' ? 'BYOK' : 'router'} · ${slot.model || 'default'}` : 'default';
+	}
+
 	/** One lifecycle transition; copied so Svelte sees a new record. */
 	#stage(name: string, state: StageState): void {
 		this.stages = { ...this.stages, [name]: state };
@@ -1143,8 +1158,7 @@ export class PlaygroundSession {
 	async askAssistant(text: string): Promise<void> {
 		const question = text.trim();
 		if (!question || this.assistantBusy) return;
-		const config =
-			this.inference.config() ?? this.inference.agentConfig()['query_orchestrator'] ?? null;
+		const config = this.#assistantConfig();
 		if (!config) {
 			this.assistantError = 'Configure inference or BYOK in Settings to use the SQL Assistant.';
 			return;

@@ -9,11 +9,14 @@
 	let {
 		node,
 		label,
-		tone
+		tone,
+		optimal = false
 	}: {
 		node: PlanNode;
 		label: string;
 		tone: 'baseline' | 'projected';
+		/** The engine retained the scan because no index beats it. */
+		optimal?: boolean;
 	} = $props();
 
 	const nodeMeta = (n: PlanNode) => {
@@ -92,10 +95,13 @@
 		const value = Math.min(100, (cost / totalCost) * 100);
 		return `${value < 0.1 ? value.toFixed(2) : value.toFixed(1)}%`;
 	};
-	// A full scan with no index is the dominant bottleneck; IndexScan is the
-	// optimised operator. Only these two get colour.
-	const dominant = (n: PlanNode) => n.isBottleneck === true || (n.op === 'SeqScan' && !(n.indexName ?? n.index));
+	// A full scan is only a bottleneck when an index would win. On the optimal
+	// columnar/no-change path the scan stays neutral instead of pulsing red.
+	const dominant = (n: PlanNode) =>
+		!optimal && (n.isBottleneck === true || (n.op === 'SeqScan' && !(n.indexName ?? n.index)));
 	const optimized = (n: PlanNode) => n.op === 'IndexScan' || n.op === 'IndexOnlyScan';
+	const optimalScan = (n: PlanNode) =>
+		optimal && n.op === 'SeqScan' && !(n.indexName ?? n.index);
 </script>
 
 <div class="plan-tree-card" class:single={!node.children?.length}>
@@ -106,7 +112,7 @@
 	<svg
 		class="plan-svg"
 		viewBox={`0 0 ${width} ${height}`}
-		width="100%"
+		width={width}
 		height={height}
 		role="img"
 		aria-label={`${label} execution plan tree`}
@@ -126,8 +132,9 @@
 					class:projected={tone === 'projected'}
 					class:bottleneck={dominant(n.node)}
 					class:optimized={optimized(n.node)}
+					class:optimal-scan={optimalScan(n.node)}
 				/>
-				{#if dominant(n.node) || optimized(n.node)}
+				{#if dominant(n.node) || optimized(n.node) || optimalScan(n.node)}
 					<rect
 						width="4"
 						height={n.h}
@@ -135,6 +142,7 @@
 						class="node-accent"
 						class:bottleneck={dominant(n.node)}
 						class:optimized={optimized(n.node)}
+						class:optimal-scan={optimalScan(n.node)}
 					/>
 				{/if}
 				<g class="pct">
@@ -189,6 +197,7 @@
 		display: block;
 		max-width: 100%;
 		height: auto;
+		margin-inline: auto;
 	}
 	.edge {
 		stroke: #0f766e;
@@ -224,12 +233,19 @@
 		fill: #ecfdf5;
 		stroke: #10b981;
 	}
+	.node-box.optimal-scan {
+		fill: #f0fdfa;
+		stroke: #0d9488;
+	}
 	/* Only the two operands that carry meaning get a left accent. */
 	.node-accent.bottleneck {
 		fill: #f43f5e;
 	}
 	.node-accent.optimized {
 		fill: #10b981;
+	}
+	.node-accent.optimal-scan {
+		fill: #0d9488;
 	}
 	.pct-chip {
 		fill: #f8fafc;

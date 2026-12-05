@@ -3,6 +3,7 @@
 	// table. The shrink is the message, so the bars are relative to the more
 	// expensive plan.
 	import type { PlanResult, PlanSummary } from '#lib/types/plan';
+	import { bottleneckLabel, bottleneckTone } from '#lib/format';
 
 	let {
 		plan,
@@ -31,16 +32,8 @@
 	// A rejected candidate changes nothing; showing identical before/after
 	// columns and a "0.0% cheaper" badge reads like a failed run.
 	const changed = $derived(plan.deltaPercent > 0.005);
-	const BOTTLENECK_LABELS: Record<string, string> = {
-		missing_index: 'MISSING INDEX',
-		full_scan_optimal: 'FULL SCAN OPTIMAL',
-		write_amplification_reject: 'WRITE AMPLIFICATION',
-		non_sargable_predicate: 'NON-SARGABLE FILTER',
-		none: 'NONE'
-	};
-	const bottleneckLabel = $derived(
-		BOTTLENECK_LABELS[bottleneck] ?? (bottleneck ? bottleneck.toUpperCase() : '—')
-	);
+	const bottleneckText = $derived(bottleneckLabel(bottleneck));
+	const bottleneckKind = $derived(bottleneckTone(bottleneck));
 
 	// One disclosure holds what the two raw dumps used to show: the module's
 	// PlanSummary payload, the detected dialect and the lowered spec.
@@ -89,7 +82,7 @@
 	{/if}
 	<div class="metric">
 		<dt>Bottleneck</dt>
-		<dd class="bottleneck">{bottleneckLabel}</dd>
+		<dd class="bottleneck {bottleneckKind}">{bottleneckText}</dd>
 	</div>
 	<div class="metric">
 		<dt>Summary Bytes</dt>
@@ -246,12 +239,21 @@
 		color: #047857;
 	}
 	.metric dd.bottleneck {
-		color: #BE123C;
 		font-family: var(--mono);
 		font-size: 10.5px;
 		font-weight: 600;
 		letter-spacing: 0.02em;
 		white-space: nowrap;
+		color: #475569;
+	}
+	.metric dd.bottleneck.bad {
+		color: #be123c;
+	}
+	.metric dd.bottleneck.warn {
+		color: #b45309;
+	}
+	.metric dd.bottleneck.ok {
+		color: #0f766e;
 	}
 	.raw {
 		margin: 0 0 0.85rem;
