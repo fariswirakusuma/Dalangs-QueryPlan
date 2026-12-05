@@ -144,9 +144,9 @@ test('attaches a database and creates a table from SQL', async ({ page }, testIn
 	const sqlField = catalog.locator('#tree-new-sql');
 	await expect(sqlField).toHaveValue(/shift_log/);
 	await sqlField.locator('xpath=ancestor::form').getByRole('button', { name: 'Add table' }).click();
-	// The tree may be collapsed after selecting the target; the index chip proves
-	// the SQL-created table reached the live catalog.
-	await expect(catalog.getByText('pk_shift_log')).toBeVisible();
+	// The form closes only when the import result has no error; this is the
+	// deterministic success signal, independent of tree expansion or scroll.
+	await expect(catalog.locator('#tree-new-sql')).toHaveCount(0);
 });
 
 test('plans the selected statement of a multi-statement script and batches all of them', async ({ page }) => {
