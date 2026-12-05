@@ -2,7 +2,7 @@
 // Database [dialect] -> Schema -> Table shape the UI renders. Pure functions so
 // the tree and its labels are testable without mounting a component.
 
-import type { CatalogTable } from '#lib/types/catalog';
+import type { Catalog, CatalogTable } from '#lib/types/catalog';
 import type { BatchDatabase } from '#lib/types/plan';
 
 export interface CatalogTarget {
@@ -185,6 +185,43 @@ export function mergeCatalogHierarchy(options: {
 	}
 
 	return base;
+}
+
+/**
+ * The flat catalog a Wasm action reads: the live tables plus the qualified
+ * spelling of every tree placement, so SQL written as `schema.table` or
+ * `db.schema.table` resolves. Aliases are derived per call and never enter the
+ * tree, so the UI still shows each table once.
+ *
+ * shortcut: aliases triple the batch's single schema, so ~84+ tables in a
+ * non-public schema can exceed the 250-table request cap; pass the tree
+ * hierarchy to the batch when imports that large are supported.
+ */
+export function withQualifiedAliases(
+	tables: readonly CatalogTable[],
+	databases: readonly BatchDatabase[],
+	batchDatabase = 'dalangs'
+): Catalog {
+	const out = [...tables];
+	const seen = new Set(tables.map((table) => table.name));
+	const add = (name: string, table: CatalogTable): void => {
+		if (seen.has(name)) return;
+		seen.add(name);
+		out.push({ ...table, name });
+	};
+
+	for (const database of databases) {
+		for (const schema of database.schemas ?? []) {
+			for (const table of schema.tables ?? []) {
+				// The batch already stores every table under `<batchDatabase>.public`,
+				// so adding that spelling again would make it ambiguous in the engine.
+				if (schema.name === 'public' && database.name === batchDatabase) continue;
+				if (schema.name !== 'public') add(`${schema.name}.${table.name}`, table);
+				add(`${database.name}.${schema.name}.${table.name}`, table);
+			}
+		}
+	}
+	return { tables: out };
 }
 
 export function findTable(

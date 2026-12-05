@@ -127,3 +127,18 @@ func TestMySQLBookmarkLookupCostsMoreThanPostgresHeapFetch(t *testing.T) {
 		t.Fatalf("InnoDB double lookup should cost more: mysql=%.2f pg=%.2f", mysql.Cost, pg.Cost)
 	}
 }
+
+func TestTSQLIndexDDLIsNonclustered(t *testing.T) {
+	tbl := shopTable()
+	idx := catalog.Index{Name: "ix_orders_customer_id_cover", Columns: []string{"customer_id"}, Include: []string{"status"}}
+	ddl := IndexDDLFor(tbl, idx, DialectTSQL)
+	if !strings.HasPrefix(ddl, "CREATE NONCLUSTERED INDEX") {
+		t.Fatalf("tsql DDL must be NONCLUSTERED: %q", ddl)
+	}
+	if !strings.Contains(ddl, "INCLUDE (status)") {
+		t.Fatalf("tsql covering DDL lost INCLUDE: %q", ddl)
+	}
+	if got := IndexDDLFor(tbl, idx, DialectPostgres); !strings.HasPrefix(got, "CREATE INDEX") {
+		t.Fatalf("postgres keeps CREATE INDEX: %q", got)
+	}
+}

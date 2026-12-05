@@ -6,7 +6,8 @@ import {
 	findTable,
 	flattenTree,
 	mergeCatalogHierarchy,
-	qualified
+	qualified,
+	withQualifiedAliases
 } from './tree';
 
 function table(name: string, rows = 1000): CatalogTable {
@@ -82,6 +83,59 @@ describe('buildCatalogTree', () => {
 		expect(findTable(tree, 'shop.public.orders')?.table.rows).toBe(1000);
 		expect(findTable(tree, 'shop.public.missing')).toBeUndefined();
 		expect(findTable(tree, null)).toBeUndefined();
+	});
+});
+
+describe('withQualifiedAliases', () => {
+	it('adds schema and database spellings that share the live table stats', () => {
+		const fct = {
+			...table('fct_order_items', 500),
+			indexes: [{ name: 'idx_fct_date', columns: ['date_key'] }]
+		};
+		const catalog = withQualifiedAliases(
+			[fct],
+			[{ name: 'custom', dialect: 'duckdb', schemas: [{ name: 'mart', tables: [fct] }] }],
+			'custom'
+		);
+
+		expect(catalog.tables.map((entry) => entry.name)).toEqual([
+			'fct_order_items',
+			'mart.fct_order_items',
+			'custom.mart.fct_order_items'
+		]);
+		expect(catalog.tables[1]).toMatchObject({
+			rows: 500,
+			columns: fct.columns,
+			indexes: fct.indexes
+		});
+	});
+
+	it('keeps an existing entry once and skips the batch-synthetic public spelling', () => {
+		const orders = table('orders');
+		const customers = table('customers');
+		const existing = table('mart.orders', 42);
+		const catalog = withQualifiedAliases(
+			[orders, customers, existing],
+			[
+				{
+					name: 'custom',
+					dialect: 'duckdb',
+					schemas: [
+						{ name: 'mart', tables: [orders] },
+						{ name: 'public', tables: [customers] }
+					]
+				}
+			],
+			'custom'
+		);
+		const names = catalog.tables.map((entry) => entry.name);
+
+		expect(names.filter((name) => name === 'mart.orders')).toHaveLength(1);
+		// The batch already places every table under `custom.public`, so neither
+		// public spelling may be duplicated.
+		expect(names).not.toContain('public.customers');
+		expect(names).not.toContain('custom.public.customers');
+		expect(names).toContain('custom.mart.orders');
 	});
 });
 

@@ -19,6 +19,20 @@ type SelectStmt struct {
 	Windows    []WindowExpr
 	Consts     []SelectConst
 	Scalars    []SelectScalar
+	// Exprs are SELECT-list items that are neither a column, aggregate, constant
+	// nor scalar subquery (arithmetic, CASE, CAST, COALESCE, EXTRACT). The block
+	// is not projectable when they exist.
+	Exprs []ExprProjection
+
+	// Clauses after HAVING. Cost records them as features and ignores them.
+	DistinctOn []ColumnRef
+	GroupByAll bool
+	OrderBy    []ColumnRef
+	OrderByAll bool
+	Qualify    Expr
+	Top        int // T-SQL SELECT TOP n
+	Limit      int // 0 when absent
+	Offset     int
 
 	// Query-level structure. Only ParseQuery sets them.
 	CTEs      []CTE
@@ -80,12 +94,21 @@ type ColumnRef struct {
 
 // FuncCall is an aggregate in the SELECT list (`count(*)`, `sum(total)`).
 type FuncCall struct {
-	Name   string
-	Column ColumnRef
-	HasArg bool
-	Star   bool
-	Alias  string
-	Pos    Position
+	Name     string
+	Column   ColumnRef
+	HasArg   bool
+	Star     bool
+	Distinct bool // COUNT(DISTINCT col)
+	Alias    string
+	Pos      Position
+}
+
+// ExprProjection is one arithmetic/CASE/CAST/COALESCE projection: the alias and
+// the columns it references, nothing else. The block is non-projectable.
+type ExprProjection struct {
+	Alias   string
+	Columns []ColumnRef
+	Pos     Position
 }
 
 // WindowExpr is a window function in the SELECT list. The frame clause is
@@ -179,6 +202,22 @@ type ArithExpr struct {
 	Pos     Position
 }
 
+// BetweenExpr is `column BETWEEN low AND high` (or NOT BETWEEN).
+type BetweenExpr struct {
+	Column  ColumnRef
+	Low     Literal
+	High    Literal
+	Negated bool
+	Pos     Position
+}
+
+// IsNullExpr is `column IS [NOT] NULL`.
+type IsNullExpr struct {
+	Column  ColumnRef
+	Negated bool
+	Pos     Position
+}
+
 func (*AndExpr) isExpr()         {}
 func (*OrExpr) isExpr()          {}
 func (*CompareExpr) isExpr()     {}
@@ -187,3 +226,5 @@ func (*InExpr) isExpr()          {}
 func (*ExistsExpr) isExpr()      {}
 func (*FuncCompareExpr) isExpr() {}
 func (*ArithExpr) isExpr()       {}
+func (*BetweenExpr) isExpr()     {}
+func (*IsNullExpr) isExpr()      {}

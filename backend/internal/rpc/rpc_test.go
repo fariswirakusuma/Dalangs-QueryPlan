@@ -524,3 +524,38 @@ func TestComputePlanAcceptsAggregateThroughTheDagPlanner(t *testing.T) {
 		t.Fatalf("DuckDB must not emit index candidates: %+v", out.Candidates)
 	}
 }
+
+func TestComputePlanAcceptsAnalyticalOrderByLimit(t *testing.T) {
+	resp := call(t, map[string]any{
+		"id":     "agg-2",
+		"method": MethodComputePlan,
+		"params": map[string]any{
+			"catalog": shopCatalog(),
+			"sql":     "SELECT customer_id, COUNT(DISTINCT id) AS orders FROM orders GROUP BY customer_id ORDER BY orders DESC LIMIT 5",
+			"dialect": "auto",
+		},
+	})
+	if resp.Error != "" {
+		t.Fatalf("analytical computePlan failed: %s", resp.Error)
+	}
+	b, _ := json.Marshal(resp.Result)
+	var out struct {
+		Before struct {
+			Total float64 `json:"total"`
+			Root  struct {
+				Op string `json:"op"`
+			} `json:"root"`
+		} `json:"before"`
+		Features []string `json:"features"`
+	}
+	if err := json.Unmarshal(b, &out); err != nil {
+		t.Fatalf("result: %v", err)
+	}
+	if out.Before.Total <= 0 || !strings.Contains(out.Before.Root.Op, "Aggregate") {
+		t.Fatalf("aggregate plan missing: %+v", out.Before)
+	}
+	joined := strings.Join(out.Features, ",")
+	if !strings.Contains(joined, "limit") || !strings.Contains(joined, "order_by") {
+		t.Fatalf("order/limit features missing: %v", out.Features)
+	}
+}

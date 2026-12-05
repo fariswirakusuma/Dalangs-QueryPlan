@@ -176,3 +176,94 @@ func hasFeature(features []string, want string) bool {
 	}
 	return false
 }
+
+// analyticalCatalog is the mart star schema from the reproduced failure.
+func analyticalCatalog() catalog.Catalog {
+	return catalog.Catalog{Tables: []catalog.Table{
+		{Name: "mart.fct_order_items", Rows: 5_000_000, PageSize: 8192, Columns: []catalog.Column{
+			{Name: "order_id", Distinct: 400_000, Type: "bigint"},
+			{Name: "date_key", Distinct: 4_000, Type: "date"},
+			{Name: "customer_id", Distinct: 200_000, Type: "bigint"},
+			{Name: "product_id", Distinct: 50_000, Type: "bigint"},
+			{Name: "quantity", Distinct: 100, Type: "integer"},
+		}},
+		{Name: "mart.dim_date", Rows: 4_000, PageSize: 8192, Columns: []catalog.Column{
+			{Name: "date_key", Distinct: 4_000, Indexed: true, Type: "date"},
+			{Name: "year", Distinct: 20, Type: "integer"},
+		}},
+		{Name: "mart.dim_customer", Rows: 200_000, PageSize: 8192, Columns: []catalog.Column{
+			{Name: "customer_id", Distinct: 200_000, Indexed: true, Type: "bigint"},
+			{Name: "region", Distinct: 40, Type: "varchar"},
+		}},
+		{Name: "mart.dim_product", Rows: 50_000, PageSize: 8192, Columns: []catalog.Column{
+			{Name: "product_id", Distinct: 50_000, Indexed: true, Type: "bigint"},
+			{Name: "unit_price", Distinct: 30_000, Type: "numeric"},
+		}},
+	}}
+}
+
+func TestAnalyzeAnalyticalStarSchema(t *testing.T) {
+	res, err := Analyze(`SELECT d.year, c.region,
+		COUNT(DISTINCT f.order_id) AS total_orders,
+		SUM(f.quantity * p.unit_price) AS gross_amount
+	FROM mart.fct_order_items f
+	JOIN mart.dim_date d ON f.date_key = d.date_key
+	JOIN mart.dim_customer c ON f.customer_id = c.customer_id
+	JOIN mart.dim_product p ON f.product_id = p.product_id
+	WHERE d.year = 2026
+	GROUP BY d.year, c.region
+	ORDER BY gross_amount DESC`, analyticalCatalog(), DefaultOptions())
+	if err != nil {
+		t.Fatalf("analytical query must analyze: %v", err)
+	}
+	if res.Total <= 0 || res.Rows <= 0 {
+		t.Fatalf("analytical plan has no cost/rows: %+v", res)
+	}
+	if res.Projectable {
+		t.Fatal("aggregate/expression block must not be projectable")
+	}
+	if len(res.Tables) != 4 || !hasFeature(res.Features, "order_by") || !featureHasPrefix(res.Features, "group_by:") {
+		t.Fatalf("features/tables missing: %v %v", res.Features, res.Tables)
+	}
+}
+
+func TestAnalyzeQuerySurfaceDoesNotError(t *testing.T) {
+	cat := catalog.Catalog{Tables: []catalog.Table{{
+		Name: "orders", Rows: 1_000_000, PageSize: 8192,
+		Columns: []catalog.Column{
+			{Name: "id", Distinct: 1_000_000, Indexed: true, Type: "integer"},
+			{Name: "customer_id", Distinct: 250_000, Type: "integer"},
+			{Name: "status", Distinct: 5, Type: "text"},
+			{Name: "deleted_at", Distinct: 100, Type: "timestamp"},
+			{Name: "qty", Distinct: 100, Type: "integer"},
+			{Name: "unit_price", Distinct: 900_000, Type: "numeric"},
+		},
+	}}}
+	cases := []struct {
+		name string
+		sql  string
+		want string
+	}{
+		{"count distinct", "SELECT customer_id, COUNT(DISTINCT id) AS n FROM orders GROUP BY customer_id", "group_by"},
+		{"sum arithmetic", "SELECT SUM(qty * unit_price) AS gross FROM orders", "group_by"},
+		{"case projection", "SELECT CASE WHEN status = 'paid' THEN 1 ELSE 0 END AS paid FROM orders", "expr_projection"},
+		{"order and limit", "SELECT id FROM orders ORDER BY id DESC LIMIT 10", "limit"},
+		{"group by all", "SELECT customer_id, COUNT(*) AS n FROM orders GROUP BY ALL", "group_by_all"},
+		{"qualify", "SELECT id, COUNT(*) AS n FROM orders GROUP BY id QUALIFY COUNT(*) > 1", "qualify"},
+		{"range null ilike", "SELECT id FROM orders WHERE id BETWEEN 1 AND 9 AND deleted_at IS NULL AND status ILIKE 'pa%'", ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			res, err := Analyze(tc.sql, cat, DefaultOptions())
+			if err != nil {
+				t.Fatalf("analyze: %v", err)
+			}
+			if res.Total <= 0 {
+				t.Fatalf("plan has no cost: %+v", res)
+			}
+			if tc.want != "" && !featureHasPrefix(res.Features, tc.want) {
+				t.Fatalf("%q feature missing: %v", tc.want, res.Features)
+			}
+		})
+	}
+}

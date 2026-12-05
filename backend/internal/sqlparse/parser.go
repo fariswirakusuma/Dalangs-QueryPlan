@@ -2,6 +2,7 @@ package sqlparse
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 )
 
@@ -209,9 +210,24 @@ func (p *parser) parseSelectBlock() (*SelectStmt, error) {
 	p.next()
 
 	stmt := &SelectStmt{}
+	if p.peek().IsKeyword("top") {
+		top, err := p.parseTop()
+		if err != nil {
+			return nil, err
+		}
+		stmt.Top = top
+	}
 	if p.peek().IsKeyword("distinct") {
 		stmt.Distinct = true
 		p.next()
+		if p.peek().IsKeyword("on") {
+			p.next()
+			refs, err := p.parseDistinctOn()
+			if err != nil {
+				return nil, err
+			}
+			stmt.DistinctOn = refs
+		}
 	}
 
 	if p.peek().Kind == KindStar {
@@ -267,16 +283,21 @@ func (p *parser) parseSelectBlock() (*SelectStmt, error) {
 			return nil, p.errorf(tok, "expected BY after GROUP, found %s", tok.describe())
 		}
 		p.next()
-		for {
-			ref, err := p.parseColumnRef()
-			if err != nil {
-				return nil, err
-			}
-			stmt.GroupBy = append(stmt.GroupBy, ref)
-			if p.peek().Kind != KindComma {
-				break
-			}
+		if p.peek().IsKeyword("all") {
+			stmt.GroupByAll = true
 			p.next()
+		} else {
+			for {
+				ref, err := p.parseColumnRef()
+				if err != nil {
+					return nil, err
+				}
+				stmt.GroupBy = append(stmt.GroupBy, ref)
+				if p.peek().Kind != KindComma {
+					break
+				}
+				p.next()
+			}
 		}
 	}
 
@@ -288,7 +309,153 @@ func (p *parser) parseSelectBlock() (*SelectStmt, error) {
 		}
 		stmt.Having = having
 	}
+
+	if err := p.parseTailClauses(stmt); err != nil {
+		return nil, err
+	}
 	return stmt, nil
+}
+
+// parseTailClauses consumes the clauses after HAVING. The cost model records
+// them as features; ordering and row limits do not change the estimate.
+func (p *parser) parseTailClauses(stmt *SelectStmt) error {
+	for {
+		switch {
+		case p.peek().IsKeyword("qualify"):
+			p.next()
+			expr, err := p.parseExpr()
+			if err != nil {
+				return err
+			}
+			stmt.Qualify = expr
+		case p.peek().IsKeyword("order"):
+			p.next()
+			if tok := p.peek(); !tok.IsKeyword("by") {
+				return p.errorf(tok, "expected BY after ORDER, found %s", tok.describe())
+			}
+			p.next()
+			if p.peek().IsKeyword("all") {
+				stmt.OrderByAll = true
+				p.next()
+				continue
+			}
+			for {
+				ref, err := p.parseColumnRef()
+				if err != nil {
+					return err
+				}
+				stmt.OrderBy = append(stmt.OrderBy, ref)
+				if p.peek().IsKeyword("asc") || p.peek().IsKeyword("desc") {
+					p.next()
+				}
+				if p.peek().IsKeyword("nulls") {
+					p.next()
+					if p.peek().IsKeyword("first") || p.peek().IsKeyword("last") {
+						p.next()
+					}
+				}
+				if p.peek().Kind != KindComma {
+					break
+				}
+				p.next()
+			}
+		case p.peek().IsKeyword("limit"):
+			p.next()
+			n, err := p.parseRowCount()
+			if err != nil {
+				return err
+			}
+			stmt.Limit = n
+		case p.peek().IsKeyword("offset"):
+			p.next()
+			n, err := p.parseRowCount()
+			if err != nil {
+				return err
+			}
+			stmt.Offset = n
+			if p.peek().IsKeyword("row") || p.peek().IsKeyword("rows") {
+				p.next()
+			}
+		case p.peek().IsKeyword("fetch"):
+			p.next()
+			if p.peek().IsKeyword("first") || p.peek().IsKeyword("next") {
+				p.next()
+			}
+			n, err := p.parseRowCount()
+			if err != nil {
+				return err
+			}
+			if p.peek().IsKeyword("row") || p.peek().IsKeyword("rows") {
+				p.next()
+			}
+			if p.peek().IsKeyword("only") {
+				p.next()
+			}
+			stmt.Limit = n
+		default:
+			return nil
+		}
+	}
+}
+
+func (p *parser) parseTop() (int, error) {
+	p.next() // TOP
+	parens := false
+	if p.peek().Kind == KindLParen {
+		parens = true
+		p.next()
+	}
+	n, err := p.parseRowCount()
+	if err != nil {
+		return 0, err
+	}
+	if parens {
+		if close := p.peek(); close.Kind != KindRParen {
+			return 0, p.errorf(close, "expected ) after TOP, found %s", close.describe())
+		}
+		p.next()
+	}
+	if p.peek().IsKeyword("percent") || p.peek().IsKeyword("with") {
+		return 0, p.errorf(p.peek(), "TOP PERCENT / WITH TIES is not supported")
+	}
+	return n, nil
+}
+
+func (p *parser) parseRowCount() (int, error) {
+	tok := p.peek()
+	if tok.Kind != KindNumber {
+		return 0, p.errorf(tok, "expected a row count, found %s", tok.describe())
+	}
+	p.next()
+	n, err := strconv.Atoi(tok.Text)
+	if err != nil {
+		return 0, p.errorf(tok, "invalid row count %q", tok.Text)
+	}
+	return n, nil
+}
+
+func (p *parser) parseDistinctOn() ([]ColumnRef, error) {
+	if tok := p.peek(); tok.Kind != KindLParen {
+		return nil, p.errorf(tok, "expected ( after DISTINCT ON, found %s", tok.describe())
+	}
+	p.next()
+	var refs []ColumnRef
+	for {
+		ref, err := p.parseColumnRef()
+		if err != nil {
+			return nil, err
+		}
+		refs = append(refs, ref)
+		if p.peek().Kind != KindComma {
+			break
+		}
+		p.next()
+	}
+	if close := p.peek(); close.Kind != KindRParen {
+		return nil, p.errorf(close, "expected ) after DISTINCT ON, found %s", close.describe())
+	}
+	p.next()
+	return refs, nil
 }
 
 func (p *parser) parseSelectItem(stmt *SelectStmt) error {
@@ -315,24 +482,54 @@ func (p *parser) parseSelectItem(stmt *SelectStmt) error {
 		return p.errorf(tok, "expected a column, literal, or function in the SELECT list, found %s", tok.describe())
 	}
 
+	if tok.IsKeyword("case") {
+		return p.parseExprProjection(stmt)
+	}
 	if p.i+1 < len(p.tokens) && p.tokens[p.i+1].Kind == KindLParen {
 		return p.parseSelectFunction(stmt)
 	}
 
+	start := p.i
 	ref, err := p.parseColumnRef()
 	if err != nil {
 		return err
 	}
-	ref.Alias = p.parseOptionalAlias()
-	stmt.Select = append(stmt.Select, ref)
-	return nil
+	next := p.peek()
+	if p.atProjectionBoundary(next) || next.IsKeyword("as") ||
+		(next.Kind == KindIdent && !reserved[strings.ToLower(next.Text)]) {
+		ref.Alias = p.parseOptionalAlias()
+		stmt.Select = append(stmt.Select, ref)
+		return nil
+	}
+	// The item continues past a plain column (arithmetic and friends): rewind
+	// and scan the whole parenthesis-balanced expression.
+	p.i = start
+	return p.parseExprProjection(stmt)
+}
+
+func (p *parser) atProjectionBoundary(tok Token) bool {
+	return tok.Kind == KindComma || tok.Kind == KindEOF || tok.IsKeyword("from")
 }
 
 func (p *parser) parseSelectFunction(stmt *SelectStmt) error {
-	name := p.next() // function name
-	p.next()         // (
+	start := p.i
+	name := p.peek()
+	close := p.matchParen(start + 1)
+	window := close >= 0 && close+1 < len(p.tokens) && p.tokens[close+1].IsKeyword("over")
+	if !isAggregate(name.Text) && !window {
+		// CAST/COALESCE/EXTRACT and other scalar functions: keep the alias and
+		// the referenced columns for output and covering analysis.
+		return p.parseExprProjection(stmt)
+	}
+
+	p.next() // function name
+	p.next() // (
 	fn := FuncCall{Name: name.Text, Pos: name.Pos}
 
+	if p.peek().IsKeyword("distinct") {
+		fn.Distinct = true
+		p.next()
+	}
 	if p.peek().Kind == KindStar {
 		p.next()
 		fn.Star = true
@@ -369,9 +566,134 @@ func (p *parser) parseSelectFunction(stmt *SelectStmt) error {
 		stmt.Aggregates = append(stmt.Aggregates, fn)
 		return nil
 	}
-	// A scalar function in the SELECT list does not change the row estimate.
-	_ = p.parseOptionalAlias()
+	p.i = start
+	return p.parseExprProjection(stmt)
+}
+
+// matchParen returns the index of the ')' matching the '(' at open, or -1.
+func (p *parser) matchParen(open int) int {
+	if open >= len(p.tokens) || p.tokens[open].Kind != KindLParen {
+		return -1
+	}
+	depth := 0
+	for i := open; i < len(p.tokens); i++ {
+		switch p.tokens[i].Kind {
+		case KindLParen:
+			depth++
+		case KindRParen:
+			depth--
+			if depth == 0 {
+				return i
+			}
+		case KindEOF:
+			return -1
+		}
+	}
+	return -1
+}
+
+// parseExprProjection consumes one SELECT item up to the top-level comma or
+// FROM, balanced on parentheses, and records its alias and columns.
+func (p *parser) parseExprProjection(stmt *SelectStmt) error {
+	start, pos := p.i, p.peek().Pos
+	end := len(p.tokens) - 1
+	depth := 0
+	for i := start; i < len(p.tokens); i++ {
+		tok := p.tokens[i]
+		switch {
+		case tok.Kind == KindEOF:
+			end = i
+		case depth == 0 && tok.Kind == KindComma:
+			end = i
+		case depth == 0 && tok.Kind == KindIdent && tok.IsKeyword("from"):
+			end = i
+		case tok.Kind == KindLParen:
+			depth++
+			continue
+		case tok.Kind == KindRParen:
+			if depth == 0 {
+				end = i
+			} else {
+				depth--
+				continue
+			}
+		default:
+			continue
+		}
+		break
+	}
+	item := p.tokens[start:end]
+	if len(item) == 0 {
+		return p.errorf(p.peek(), "empty SELECT expression")
+	}
+	alias, aliasStart := projectionAlias(item)
+	stmt.Exprs = append(stmt.Exprs, ExprProjection{
+		Alias:   alias,
+		Columns: projectionColumns(item[:aliasStart]),
+		Pos:     pos,
+	})
+	p.i = end
 	return nil
+}
+
+// exprKeyword is the identifier set that never names a referenced column inside
+// an expression projection.
+var exprKeyword = map[string]bool{
+	"case": true, "when": true, "then": true, "else": true, "end": true,
+	"as": true, "distinct": true, "all": true, "null": true, "true": true, "false": true,
+	"and": true, "or": true, "not": true, "is": true, "in": true, "like": true, "ilike": true,
+	"between": true, "exists": true, "over": true, "partition": true, "order": true,
+	"by": true, "asc": true, "desc": true, "nulls": true, "first": true, "last": true,
+	"from": true, "cast": true, "extract": true, "for": true, "separator": true,
+	"year": true, "quarter": true, "month": true, "week": true, "day": true,
+	"hour": true, "minute": true, "second": true, "dow": true, "doy": true, "epoch": true,
+}
+
+func projectionAlias(item []Token) (string, int) {
+	n := len(item)
+	if n >= 2 && item[n-2].IsKeyword("as") && item[n-1].Kind == KindIdent {
+		return item[n-1].Text, n - 1
+	}
+	if n >= 2 && item[n-1].Kind == KindIdent && !item[n-1].Quoted && !exprKeyword[strings.ToLower(item[n-1].Text)] {
+		prev := item[n-2]
+		// An implicit alias follows a completed operand: `... END total`,
+		// `COALESCE(a,b) total`, `a + 1 total`, `a + b total`.
+		endsOperand := prev.Kind == KindRParen || prev.Kind == KindNumber || prev.Kind == KindString ||
+			(prev.Kind == KindIdent && (prev.IsKeyword("end") || !exprKeyword[strings.ToLower(prev.Text)]))
+		if endsOperand {
+			return item[n-1].Text, n - 1
+		}
+	}
+	return "", n
+}
+
+func projectionColumns(item []Token) []ColumnRef {
+	var out []ColumnRef
+	seen := map[string]bool{}
+	for i := 0; i < len(item); i++ {
+		tok := item[i]
+		if tok.Kind != KindIdent {
+			continue
+		}
+		if !tok.Quoted && exprKeyword[strings.ToLower(tok.Text)] {
+			continue
+		}
+		if i+1 < len(item) && item[i+1].Kind == KindLParen {
+			continue // function name, not a column
+		}
+		ref := ColumnRef{Name: tok.Text, Pos: tok.Pos}
+		if i+2 < len(item) && item[i+1].Kind == KindDot && item[i+2].Kind == KindIdent {
+			ref = ColumnRef{Table: tok.Text, Name: item[i+2].Text, Pos: item[i+2].Pos}
+			i += 2
+		}
+		key := ref.Table + "." + ref.Name
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, ref)
+	}
+	return out
 }
 
 // skipArgs consumes function arguments after the first one. It balances
@@ -851,21 +1173,63 @@ func (p *parser) parsePredicate() (Expr, error) {
 
 	tok = p.peek()
 	switch {
-	case tok.IsKeyword("like"):
+	case tok.IsKeyword("like"), tok.IsKeyword("ilike"):
 		p.next()
 		return p.parseLike(column, false)
+	case tok.IsKeyword("between"):
+		p.next()
+		low, err := p.parseLiteral()
+		if err != nil {
+			return nil, err
+		}
+		if next := p.peek(); !next.IsKeyword("and") {
+			return nil, p.errorf(next, "expected AND in BETWEEN, found %s", next.describe())
+		}
+		p.next()
+		high, err := p.parseLiteral()
+		if err != nil {
+			return nil, err
+		}
+		return &BetweenExpr{Column: column, Low: low, High: high, Pos: tok.Pos}, nil
+	case tok.IsKeyword("is"):
+		p.next()
+		negated := false
+		if p.peek().IsKeyword("not") {
+			negated = true
+			p.next()
+		}
+		if next := p.peek(); !next.IsKeyword("null") {
+			return nil, p.errorf(next, "expected NULL after IS, found %s", next.describe())
+		}
+		p.next()
+		return &IsNullExpr{Column: column, Negated: negated, Pos: tok.Pos}, nil
 	case tok.IsKeyword("not"):
 		p.next()
 		next := p.peek()
 		switch {
-		case next.IsKeyword("like"):
+		case next.IsKeyword("like"), next.IsKeyword("ilike"):
 			p.next()
 			return p.parseLike(column, true)
 		case next.IsKeyword("in"):
 			p.next()
 			return p.parseIn(column, true, tok.Pos)
+		case next.IsKeyword("between"):
+			p.next()
+			low, err := p.parseLiteral()
+			if err != nil {
+				return nil, err
+			}
+			if mid := p.peek(); !mid.IsKeyword("and") {
+				return nil, p.errorf(mid, "expected AND in BETWEEN, found %s", mid.describe())
+			}
+			p.next()
+			high, err := p.parseLiteral()
+			if err != nil {
+				return nil, err
+			}
+			return &BetweenExpr{Column: column, Low: low, High: high, Negated: true, Pos: tok.Pos}, nil
 		}
-		return nil, p.errorf(next, "only NOT LIKE and NOT IN are supported, found %s", next.describe())
+		return nil, p.errorf(next, "only NOT LIKE, NOT IN and NOT BETWEEN are supported, found %s", next.describe())
 	case tok.IsKeyword("in"):
 		p.next()
 		return p.parseIn(column, false, tok.Pos)

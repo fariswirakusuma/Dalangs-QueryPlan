@@ -1,6 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
 import { readFileSync, writeFileSync } from 'node:fs';
-import { ready, panel } from '../../e2e/support';
+import { ready, panel, runPlan } from '../../e2e/support';
 
 // Schema files are copied into the per-test output dir, so the repo stays clean.
 const sample = (name: string) =>
@@ -75,6 +75,27 @@ test('places a DuckDB CTAS table under its declared schema', async ({ page }, te
 	const catalog = panel(page, 'Catalog');
 	await expect(catalog.getByRole('button', { name: /mart\.dim_date/ }).first()).toBeVisible();
 	await expect(catalog.getByRole('status')).toContainText('DuckDB (columnar)');
+});
+
+test('imports a DuckDB star schema with COUNT(DISTINCT) and computes', async ({ page }, testInfo) => {
+	const schemaPath = testInfo.outputPath('tmp_duckdb_star.sql');
+	const queryPath = testInfo.outputPath('tmp_duckdb_query.sql');
+	writeFileSync(schemaPath, sample('duckdb_star_schema.sql'));
+	writeFileSync(queryPath, sample('duckdb_events_query.sql'));
+
+	await ready(page);
+	await importFiles(page, schemaPath);
+
+	const catalog = panel(page, 'Catalog');
+	await expect(catalog.getByRole('button', { name: /mart\.fct_order_items/ }).first()).toBeVisible();
+	await expect(catalog.getByRole('status')).toContainText('DuckDB (columnar)');
+
+	await page.locator('#query-file').setInputFiles(queryPath);
+	await expect(page.locator('#sql')).toHaveValue(/COUNT\(DISTINCT f\.order_id\)/);
+	await runPlan(page);
+
+	await expect(page.getByRole('alert')).toHaveCount(0);
+	await expect(panel(page, 'Plan cost')).toContainText('FULL SCAN OPTIMAL');
 });
 
 test('imports a CSV as one table', async ({ page }, testInfo) => {

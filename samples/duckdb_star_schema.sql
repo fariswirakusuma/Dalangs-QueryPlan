@@ -15,12 +15,14 @@ SELECT customer_id, full_name, region
 FROM raw.customers;
 
 CREATE OR REPLACE TABLE mart.dim_product AS
-SELECT product_id, product_name, category
+SELECT product_id, product_name, category, unit_price
 FROM raw.products;
 
 CREATE OR REPLACE TABLE mart.fct_order_items AS
 SELECT
   oi.order_id,
+  oi.customer_id,
+  oi.date_key,
   oi.product_id,
   CAST(oi.quantity AS HUGEINT) AS quantity,
   CAST(oi.unit_price_cents AS BIGINT) AS unit_price_cents

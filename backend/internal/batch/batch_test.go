@@ -817,3 +817,40 @@ func TestDestructiveStatementLeavesCatalogUsable(t *testing.T) {
 		t.Fatalf("destructive risk summary missing: %+v", summary)
 	}
 }
+
+func TestUtilityStatementsAreIgnored(t *testing.T) {
+	resp := run(t, Request{Databases: singleShard(), Statements: []Statement{
+		{SQL: "PRAGMA foreign_keys = ON"},
+		{SQL: "SET search_path TO public"},
+		{SQL: "BEGIN"},
+		{SQL: "COMMIT"},
+		{SQL: "ANALYZE shop.public.orders"},
+		{SQL: "-- leading note\n/* block */ SELECT id FROM shop.public.orders"},
+	}})
+	for i := 0; i < 5; i++ {
+		if resp.Statements[i].Error != "" || resp.Statements[i].Kind != "utility" {
+			t.Fatalf("utility %d not ignored: %+v", i, resp.Statements[i])
+		}
+		if resp.Statements[i].Effect != "" {
+			t.Fatalf("utility %d must not carry an effect: %+v", i, resp.Statements[i])
+		}
+	}
+	if resp.Statements[5].Error != "" || resp.Statements[5].Kind != "select" {
+		t.Fatalf("commented SELECT did not plan: %+v", resp.Statements[5])
+	}
+	if len(resp.TopSummaries) != 1 || resp.TopSummaries[0].Statement != 5 {
+		t.Fatalf("only the SELECT may be summarised: %+v", resp.TopSummaries)
+	}
+}
+
+func TestClassifyScriptSkipsUtilityStatements(t *testing.T) {
+	got := ClassifyScript("PRAGMA journal_mode=WAL;\nBEGIN;\nCOMMIT;")
+	if got.Ignored != 3 || len(got.Statements) != 3 {
+		t.Fatalf("utility statements not ignored: %+v", got)
+	}
+	for _, stmt := range got.Statements {
+		if stmt.Kind != "utility" || stmt.Effect != "" {
+			t.Fatalf("utility row wrong: %+v", stmt)
+		}
+	}
+}

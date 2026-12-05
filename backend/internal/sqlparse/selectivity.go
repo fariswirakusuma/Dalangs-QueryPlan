@@ -123,6 +123,34 @@ func estimate(sc *scope, table catalog.Table, expr Expr) (float64, bool, error) 
 			return 0, false, nil
 		}
 		return cost.DefaultSelectivity, true, nil
+	case *BetweenExpr:
+		tbl, err := sc.resolve(node.Column)
+		if err != nil {
+			return 0, false, err
+		}
+		if tbl.Name != table.Name {
+			return 0, false, nil
+		}
+		if _, ok := tbl.Column(node.Column.Name); !ok {
+			return 0, false, nil
+		}
+		sel := rangeSelectivity
+		if node.Negated {
+			sel = 1 - sel
+		}
+		return clampSelectivity(sel), true, nil
+	case *IsNullExpr:
+		tbl, err := sc.resolve(node.Column)
+		if err != nil {
+			return 0, false, err
+		}
+		if tbl.Name != table.Name {
+			return 0, false, nil
+		}
+		if _, ok := tbl.Column(node.Column.Name); !ok {
+			return 0, false, nil
+		}
+		return cost.DefaultSelectivity, true, nil
 	}
 	return 0, false, nil
 }

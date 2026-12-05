@@ -16,9 +16,13 @@ func IndexDDL(t catalog.Table, idx catalog.Index) string {
 
 // IndexDDLFor renders CREATE INDEX for one dialect. INCLUDE is only emitted for
 // engines whose profile supports it; the analyzer never builds an include list
-// for the others.
+// for the others. SQL Server uses CREATE NONCLUSTERED INDEX.
 func IndexDDLFor(t catalog.Table, idx catalog.Index, dialect string) string {
-	ddl := fmt.Sprintf("CREATE INDEX %s ON %s (%s)", idx.Name, t.Name, strings.Join(idx.Columns, ", "))
+	prefix := "CREATE INDEX"
+	if ProfileFor(dialect).Name == DialectTSQL {
+		prefix = "CREATE NONCLUSTERED INDEX"
+	}
+	ddl := fmt.Sprintf("%s %s ON %s (%s)", prefix, idx.Name, t.Name, strings.Join(idx.Columns, ", "))
 	if len(idx.Include) > 0 && ProfileFor(dialect).SupportsInclude {
 		ddl += " INCLUDE (" + strings.Join(idx.Include, ", ") + ")"
 	}

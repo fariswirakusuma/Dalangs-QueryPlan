@@ -150,6 +150,13 @@ func partitionPredicate(expr sqlparse.Expr, sources []*source, s *source) (strin
 			return "", 0, false
 		}
 		sel = sqlparse.LikeSelectivity(col, node.Pattern.Text)
+	case *sqlparse.BetweenExpr:
+		ref = node.Column
+		col, ok := s.table.Column(ref.Name)
+		if !ok {
+			return "", 0, false
+		}
+		sel = sqlparse.PredicateSelectivity(col, ">=")
 	default:
 		return "", 0, false
 	}
@@ -228,6 +235,23 @@ func ownFilter(where sqlparse.Expr, sources []*source, s *source) (string, float
 			if columnBelongsTo(node.Column, sources, s) {
 				return "", cost.DefaultSelectivity, true
 			}
+		case *sqlparse.BetweenExpr:
+			if !columnBelongsTo(node.Column, sources, s) {
+				continue
+			}
+			col, ok := s.table.Column(node.Column.Name)
+			if !ok {
+				continue
+			}
+			sel := sqlparse.PredicateSelectivity(col, ">=")
+			if node.Negated {
+				sel = 1 - sel
+			}
+			return node.Column.Name, sel, true
+		case *sqlparse.IsNullExpr:
+			if columnBelongsTo(node.Column, sources, s) {
+				return node.Column.Name, cost.DefaultSelectivity, true
+			}
 		}
 	}
 	return "", 1, false
@@ -267,6 +291,11 @@ func referencedColumns(body *sqlparse.SelectStmt, sources []*source, s *source) 
 	for _, fn := range body.Aggregates {
 		if fn.HasArg {
 			add(fn.Column)
+		}
+	}
+	for _, expr := range body.Exprs {
+		for _, ref := range expr.Columns {
+			add(ref)
 		}
 	}
 	for _, win := range body.Windows {
@@ -309,6 +338,10 @@ func collectExprColumns(expr sqlparse.Expr, add func(sqlparse.ColumnRef)) {
 	case *sqlparse.FuncCompareExpr:
 		add(node.Column)
 	case *sqlparse.ArithExpr:
+		add(node.Column)
+	case *sqlparse.BetweenExpr:
+		add(node.Column)
+	case *sqlparse.IsNullExpr:
 		add(node.Column)
 	}
 }

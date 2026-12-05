@@ -284,6 +284,13 @@ func (e *env) ctePlaceholder(cte sqlparse.CTE) *block {
 			add("?column?")
 		}
 	}
+	for _, expr := range body.Exprs {
+		if expr.Alias != "" {
+			add(expr.Alias)
+		} else {
+			add("?column?")
+		}
+	}
 	return b
 }
 
@@ -454,7 +461,8 @@ func (e *env) evalBlock(stmt *sqlparse.SelectStmt, depth int, outer func(sqlpars
 		return nil, err
 	}
 	if len(stmt.GroupBy) > 0 || len(stmt.Aggregates) > 0 || stmt.Distinct ||
-		stmt.Having != nil || len(stmt.Windows) > 0 || len(stmt.Consts) > 0 || len(stmt.Scalars) > 0 {
+		stmt.Having != nil || len(stmt.Windows) > 0 || len(stmt.Consts) > 0 || len(stmt.Scalars) > 0 ||
+		len(stmt.Exprs) > 0 || stmt.Qualify != nil || stmt.GroupByAll {
 		b.projectable = false
 	}
 	e.applyOperators(b, stmt, sources)
@@ -561,7 +569,7 @@ func (e *env) outputColumns(stmt *sqlparse.SelectStmt, sources []*source, rows f
 	}
 
 	switch {
-	case len(stmt.Select) > 0 || len(stmt.Consts) > 0 || len(stmt.Aggregates) > 0 || len(stmt.Windows) > 0 || len(stmt.Scalars) > 0:
+	case len(stmt.Select) > 0 || len(stmt.Consts) > 0 || len(stmt.Aggregates) > 0 || len(stmt.Windows) > 0 || len(stmt.Scalars) > 0 || len(stmt.Exprs) > 0:
 		for _, ref := range stmt.Select {
 			name := ref.Name
 			if ref.Alias != "" {
@@ -602,6 +610,13 @@ func (e *env) outputColumns(stmt *sqlparse.SelectStmt, sources []*source, rows f
 				name = "?column?"
 			}
 			add(name, catalog.Column{Name: name, Distinct: 1})
+		}
+		for _, expr := range stmt.Exprs {
+			name := expr.Alias
+			if name == "" {
+				name = "?column?"
+			}
+			add(name, catalog.Column{Name: name, Distinct: distinct})
 		}
 	default:
 		for _, s := range sources {
@@ -730,7 +745,7 @@ const (
 )
 
 func (e *env) applyOperators(b *block, stmt *sqlparse.SelectStmt, sources []*source) {
-	if len(stmt.GroupBy) > 0 || len(stmt.Aggregates) > 0 {
+	if len(stmt.GroupBy) > 0 || len(stmt.Aggregates) > 0 || stmt.GroupByAll {
 		groups := estimateGroups(stmt, sources, b.rows)
 		hash := chooseAggregate(b.rows, groups)
 		b.node = aggregateNode(b.node, groups, hash)
@@ -750,6 +765,11 @@ func (e *env) applyOperators(b *block, stmt *sqlparse.SelectStmt, sources []*sou
 		b.node = windowNode(b.node, b.rows)
 		e.addFeature("window:" + strings.ToLower(stmt.Windows[0].Name))
 	}
+	if stmt.Qualify != nil {
+		b.node = filterNode(b.node, "Qualify", cost.DefaultSelectivity)
+		b.rows *= cost.DefaultSelectivity
+		e.addFeature("qualify")
+	}
 	if stmt.Distinct {
 		hash := chooseAggregate(b.rows, b.rows*distinctSelectivity)
 		b.node = distinctNode(b.node, b.rows*distinctSelectivity, hash)
@@ -762,19 +782,39 @@ func (e *env) detectBlock(stmt *sqlparse.SelectStmt) {
 	if stmt.Distinct {
 		e.addFeature("distinct")
 	}
+	if len(stmt.DistinctOn) > 0 {
+		e.addFeature("distinct_on")
+	}
 	if stmt.Having != nil {
 		e.addFeature("having")
 	}
 	if len(stmt.GroupBy) > 0 {
 		e.addFeature("group_by")
 	}
+	if stmt.GroupByAll {
+		e.addFeature("group_by_all")
+	}
 	if len(stmt.Windows) > 0 {
 		e.addFeature("window:" + strings.ToLower(stmt.Windows[0].Name))
+	}
+	if len(stmt.Exprs) > 0 {
+		e.addFeature("expr_projection")
+	}
+	if len(stmt.OrderBy) > 0 || stmt.OrderByAll {
+		e.addFeature("order_by")
+	}
+	if stmt.Limit > 0 || stmt.Top > 0 {
+		e.addFeature("limit")
+	}
+	if stmt.Offset > 0 {
+		e.addFeature("offset")
 	}
 }
 
 func estimateGroups(stmt *sqlparse.SelectStmt, sources []*source, rows float64) float64 {
 	if len(stmt.GroupBy) == 0 {
+		// GROUP BY ALL groups by every projected column; one group is the
+		// conservative deterministic floor when no column list is written.
 		return 1
 	}
 	groups := 1.0
@@ -949,6 +989,20 @@ func stripOuter(expr sqlparse.Expr, local, outer func(sqlparse.ColumnRef) bool) 
 		}
 		return node, false, nil
 	case *sqlparse.ArithExpr:
+		if !local(node.Column) {
+			if outer != nil && outer(node.Column) {
+				return nil, true, nil
+			}
+		}
+		return node, false, nil
+	case *sqlparse.BetweenExpr:
+		if !local(node.Column) {
+			if outer != nil && outer(node.Column) {
+				return nil, true, nil
+			}
+		}
+		return node, false, nil
+	case *sqlparse.IsNullExpr:
 		if !local(node.Column) {
 			if outer != nil && outer(node.Column) {
 				return nil, true, nil
