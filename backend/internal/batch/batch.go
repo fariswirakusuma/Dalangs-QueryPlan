@@ -400,7 +400,7 @@ func Analyze(req Request) (Response, Trace, error) {
 					result.Error = err.Error()
 				}
 			}
-		case "insert", "update", "delete":
+		case "insert", "update", "delete", "merge", "replace", "upsert":
 			affected, err := s.applyDML(stmt.SQL)
 			if err != nil {
 				result.Error = err.Error()
@@ -851,6 +851,9 @@ var (
 	reTruncate     = regexp.MustCompile(`(?is)^truncate\s+(?:table\s+)?(.+?)\s*$`)
 	reAlterColumn  = regexp.MustCompile(`(?is)^alter\s+table\s+(.+?)\s+add\s+(?:column\s+)?(.+?)\s*$`)
 	reDropColumn   = regexp.MustCompile(`(?is)^alter\s+table\s+(.+?)\s+drop\s+(?:column\s+)?([a-z_][a-z0-9_$]*)\s*$`)
+	reCreateView   = regexp.MustCompile(`(?is)^create\s+(?:or\s+replace\s+)?(?:temporary\s+|temp\s+)?(?:materialized\s+)?view\s+(?:if\s+not\s+exists\s+)?([^\s(]+)`)
+	reDropView     = regexp.MustCompile(`(?is)^drop\s+(?:materialized\s+)?view\s+(?:if\s+exists\s+)?(.+?)\s*$`)
+	reRefreshView  = regexp.MustCompile(`(?is)^refresh\s+materialized\s+view\s+(?:concurrently\s+)?(.+?)\s*$`)
 	reInsertRows   = regexp.MustCompile(`(?is)\bvalues\b(.*)$`)
 	reWhere        = regexp.MustCompile(`(?i)\bwhere\b`)
 )
@@ -862,14 +865,27 @@ func classify(sql string) (string, error) {
 		return "select", nil
 	case "create", "drop", "alter", "truncate", "attach":
 		return "ddl", nil
-	case "insert", "update", "delete":
+	case "insert", "update", "delete", "merge", "replace", "upsert":
 		return keyword, nil
-	case "pragma", "set", "begin", "commit", "analyze", "use":
+	case "pragma", "set", "begin", "commit", "rollback", "analyze", "use",
+		"comment", "grant", "revoke", "vacuum", "refresh", "explain":
 		// Session/utility statements: simulated away, never summarised.
+		// EXPLAIN is deliberately a utility here: the batch does not execute the
+		// inner statement, and Compute Plan strips the prefix itself.
 		return "utility", nil
 	default:
 		return "", fmt.Errorf("batch: unsupported statement %q", keyword)
 	}
+}
+
+// ClassifyStatement is the read-only classifier rpc.computePlan uses to decide
+// whether a statement can be costed as a SELECT or must be simulated.
+func ClassifyStatement(sql string) (kind, effect string, err error) {
+	kind, err = classify(sql)
+	if err != nil {
+		return "", "", err
+	}
+	return kind, classifyEffect(kind, sql), nil
 }
 
 // firstWord skips leading -- and /* */ comments so a commented statement is
@@ -915,7 +931,7 @@ func classifyEffect(kind, sql string) string {
 	switch kind {
 	case "select":
 		return "read"
-	case "insert":
+	case "insert", "merge", "replace", "upsert":
 		return "write"
 	case "update", "delete":
 		if reWhere.MatchString(sql) {
@@ -1074,6 +1090,49 @@ func (s *session) applyDDL(sql string) ([]string, error) {
 		name := norm(m[1])
 		s.declareDatabase(name, s.sessionDialect(), s.defaultSch)
 		return []string{"database " + name}, nil
+	}
+	if m := reCreateView.FindStringSubmatch(trimmed); m != nil {
+		name := norm(m[1])
+		parsed, err := catalog.Parse("sql", "", []byte(trimmed))
+		if err != nil {
+			return nil, err
+		}
+		if len(parsed.Tables) == 0 {
+			return nil, fmt.Errorf("batch: CREATE VIEW %s parsed no columns", name)
+		}
+		tbl := parsed.Tables[0]
+		parts := splitName(name)
+		if len(parts) > 0 {
+			tbl.Name = parts[len(parts)-1]
+		}
+		db, sc, err := s.tableTarget(parts)
+		if err != nil {
+			return nil, err
+		}
+		if err := s.putTable(db, sc, tbl); err != nil {
+			return nil, err
+		}
+		s.reset()
+		return []string{"view " + s.databases[db].Name + "." + s.databases[db].Schemas[sc].Name + "." + tbl.Name}, nil
+	}
+	if m := reDropView.FindStringSubmatch(trimmed); m != nil {
+		var labels []string
+		for _, part := range strings.Split(m[1], ",") {
+			ref, err := s.resolve(strings.TrimSpace(part))
+			if err != nil {
+				continue // a missing view is ignored, never an import failure
+			}
+			s.removeTable(ref)
+			labels = append(labels, "view "+ref.qualified)
+		}
+		s.reset()
+		if len(labels) == 0 {
+			return nil, nil
+		}
+		return labels, nil
+	}
+	if m := reRefreshView.FindStringSubmatch(trimmed); m != nil {
+		return []string{"view " + strings.TrimSpace(m[1])}, nil
 	}
 	if m := reCreateTable.FindStringSubmatch(trimmed); m != nil {
 		name := strings.TrimSpace(m[1])
@@ -1443,6 +1502,23 @@ func (s *session) locate(db, schema string) (int, int, error) {
 	return 0, 0, fmt.Errorf("batch: schema %q is not in database %q", schema, db)
 }
 
+// putTable replaces a same-named table/view or appends it, enforcing the
+// per-schema cap before growth.
+func (s *session) putTable(db, sc int, tbl catalog.Table) error {
+	tables := s.databases[db].Schemas[sc].Tables
+	for i := range tables {
+		if tables[i].Name == tbl.Name {
+			tables[i] = tbl
+			return nil
+		}
+	}
+	if len(tables) >= MaxTablesPerSchema {
+		return fmt.Errorf("%w: E_LIMIT_TABLES (max %d per schema)", ErrLimit, MaxTablesPerSchema)
+	}
+	s.databases[db].Schemas[sc].Tables = append(tables, tbl)
+	return nil
+}
+
 func (s *session) setTable(ref tableRef, tbl catalog.Table) {
 	for i := range s.databases {
 		if s.databases[i].Name != ref.db {
@@ -1485,21 +1561,17 @@ func (s *session) removeTable(ref tableRef) {
 func (s *session) applyDML(sql string) ([]string, error) {
 	trimmed := strings.TrimSpace(strings.TrimSuffix(stripLeadingComments(sql), ";"))
 	kind := firstWord(trimmed)
-	fields := strings.Fields(trimmed)
-	tableWord := 2 // INSERT INTO <table>, DELETE FROM <table>
-	if strings.EqualFold(kind, "update") {
-		tableWord = 1 // UPDATE <table>
-	}
-	if len(fields) <= tableWord {
+	target, ok := dmlTarget(trimmed)
+	if !ok {
 		return nil, fmt.Errorf("batch: %s needs a target table", kind)
 	}
-	ref, err := s.resolve(strings.TrimSuffix(fields[tableWord], "("))
+	ref, err := s.resolve(target)
 	if err != nil {
 		return nil, err
 	}
 	tbl := ref.table
 	switch strings.ToLower(kind) {
-	case "insert":
+	case "insert", "replace", "upsert":
 		if m := reInsertRows.FindStringSubmatch(trimmed); m != nil {
 			tbl.Rows += countTuples(m[1])
 		}
@@ -1510,6 +1582,42 @@ func (s *session) applyDML(sql string) ([]string, error) {
 	s.setTable(ref, tbl)
 	s.reset()
 	return []string{"table " + ref.qualified}, nil
+}
+
+// dmlTarget finds the manipulated table in INSERT/UPDATE/DELETE/MERGE/REPLACE/
+// UPSERT, including INSERT OR REPLACE and ... ON CONFLICT tails.
+func dmlTarget(sql string) (string, bool) {
+	fields := strings.Fields(sql)
+	if len(fields) == 0 {
+		return "", false
+	}
+	lower := make([]string, len(fields))
+	for i := range fields {
+		lower[i] = strings.ToLower(fields[i])
+	}
+	after := func(keyword string) (string, bool) {
+		for i := 0; i+1 < len(fields); i++ {
+			if lower[i] == keyword {
+				return strings.TrimSuffix(fields[i+1], "("), true
+			}
+		}
+		return "", false
+	}
+	switch lower[0] {
+	case "update":
+		i := 1
+		if i < len(fields) && lower[i] == "only" {
+			i++
+		}
+		if i < len(fields) {
+			return strings.TrimSuffix(fields[i], "("), true
+		}
+	case "insert", "replace", "upsert", "merge":
+		return after("into")
+	case "delete":
+		return after("from")
+	}
+	return "", false
 }
 
 // countTuples counts the top-level `(...)` groups after VALUES. A function call

@@ -790,7 +790,7 @@ DROP TABLE shop.public.orders;
 }
 
 func TestClassifyScriptCountsUnsupportedAsIgnored(t *testing.T) {
-	got := ClassifyScript("VACUUM shop;")
+	got := ClassifyScript("FROBNICATE shop;")
 	if got.Ignored != 1 || len(got.Statements) != 1 || got.Statements[0].Kind != "unsupported" {
 		t.Fatalf("unsupported statement not ignored: %+v", got)
 	}
@@ -868,5 +868,65 @@ func TestClassifyScriptSkipsUtilityStatements(t *testing.T) {
 		if stmt.Kind != "utility" || stmt.Effect != "" {
 			t.Fatalf("utility row wrong: %+v", stmt)
 		}
+	}
+}
+
+func TestClassifyRecognizesAnalyticalManipulationAndDDL(t *testing.T) {
+	cases := []struct {
+		sql    string
+		kind   string
+		effect string
+	}{
+		{"MERGE INTO t USING s ON t.id = s.id WHEN MATCHED THEN UPDATE SET x = 1", "merge", "write"},
+		{"REPLACE INTO t (id) VALUES (1)", "replace", "write"},
+		{"UPSERT INTO t (id) VALUES (1)", "upsert", "write"},
+		{"COMMENT ON TABLE t IS 'x'", "utility", ""},
+		{"GRANT SELECT ON t TO u", "utility", ""},
+		{"REVOKE SELECT ON t FROM u", "utility", ""},
+		{"VACUUM t", "utility", ""},
+		{"ANALYZE t", "utility", ""},
+		{"REFRESH MATERIALIZED VIEW v", "utility", ""},
+		{"EXPLAIN SELECT * FROM t", "utility", ""},
+	}
+	for _, tc := range cases {
+		kind, err := classify(tc.sql)
+		if err != nil {
+			t.Fatalf("%q: %v", tc.sql, err)
+		}
+		if kind != tc.kind || classifyEffect(kind, tc.sql) != tc.effect {
+			t.Fatalf("%q = %q/%q, want %q/%q", tc.sql, kind, classifyEffect(kind, tc.sql), tc.kind, tc.effect)
+		}
+	}
+}
+
+func TestViewsAndManipulationAreSimulated(t *testing.T) {
+	resp := run(t, Request{Databases: singleShard(), Statements: []Statement{
+		{SQL: "CREATE VIEW active_orders AS SELECT id, customer_id FROM shop.public.orders"},
+		{SQL: "SELECT id FROM shop.public.active_orders"},
+		{SQL: "MERGE INTO shop.public.orders o USING shop.public.orders s ON o.id = s.id WHEN MATCHED THEN UPDATE SET status = 'x'"},
+		{SQL: "REPLACE INTO shop.public.orders (id) VALUES (1)"},
+		{SQL: "UPSERT INTO shop.public.orders (id) VALUES (2)"},
+		{SQL: "INSERT INTO shop.public.orders (id) VALUES (3) ON CONFLICT (id) DO NOTHING"},
+		{SQL: "REFRESH MATERIALIZED VIEW shop.public.active_orders"},
+		{SQL: "COMMENT ON TABLE shop.public.orders IS 'x'"},
+		{SQL: "GRANT SELECT ON shop.public.orders TO analyst"},
+		{SQL: "VACUUM shop.public.orders"},
+		{SQL: "DROP VIEW active_orders"},
+	}})
+	for i, result := range resp.Statements {
+		if result.Error != "" {
+			t.Fatalf("statement %d (%s) failed: %s", i, result.Kind, result.Error)
+		}
+	}
+	if resp.Statements[1].Effect != "read" || resp.Statements[1].Kind != "select" {
+		t.Fatalf("view SELECT did not resolve: %+v", resp.Statements[1])
+	}
+	for _, i := range []int{2, 3, 4, 5} {
+		if resp.Statements[i].Effect != "write" {
+			t.Fatalf("statement %d should be a write: %+v", i, resp.Statements[i])
+		}
+	}
+	if resp.Statements[10].Effect != "destructive" {
+		t.Fatalf("DROP VIEW should be destructive: %+v", resp.Statements[10])
 	}
 }

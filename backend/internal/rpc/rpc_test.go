@@ -581,3 +581,147 @@ func TestComputePlanReturnsAnalyzerErrorWhenBothFail(t *testing.T) {
 		t.Fatalf("compile error leaked past a failed analysis: %q", resp.Error)
 	}
 }
+
+func TestComputePlanSimulatesNonSelectStatements(t *testing.T) {
+	cases := []struct {
+		name string
+		sql  string
+		op   string
+		dml  bool
+	}{
+		{"update with where", "UPDATE orders SET customer_id = 1 WHERE id = 7", "Update", true},
+		{"update without where", "UPDATE orders SET customer_id = 1", "Update", true},
+		{"delete", "DELETE FROM orders WHERE id = 7", "Delete", true},
+		{"insert", "INSERT INTO orders (id) VALUES (7)", "Insert", true},
+		{"merge", "MERGE INTO orders o USING orders s ON o.id = s.id WHEN MATCHED THEN UPDATE SET customer_id = 1", "Merge", true},
+		{"replace", "REPLACE INTO orders (id) VALUES (7)", "Insert", true},
+		{"upsert", "UPSERT INTO orders (id) VALUES (7)", "Insert", true},
+		{"create view", "CREATE VIEW v AS SELECT id FROM orders", "DDL", false},
+		{"create materialized view", "CREATE MATERIALIZED VIEW mv AS SELECT id FROM orders", "DDL", false},
+		{"drop table", "DROP TABLE orders", "DDL", false},
+		{"truncate", "TRUNCATE TABLE orders", "DDL", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			resp := call(t, map[string]any{
+				"id": "sim", "method": MethodComputePlan,
+				"params": map[string]any{"catalog": shopCatalog(), "sql": tc.sql},
+			})
+			if resp.Error != "" {
+				t.Fatalf("unexpected error: %s", resp.Error)
+			}
+			b, _ := json.Marshal(resp.Result)
+			var out struct {
+				Before struct {
+					Total float64 `json:"total"`
+					Root  struct {
+						Op       string `json:"op"`
+						Children []struct {
+							Op string `json:"op"`
+						} `json:"children"`
+					} `json:"root"`
+				} `json:"before"`
+				After struct {
+					Total float64 `json:"total"`
+				} `json:"after"`
+				DeltaPercent float64 `json:"deltaPercent"`
+				PlanTree     *struct {
+					Baseline struct {
+						Op string `json:"op"`
+					} `json:"baseline"`
+				} `json:"planTree"`
+				Spec struct {
+					Table string `json:"table"`
+				} `json:"spec"`
+				BottleneckKind   string `json:"bottleneck_kind"`
+				BottleneckDetail string `json:"bottleneck_detail"`
+			}
+			if err := json.Unmarshal(b, &out); err != nil {
+				t.Fatalf("result shape: %v (%s)", err, b)
+			}
+			if out.Before.Root.Op != tc.op {
+				t.Fatalf("root op = %q, want %q", out.Before.Root.Op, tc.op)
+			}
+			if out.Before.Total != out.After.Total || out.DeltaPercent != 0 {
+				t.Fatalf("simulation must not change cost: before=%v after=%v delta=%v",
+					out.Before.Total, out.After.Total, out.DeltaPercent)
+			}
+			if out.PlanTree == nil || out.PlanTree.Baseline.Op != tc.op {
+				t.Fatalf("plan tree missing: %+v", out.PlanTree)
+			}
+			if out.BottleneckKind != "NONE" || !strings.Contains(out.BottleneckDetail, "nothing executed") {
+				t.Fatalf("simulation detail missing: %+v", out)
+			}
+			if tc.dml {
+				if out.Before.Total <= 0 || len(out.Before.Root.Children) != 1 || out.Before.Root.Children[0].Op != "SeqScan" {
+					t.Fatalf("DML plan shape wrong: %+v", out.Before)
+				}
+				if out.Spec.Table != "orders" {
+					t.Fatalf("spec table = %q", out.Spec.Table)
+				}
+			} else if out.Before.Total != 0 {
+				t.Fatalf("DDL must cost 0: %v", out.Before.Total)
+			}
+		})
+	}
+}
+
+func TestComputePlanPlansTheInnerSelectOfExplain(t *testing.T) {
+	for _, sql := range []string{
+		"EXPLAIN SELECT * FROM orders WHERE customer_id = 1",
+		"EXPLAIN ANALYZE SELECT * FROM orders WHERE customer_id = 1",
+		"EXPLAIN (ANALYZE, BUFFERS) SELECT * FROM orders WHERE customer_id = 1",
+	} {
+		resp := call(t, map[string]any{
+			"id": "explain", "method": MethodComputePlan,
+			"params": map[string]any{"catalog": shopCatalog(), "sql": sql},
+		})
+		if resp.Error != "" {
+			t.Fatalf("%q: %s", sql, resp.Error)
+		}
+		b, _ := json.Marshal(resp.Result)
+		var out struct {
+			Before struct {
+				Total float64 `json:"total"`
+				Root  struct {
+					Op string `json:"op"`
+				} `json:"root"`
+			} `json:"before"`
+		}
+		if err := json.Unmarshal(b, &out); err != nil {
+			t.Fatalf("%q: %v", sql, err)
+		}
+		if out.Before.Total <= 0 || out.Before.Root.Op == "DDL" {
+			t.Fatalf("%q was not planned as a SELECT: %+v", sql, out.Before)
+		}
+	}
+}
+
+func TestParseCatalogAcceptsViewsAndNonTableScripts(t *testing.T) {
+	resp := call(t, map[string]any{
+		"id": "cat-view", "method": MethodParseCatalog,
+		"params": map[string]any{
+			"format":  "sql",
+			"content": "CREATE VIEW v AS SELECT id, name FROM t;\nUPDATE t SET id = 1;",
+		},
+	})
+	if resp.Error != "" {
+		t.Fatalf("view script rejected: %s", resp.Error)
+	}
+	b, _ := json.Marshal(resp.Result)
+	var cat catalog.Catalog
+	if err := json.Unmarshal(b, &cat); err != nil {
+		t.Fatalf("catalog shape: %v", err)
+	}
+	if len(cat.Tables) != 1 || cat.Tables[0].Name != "v" || len(cat.Tables[0].Columns) != 2 {
+		t.Fatalf("view columns not inferred: %+v", cat.Tables)
+	}
+
+	empty := call(t, map[string]any{
+		"id": "cat-empty", "method": MethodParseCatalog,
+		"params": map[string]any{"format": "sql", "content": "GRANT SELECT ON t TO u; VACUUM;"},
+	})
+	if empty.Error != "" {
+		t.Fatalf("recognised script without tables rejected: %s", empty.Error)
+	}
+}

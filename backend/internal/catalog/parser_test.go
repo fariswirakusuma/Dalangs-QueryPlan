@@ -70,8 +70,14 @@ func TestParseRejectsBadFormatAndEmpty(t *testing.T) {
 	if _, err := Parse("sql", "", []byte("   \n")); err != ErrEmpty {
 		t.Fatalf("want ErrEmpty, got %v", err)
 	}
-	if _, err := Parse("sql", "", []byte("SELECT 1")); err != ErrNoTable {
-		t.Fatalf("want ErrNoTable, got %v", err)
+	// Recognised SQL with no catalog object is permissive: the importer reports
+	// zero mounted objects instead of failing the whole file.
+	cat, err := Parse("sql", "", []byte("SELECT 1"))
+	if err != nil || len(cat.Tables) != 0 {
+		t.Fatalf("recognised statement without tables: cat=%+v err=%v", cat, err)
+	}
+	if _, err := Parse("sql", "", []byte("FROBNICATE t")); err != ErrNoTable {
+		t.Fatalf("want ErrNoTable for an unrecognised statement, got %v", err)
 	}
 }
 
@@ -434,5 +440,71 @@ CREATE OR REPLACE TEMP TABLE replaced (id INT);
 	}
 	if _, ok := cat.Table("replaced"); !ok {
 		t.Fatalf("CREATE OR REPLACE TEMP TABLE not parsed: %+v", cat.Tables)
+	}
+}
+
+func TestParseViewsAndMaterializedViews(t *testing.T) {
+	src := `
+CREATE VIEW v AS SELECT id, name AS label FROM users;
+CREATE MATERIALIZED VIEW mv (a, b) AS SELECT x, y FROM t;
+CREATE OR REPLACE TEMP MATERIALIZED VIEW mv2 AS SELECT CAST(x AS INTEGER) AS n FROM t;
+`
+	cat, err := Parse("sql", "", []byte(src))
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	if len(cat.Tables) != 3 {
+		t.Fatalf("want 3 views, got %d (%+v)", len(cat.Tables), cat.Tables)
+	}
+	v, ok := cat.Table("v")
+	if !ok || len(v.Columns) != 2 || v.Columns[1].Name != "label" {
+		t.Fatalf("view columns not inferred: %+v", v)
+	}
+	mv, ok := cat.Table("mv")
+	if !ok || len(mv.Columns) != 2 || mv.Columns[0].Name != "a" || mv.Columns[1].Name != "b" {
+		t.Fatalf("materialized view column list lost: %+v", mv)
+	}
+	mv2, ok := cat.Table("mv2")
+	if !ok || len(mv2.Columns) != 1 || mv2.Columns[0].Name != "n" || mv2.Columns[0].Type != "integer" {
+		t.Fatalf("materialized view CTAS inference lost: %+v", mv2)
+	}
+	if len(v.Indexes) != 0 {
+		t.Fatalf("views must carry no indexes: %+v", v.Indexes)
+	}
+}
+
+func TestParseScriptWithViewAndManipulation(t *testing.T) {
+	src := `
+CREATE VIEW v AS SELECT id FROM t;
+UPDATE t SET id = 1 WHERE id = 2;
+DELETE FROM t WHERE id = 3;
+MERGE INTO t USING s ON t.id = s.id WHEN MATCHED THEN UPDATE SET id = 1;
+`
+	cat, err := Parse("sql", "", []byte(src))
+	if err != nil {
+		t.Fatalf("view + manipulation must not error: %v", err)
+	}
+	if len(cat.Tables) != 1 || cat.Tables[0].Name != "v" {
+		t.Fatalf("only the view should mount: %+v", cat.Tables)
+	}
+}
+
+func TestParseRecognisedStatementsWithoutObjects(t *testing.T) {
+	for _, src := range []string{
+		"GRANT SELECT ON t TO analyst",
+		"REVOKE SELECT ON t FROM analyst",
+		"COMMENT ON TABLE t IS 'note'",
+		"VACUUM t",
+		"ANALYZE t",
+		"REFRESH MATERIALIZED VIEW v",
+		"DROP VIEW v",
+	} {
+		cat, err := Parse("sql", "", []byte(src))
+		if err != nil {
+			t.Fatalf("%q: %v", src, err)
+		}
+		if len(cat.Tables) != 0 {
+			t.Fatalf("%q mounted tables: %+v", src, cat.Tables)
+		}
 	}
 }
