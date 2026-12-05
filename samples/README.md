@@ -14,7 +14,7 @@ parser rejects.
 | `postgres_selective_join.sql` | PostgreSQL | Query | `MISSING_INDEX` | `Query → Load query .sql → Compute Plan` |
 | `postgres_cte_report.sql` | PostgreSQL | Query | `NONE` (CTE + aggregation) | `Query → Load query .sql → Compute Plan` |
 | `duckdb_star_schema.sql` | DuckDB (columnar) | CTAS schema | — | Import as above |
-| `duckdb_events_query.sql` | DuckDB (columnar) | Query (`COUNT(DISTINCT)` + arithmetic `SUM`) | `FULL_SCAN_OPTIMAL` | `Query → Load query .sql → Compute Plan` |
+| `duckdb_events_query.sql` | DuckDB (columnar) | Query (`COUNT(DISTINCT)`, arithmetic `SUM`, `CAST` join) | `FULL_SCAN_OPTIMAL` | `Query → Load query .sql → Compute Plan` |
 | `sqlite_sensor_schema.sql` | SQLite | Schema | — | Import as above |
 | `sqlite_telemetry_query.sql` | SQLite | Query | `WRITE_AMPLIFICATION_REJECT` | `Query → Load query .sql → Compute Plan` |
 | `tsql_orders_schema.sql` | SQL Server | Schema | — | Import as above |

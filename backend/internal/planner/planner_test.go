@@ -182,6 +182,7 @@ func analyticalCatalog() catalog.Catalog {
 	return catalog.Catalog{Tables: []catalog.Table{
 		{Name: "mart.fct_order_items", Rows: 5_000_000, PageSize: 8192, Columns: []catalog.Column{
 			{Name: "order_id", Distinct: 400_000, Type: "bigint"},
+			{Name: "order_date", Distinct: 4_000, Type: "date"},
 			{Name: "date_key", Distinct: 4_000, Type: "date"},
 			{Name: "customer_id", Distinct: 200_000, Type: "bigint"},
 			{Name: "product_id", Distinct: 50_000, Type: "bigint"},
@@ -190,13 +191,18 @@ func analyticalCatalog() catalog.Catalog {
 		{Name: "mart.dim_date", Rows: 4_000, PageSize: 8192, Columns: []catalog.Column{
 			{Name: "date_key", Distinct: 4_000, Indexed: true, Type: "date"},
 			{Name: "year", Distinct: 20, Type: "integer"},
+			{Name: "quarter", Distinct: 80, Type: "integer"},
+			{Name: "is_weekend", Distinct: 2, Type: "boolean"},
 		}},
 		{Name: "mart.dim_customer", Rows: 200_000, PageSize: 8192, Columns: []catalog.Column{
 			{Name: "customer_id", Distinct: 200_000, Indexed: true, Type: "bigint"},
 			{Name: "region", Distinct: 40, Type: "varchar"},
+			{Name: "province", Distinct: 40, Type: "varchar"},
+			{Name: "tier", Distinct: 5, Type: "varchar"},
 		}},
 		{Name: "mart.dim_product", Rows: 50_000, PageSize: 8192, Columns: []catalog.Column{
 			{Name: "product_id", Distinct: 50_000, Indexed: true, Type: "bigint"},
+			{Name: "category", Distinct: 120, Type: "varchar"},
 			{Name: "unit_price", Distinct: 30_000, Type: "numeric"},
 		}},
 	}}
@@ -265,5 +271,29 @@ func TestAnalyzeQuerySurfaceDoesNotError(t *testing.T) {
 				t.Fatalf("%q feature missing: %v", tc.want, res.Features)
 			}
 		})
+	}
+}
+
+// The exact analytical query from the follow-up: the date join keys on a
+// function, and the weekend filter compares against a boolean literal.
+func TestAnalyzeCastJoinKeyAndBooleanFilter(t *testing.T) {
+	res, err := Analyze(`SELECT d.year, d.quarter, c.province, c.tier,
+		COUNT(DISTINCT f.order_id) AS total_orders,
+		SUM(f.quantity * p.unit_price) AS gross_amount
+	FROM mart.fct_order_items f
+	JOIN mart.dim_date d ON CAST(f.order_date AS DATE) = d.date_key
+	JOIN mart.dim_customer c ON f.customer_id = c.customer_id
+	JOIN mart.dim_product p ON f.product_id = p.product_id
+	WHERE d.year = 2026 AND d.is_weekend = FALSE
+	GROUP BY d.year, d.quarter, c.province, c.tier
+	ORDER BY gross_amount DESC`, analyticalCatalog(), DefaultOptions())
+	if err != nil {
+		t.Fatalf("cast join key / boolean filter must analyze: %v", err)
+	}
+	if res.Total <= 0 || res.Rows <= 0 {
+		t.Fatalf("plan has no cost/rows: %+v", res)
+	}
+	if len(res.Tables) != 4 || !featureHasPrefix(res.Features, "group_by:") {
+		t.Fatalf("tables/features missing: %v %v", res.Tables, res.Features)
 	}
 }

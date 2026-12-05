@@ -28,6 +28,12 @@ export interface CatalogImportResult {
 
 export type TablePlacement = Partial<CatalogTarget>;
 
+/** A `CREATE SCHEMA` target; a bare name attaches to the first declared database. */
+export interface SchemaPlacement {
+	database?: string;
+	schema: string;
+}
+
 const URI_CREDENTIAL =
 	/(password|passwd|pwd|token|secret|credential|api[_-]?key|access[_-]?key|private[_-]?key)/i;
 const ATTACH_URI = /(\battach\s+(?:database\s+)?')([^']*)(')/gi;
@@ -36,6 +42,8 @@ const ATTACH_TYPE = /\btype\s+([a-z][a-z0-9_]*)\b/i;
 const CREATE_DB = /\bcreate\s+database\s+(?:if\s+not\s+exists\s+)?([a-z_][a-z0-9_$]*)/gi;
 const CREATE_TABLE =
 	/\bcreate\s+(?:or\s+replace\s+)?table\s+(?:if\s+not\s+exists\s+)?("[^"]+"|`[^`]+`|\[[^\]]+\]|[\w.$]+)/gi;
+const CREATE_SCHEMA =
+	/\bcreate\s+schema\s+(?:if\s+not\s+exists\s+)?("[^"]+"|`[^`]+`|\[[^\]]+\]|[\w$]+)(?:\s*\.\s*("[^"]+"|`[^`]+`|\[[^\]]+\]|[\w$]+))?/gi;
 
 /** Removes userinfo and credential query params from every ATTACH URI. */
 export function stripAttachCredentials(sql: string): string {
@@ -118,6 +126,18 @@ export function declaredTableTargets(sql: string): Record<string, TablePlacement
 
 function unquote(value: string): string {
 	return value.replace(/^["`[]|["`\]]$/g, '');
+}
+
+/** The schemas a script declares; `db.schema` keeps the database segment. */
+export function declaredSchemas(sql: string): SchemaPlacement[] {
+	const out: SchemaPlacement[] = [];
+	for (const match of sql.matchAll(CREATE_SCHEMA)) {
+		const first = unquote(match[1]);
+		if (!first) continue;
+		const second = match[2] ? unquote(match[2]) : '';
+		out.push(second ? { database: first, schema: second } : { schema: first });
+	}
+	return out;
 }
 
 function extension(name: string): string {

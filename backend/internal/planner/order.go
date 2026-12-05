@@ -228,6 +228,9 @@ func ownFilter(where sqlparse.Expr, sources []*source, s *source) (string, float
 			}
 			return node.Column.Name, sel, true
 		case *sqlparse.FuncCompareExpr:
+			if node.Other != nil {
+				continue // join predicate, not a filter on this relation
+			}
 			if columnBelongsTo(node.Column, sources, s) {
 				return "", cost.DefaultSelectivity, true
 			}
@@ -337,6 +340,9 @@ func collectExprColumns(expr sqlparse.Expr, add func(sqlparse.ColumnRef)) {
 		add(node.Column)
 	case *sqlparse.FuncCompareExpr:
 		add(node.Column)
+		if node.Other != nil {
+			add(*node.Other)
+		}
 	case *sqlparse.ArithExpr:
 		add(node.Column)
 	case *sqlparse.BetweenExpr:

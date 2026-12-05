@@ -270,9 +270,14 @@ func dispatch(req Request, timing *dispatchTiming) (any, error) {
 			}
 			switch {
 			case compileErr != nil:
-				if aerr != nil || hasSetOp(analysis.Features) {
-					// Both failed, or a set operation needs the positioned
-					// single-block error: Compile owns the message.
+				if aerr != nil {
+					// Both failed: the analyzer error carries the real
+					// table/column/parse reason, so it wins.
+					return nil, aerr
+				}
+				if hasSetOp(analysis.Features) {
+					// A set operation that analyzes still reports the positioned
+					// single-block error from Compile.
 					return nil, compileErr
 				}
 				// Aggregations, CTEs and expressions lower through the DAG planner.

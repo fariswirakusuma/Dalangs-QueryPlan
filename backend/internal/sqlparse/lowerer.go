@@ -190,18 +190,31 @@ func lowerJoin(sc *scope, stmt *SelectStmt, join JoinClause) (cost.JoinSpec, err
 }
 
 // joinKey finds `joined.col = other.col` and derives selectivity from the larger
-// distinct count, which is the standard equality-join estimate.
+// distinct count, which is the standard equality-join estimate. A function on
+// one side (`CAST(f.ts AS DATE) = d.day`) is non-sargable but still equates the
+// two columns, so the join key is recoverable.
 func joinKey(sc *scope, joined catalog.Table, on Expr) (string, float64, bool, error) {
 	for _, conjunct := range splitAnd(on) {
-		cmp, ok := conjunct.(*CompareExpr)
-		if !ok || cmp.Op != "=" || cmp.Other == nil {
+		var left, right ColumnRef
+		switch node := conjunct.(type) {
+		case *CompareExpr:
+			if node.Op != "=" || node.Other == nil || node.Subquery != nil {
+				continue
+			}
+			left, right = node.Column, *node.Other
+		case *FuncCompareExpr:
+			if node.Op != "=" || node.Other == nil {
+				continue
+			}
+			left, right = node.Column, *node.Other
+		default:
 			continue
 		}
-		leftTable, err := sc.resolve(cmp.Column)
+		leftTable, err := sc.resolve(left)
 		if err != nil {
 			return "", 0, false, err
 		}
-		rightTable, err := sc.resolve(*cmp.Other)
+		rightTable, err := sc.resolve(right)
 		if err != nil {
 			return "", 0, false, err
 		}
@@ -211,11 +224,11 @@ func joinKey(sc *scope, joined catalog.Table, on Expr) (string, float64, bool, e
 
 		var joinedColumn, otherColumn catalog.Column
 		if leftTable.Name == joined.Name {
-			joinedColumn, _ = joined.Column(cmp.Column.Name)
-			otherColumn, _ = rightTable.Column(cmp.Other.Name)
+			joinedColumn, _ = joined.Column(left.Name)
+			otherColumn, _ = rightTable.Column(right.Name)
 		} else {
-			joinedColumn, _ = joined.Column(cmp.Other.Name)
-			otherColumn, _ = leftTable.Column(cmp.Column.Name)
+			joinedColumn, _ = joined.Column(right.Name)
+			otherColumn, _ = leftTable.Column(left.Name)
 		}
 
 		distinct := math.Max(float64(joinedColumn.Distinct), float64(otherColumn.Distinct))

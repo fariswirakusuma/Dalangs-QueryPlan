@@ -248,3 +248,32 @@ func TestParseQueryDepthIsBounded(t *testing.T) {
 		t.Fatalf("want a bounded nesting error, got %v", err)
 	}
 }
+
+func TestParseQueryFunctionJoinKeyAndBooleanLiteral(t *testing.T) {
+	stmt := parseQuery(t, `SELECT d.year FROM orders f
+		JOIN dim_date d ON CAST(f.order_date AS DATE) = d.date_key
+		WHERE d.is_weekend = FALSE`)
+	join := stmt.Joins[0].On
+	fn, ok := join.(*FuncCompareExpr)
+	if !ok {
+		t.Fatalf("CAST join key not a FuncCompareExpr: %T", join)
+	}
+	if fn.Function != "CAST" || fn.Op != "=" || fn.Other == nil || fn.Literal != nil {
+		t.Fatalf("function join key lost its column side: %+v", fn)
+	}
+	if fn.Column.Table != "f" || fn.Column.Name != "order_date" || fn.Other.Table != "d" || fn.Other.Name != "date_key" {
+		t.Fatalf("function join columns wrong: %+v", fn)
+	}
+	cmp, ok := stmt.Where.(*CompareExpr)
+	if !ok || cmp.Literal == nil || cmp.Literal.Kind != "bool" || cmp.Literal.Text != "false" {
+		t.Fatalf("boolean literal not parsed as a literal: %#v", stmt.Where)
+	}
+}
+
+func TestParseQueryFunctionPredicateComparesToAColumn(t *testing.T) {
+	stmt := parseQuery(t, `SELECT id FROM orders WHERE LOWER(status) = status`)
+	fn, ok := stmt.Where.(*FuncCompareExpr)
+	if !ok || fn.Other == nil || fn.Column.Name != "status" || fn.Other.Name != "status" {
+		t.Fatalf("function-to-column comparison lost: %#v", stmt.Where)
+	}
+}

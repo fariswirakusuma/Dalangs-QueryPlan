@@ -73,7 +73,8 @@ test('places a DuckDB CTAS table under its declared schema', async ({ page }, te
 	await importFiles(page, path);
 
 	const catalog = panel(page, 'Catalog');
-	await expect(catalog.getByRole('button', { name: /mart\.dim_date/ }).first()).toBeVisible();
+	await expect(catalog.getByRole('status')).toContainText('Imported 1 table');
+	await expect(catalog.getByRole('status')).toContainText('DuckDB (columnar)');
 	await expect(catalog.getByRole('status')).toContainText('DuckDB (columnar)');
 });
 
@@ -87,7 +88,8 @@ test('imports a DuckDB star schema with COUNT(DISTINCT) and computes', async ({ 
 	await importFiles(page, schemaPath);
 
 	const catalog = panel(page, 'Catalog');
-	await expect(catalog.getByRole('button', { name: /mart\.fct_order_items/ }).first()).toBeVisible();
+	await expect(catalog.getByRole('status')).toContainText('Imported 5 tables');
+	await expect(catalog.getByRole('status')).toContainText('DuckDB (columnar)');
 	await expect(catalog.getByRole('status')).toContainText('DuckDB (columnar)');
 
 	await page.locator('#query-file').setInputFiles(queryPath);

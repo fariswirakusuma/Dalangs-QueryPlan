@@ -559,3 +559,25 @@ func TestComputePlanAcceptsAnalyticalOrderByLimit(t *testing.T) {
 		t.Fatalf("order/limit features missing: %v", out.Features)
 	}
 }
+
+func TestComputePlanReturnsAnalyzerErrorWhenBothFail(t *testing.T) {
+	resp := call(t, map[string]any{
+		"id":     "err-1",
+		"method": MethodComputePlan,
+		"params": map[string]any{
+			"catalog": shopCatalog(),
+			// Compile rejects COUNT( before FROM; the analyzer gets further and
+			// fails on the positional ORDER BY it cannot resolve.
+			"sql": "SELECT COUNT(*) FROM orders ORDER BY 1",
+		},
+	})
+	if resp.Error == "" {
+		t.Fatal("expected an error")
+	}
+	if !strings.Contains(resp.Error, "expected a column name") {
+		t.Fatalf("want the analyzer reason, got %q", resp.Error)
+	}
+	if strings.Contains(resp.Error, "expected FROM") {
+		t.Fatalf("compile error leaked past a failed analysis: %q", resp.Error)
+	}
+}
