@@ -29,6 +29,36 @@ test('loads the published network and reports the inference mode', async ({ page
 	await expect(catalog.getByRole('button', { name: /\.public\.orders/ }).first()).toContainText('5,000,000 rows');
 });
 
+test('static deployment fails closed when no inference router answers healthz', async ({ page }) => {
+	// A static host (nginx/Vercel) with no router at all: /healthz is the SPA's
+	// index.html, not the proxy's JSON. The probe must treat that as "no router"
+	// and run deterministically instead of surfacing a raw proxy 500.
+	let chatCalls = 0;
+	await page.route('**/healthz', (route) =>
+		route.fulfill({ status: 200, contentType: 'text/html', body: '<!doctype html><title>app</title>' })
+	);
+	await page.route('**/api/chat', (route) => {
+		chatCalls++;
+		return route.fulfill({ status: 500, contentType: 'text/plain', body: 'Internal Error' });
+	});
+
+	await ready(page);
+	// The probe could not parse JSON, so the honest badge is the no-credential one.
+	await expect(page.getByText('deterministic · no credential')).toBeVisible();
+
+	await page.getByRole('button', { name: 'Run Agentic Reasoning' }).click();
+	await expect(page.getByRole('button', { name: 'Stop' })).toHaveCount(0);
+	await expect(page.getByRole('button', { name: 'Run Agentic Reasoning' })).toBeEnabled();
+
+	// No raw upstream error leaked into the UI; the run reports its own fallback.
+	await expect(page.getByText('Internal Error')).toHaveCount(0);
+	await expect(page.getByText(/HTTP 500/)).toHaveCount(0);
+	await expect(page.getByText('Deterministic fallback active')).toBeVisible();
+
+	// No credential means no model turn: the router must never be contacted.
+	expect(chatCalls).toBe(0);
+});
+
 test('exposes one endpoint slot per AI task', async ({ page }) => {
 	await ready(page);
 	await page.getByRole('button', { name: 'Inference' }).click();
@@ -74,6 +104,25 @@ test('names the detected dialect and honours an explicit override', async ({ pag
 
 	await page.locator('#dialect-select').selectOption('sqlite');
 	await expect(pill).toContainText('OVERRIDE: SQLITE');
+});
+
+test('plans the selected statement of a multi-statement script and batches all of them', async ({ page }) => {
+	await ready(page);
+
+	await page.locator('#sql').fill(
+		'SELECT o.id FROM orders o WHERE o.id = 918273;\n' +
+			'SELECT c.id, c.country FROM customers c WHERE c.id = 4242;'
+	);
+	const picker = page.locator('#statement-select');
+	await expect(picker).toBeVisible();
+	await expect(picker.locator('option')).toHaveCount(2);
+
+	await picker.selectOption('1');
+	await runPlan(page);
+
+	const plan = panel(page, 'Plan cost');
+	await expect(plan).toContainText(/on customers/);
+	await expect(panel(page, 'Query')).toContainText('Batch: 2 statement(s)');
 });
 
 test('applies a ranked candidate to the catalog and recomputes', async ({ page }) => {
