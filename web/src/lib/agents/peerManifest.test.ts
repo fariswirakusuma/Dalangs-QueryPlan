@@ -12,14 +12,15 @@ describe('selectPeerNetwork', () => {
 		expect(selectPeerNetwork(manifest, 'transit')).toEqual({
 			definitionRef: '/networks/transit.json',
 			declaredFront: 'guide',
-			peerId: 'transit'
+			peerId: 'transit',
+			networkName: 'transit'
 		});
 	});
 
 	it('fails closed when the requested name is absent', () => {
 		const manifest = { networks: [{ name: 'transit', hocon: '/transit.json' }] };
 		expect(selectPeerNetwork(manifest, 'other')).toEqual({
-			error: 'peer manifest has no network named other'
+			error: 'Network "other" not found in peer manifest'
 		});
 	});
 
@@ -28,7 +29,8 @@ describe('selectPeerNetwork', () => {
 		expect(selectPeerNetwork(manifest, 'transit')).toEqual({
 			definitionRef: 'https://peer.example/transit.json',
 			declaredFront: undefined,
-			peerId: 'transit'
+			peerId: 'transit',
+			networkName: 'transit'
 		});
 	});
 
@@ -43,7 +45,8 @@ describe('selectPeerNetwork', () => {
 		expect(selectPeerNetwork(manifest, 'dalangs_queryplan')).toEqual({
 			definitionRef: '/dalangs_network.json',
 			declaredFront: 'query_orchestrator',
-			peerId: 'dalangs_queryplan'
+			peerId: 'dalangs_queryplan',
+			networkName: 'dalangs_queryplan'
 		});
 		expect(selectPeerNetwork(manifest, 'other')).toHaveProperty('error');
 	});
@@ -53,5 +56,11 @@ describe('selectPeerNetwork', () => {
 		expect(selectPeerNetwork(manifest)).toEqual({
 			error: 'peer manifest publishes multiple networks; use <base>/<network>'
 		});
+	});
+
+	it('prefers the published network name over the requested alias', () => {
+		const manifest = { network: { id: 'peer', name: 'canonical', hocon: '/n.json' } };
+		const selected = selectPeerNetwork(manifest, 'peer');
+		expect('networkName' in selected ? selected.networkName : null).toBe('canonical');
 	});
 });

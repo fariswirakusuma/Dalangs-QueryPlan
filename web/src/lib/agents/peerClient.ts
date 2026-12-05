@@ -9,10 +9,17 @@
 import type { NetworkDefinition } from '#lib/types/agent';
 import type { MetricsSink } from '#lib/types/telemetry';
 import type { ConsentGate } from './consentGuard';
-import { SlyData } from './slydataGuard';
+import { SlyData, stripInboundSlyData } from './slydataGuard';
 import { executePeerFrontAgent } from './peerExecutor';
 import type { InferenceConfig } from './inference';
-import { parsePeerReference, resolvePeerDefinitionUrl, validateMcpUrl, type PeerReference, type PeerResult } from './peerUrl';
+import {
+	destinationIdentity,
+	parsePeerReference,
+	resolvePeerDefinitionUrl,
+	validateMcpUrl,
+	type PeerReference,
+	type PeerResult
+} from './peerUrl';
 import { selectPeerNetwork } from './peerManifest';
 import { PeerTransport } from './peerTransport';
 import { validatePeerNetwork } from './validator';
@@ -84,7 +91,7 @@ export class PeerClient {
 
 			// The destination identity is not known until the manifest loads, so
 			// the allow-list is resolved there. An undeclared peer gets nothing.
-			return this.#loadAndExecutePeer(ref, input, null);
+			return this.#loadAndExecutePeer(ref, input);
 		}
 
 		const peer = this.#network.peers[0];
@@ -106,9 +113,9 @@ export class PeerClient {
 			return { outcome: 'refused', source: 'consent', detail: 'visitor declined', keySent: false };
 		}
 
-		// The caller's per-peer allow-list is the destination-scoped policy;
-		// the peer manifest may narrow it further but never widen it.
-		const direct = await this.#loadAndExecutePeer(ref, input, peer.sly_data_in);
+		// The destination identity is resolved from the loaded manifest; the
+		// peer manifest may narrow the allow-list further but never widen it.
+		const direct = await this.#loadAndExecutePeer(ref, input);
 		// Falling back is only safe when the connection never opened: a request
 		// that was dispatched and then timed out reports unknown_outcome and is
 		// never retried, because a retry could repeat a write.
@@ -180,9 +187,21 @@ export class PeerClient {
 		}
 	}
 
-	/** Exact identity only: a near-miss id gets no fields, never a fallback list. */
-	#destinationAllowList(peerId: string): readonly string[] {
-		return this.#network.peers.find((entry) => entry.id === peerId)?.sly_data_in ?? [];
+	/** Exact destination identity only: a near-miss URL gets no fields. */
+	#destinationAllowList(destination: string): readonly string[] {
+		for (const peer of this.#network.peers) {
+			let ref: PeerReference;
+			try {
+				ref = parsePeerReference(peer.manifest);
+			} catch {
+				continue;
+			}
+			if (!ref.networkName) continue;
+			if (destinationIdentity(ref.manifestUrl, ref.networkName) === destination) {
+				return peer.sly_data_in;
+			}
+		}
+		return [];
 	}
 
 	#preparePeerSlyData(
@@ -249,41 +268,28 @@ export class PeerClient {
 
 	async #loadAndExecutePeer(
 		ref: PeerReference,
-		input: { query: string; planSummary: string; catalogStats?: unknown },
-		allowedFields: readonly string[] | null
+		input: { query: string; planSummary: string; catalogStats?: unknown }
 	): Promise<PeerResult> {
-		let manifestUrl = ref.manifestUrl;
-		let requested = ref.networkName;
+		// No fallback URL: the manifest is the exact one the visitor consented
+		// to. A miss is a failure, never a retry against a different document.
+		const manifestUrl = ref.manifestUrl;
 		const manifestFetch = await this.#fetchWithConsent(manifestUrl);
-		let manifestData: unknown;
-		if ('result' in manifestFetch) {
-			// `.../agents/<name>` may actually have been a site base. Retry only
-			// when the spec-style manifest URL never opened; a timeout or a
-			// manifest that was found but lacks the exact network fails closed.
-			if (manifestFetch.result.outcome !== 'unreachable' || !ref.networkName || !ref.fallbackManifestUrl) {
-				return { ...manifestFetch.result, keySent: false };
-			}
-			const fallback = await this.#fetchWithConsent(ref.fallbackManifestUrl);
-			if ('result' in fallback) return { ...manifestFetch.result, keySent: false };
-			manifestData = fallback.data;
-			manifestUrl = ref.fallbackManifestUrl;
-			requested = undefined;
-		} else {
-			manifestData = manifestFetch.data;
-		}
+		if ('result' in manifestFetch) return { ...manifestFetch.result, keySent: false };
+		const manifestData: unknown = manifestFetch.data;
 
 		const manifest = isRecord(manifestData) ? manifestData : {};
-		const selected = selectPeerNetwork(manifest, requested);
+		const selected = selectPeerNetwork(manifest, ref.networkName);
 		if ('error' in selected) {
 			this.#metrics.record('operation_outcome_status', 'failed');
 			return { outcome: 'refused', source: 'peer_validation', detail: selected.error, keySent: false };
 		}
 		const { definitionRef, declaredFront, peerId } = selected;
 
-		// Destination-scoped: a custom URL's allow-list comes from the exact
-		// loaded network identity, never from this network's global peer_allowed
-		// fields. Undeclared identity means no private field travels.
-		const allowed = allowedFields ?? this.#destinationAllowList(peerId);
+		// Destination-scoped: the allow-list is keyed by the loaded network's
+		// exact identity, never inherited from the caller's peer entry or the
+		// first hop. Undeclared identity means no private field travels.
+		const destination = destinationIdentity(manifestUrl, selected.networkName);
+		const allowed = this.#destinationAllowList(destination);
 		const exported = this.#preparePeerSlyData(input, allowed);
 
 		const peerSly =
@@ -352,7 +358,10 @@ export class PeerClient {
 			metrics: this.#metrics,
 			timeoutMs: this.#transport.timeoutMs
 		});
-		return { ...result, keySent: false };
+		// Inbound is filtered by the same destination policy: a peer cannot hand
+		// back a private field this network never allowed across the boundary.
+		const declared = this.#network.sly_data.fields.map((field) => field.name);
+		return { ...result, body: stripInboundSlyData(result.body, allowed, declared), keySent: false };
 	}
 }
 

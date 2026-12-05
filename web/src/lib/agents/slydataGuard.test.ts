@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { SlyData } from './slydataGuard';
+import { SlyData, stripInboundSlyData } from './slydataGuard';
 
 const fields = [
 	{ name: 'catalog_stats', scope: 'local_only' as const },
@@ -39,5 +39,29 @@ describe('SlyData', () => {
 		const sly = new SlyData(fields);
 		sly.put('catalog_stats', { rows: 1 });
 		expect(sly.exportForPeer()).toEqual({ data: {}, filtered: 1 });
+	});
+});
+
+describe('stripInboundSlyData', () => {
+	const declared = fields.map((field) => field.name);
+
+	it('keeps only allow-listed sly_data keys and strips declared top-level fields', () => {
+		const body = {
+			sly_data: { query_text: 'SELECT 1', catalog_stats: { rows: 5 } },
+			catalog_stats: { rows: 5 },
+			peer: 'p'
+		};
+		expect(stripInboundSlyData(body, ['query_text'], declared)).toEqual({
+			sly_data: { query_text: 'SELECT 1' },
+			peer: 'p'
+		});
+		// The input is untouched.
+		expect(body.sly_data.catalog_stats).toEqual({ rows: 5 });
+		expect(body.catalog_stats).toEqual({ rows: 5 });
+	});
+
+	it('returns a non-object body unchanged', () => {
+		expect(stripInboundSlyData('plain', ['query_text'], declared)).toBe('plain');
+		expect(stripInboundSlyData(null, [], declared)).toBeNull();
 	});
 });

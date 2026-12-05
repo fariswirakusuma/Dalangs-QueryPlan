@@ -47,7 +47,7 @@ import {
 	type McpServer
 } from '#lib/mcp/client';
 import { flattenCatalog, parseExplainPayload, parseIntrospectPayload } from '#lib/mcp/catalog';
-import { classifyStatement, type ApplyRequest } from '#lib/mcp/apply';
+import { classifyStatement, validateApplyRequest, type ApplyRequest } from '#lib/mcp/apply';
 import { SlyCredentialStore } from './slydataGuard';
 import { buildExportBundle, bundleFiles, type ExportFile } from '#lib/export/bundle';
 import { buildSchemaSql } from '#lib/export/schema';
@@ -68,6 +68,7 @@ import { splitStatements } from '#lib/catalog/sqlStatements';
 import type { FederatedPreset } from '#lib/catalog/presets';
 import { resolveDeclaredServer } from '#lib/mcp/endpoint';
 import { validateMcpUrl } from './peerUrl';
+import { applyLinkOverrides } from './links';
 import { validateAgainst, validateContractSet } from './validator';
 
 export type SessionStatus = 'loading' | 'ready' | 'error';
@@ -471,7 +472,7 @@ export class PlaygroundSession {
 				return;
 			}
 
-			this.network = definition;
+			this.network = applyLinkOverrides(definition);
 			this.#modelPolicy = manifest.inference.model_policy;
 			const presetUrls = manifest.cors.documents.filter((path) => path.startsWith('/presets/'));
 			this.catalogStore.presets = await Promise.all(presetUrls.map((path) => getJson<Preset>(path)));
@@ -1424,12 +1425,20 @@ export class PlaygroundSession {
 			this.mcpNote = 'Connect an MCP server that exposes explain_plan before applying.';
 			return;
 		}
-		this.mcpApply = {
+		const request: ApplyRequest = {
 			server: server.url,
 			origin: new URL(server.url).origin,
 			ddl,
 			classification: classifyStatement(ddl)
 		};
+		// The modal shows target, origin and exact DDL; reject a malformed
+		// request before it can be displayed or confirmed.
+		const problems = validateApplyRequest(request);
+		if (problems.length > 0) {
+			this.mcpNote = `Fail-closed: ${problems.join('; ')}`;
+			return;
+		}
+		this.mcpApply = request;
 		// Start the consent-wait clock for the write/destructive decision.
 		this.#mcpOpenedAt = performance.now();
 	}
