@@ -30,15 +30,15 @@ The cost model runs inside the visitor's browser as a Local Site Action in a Web
 
 ## Screenshots
 
-| Overview | Query Optimization |
+| Overview | Query & Batch Workbench |
 | --- | --- |
-| ![Overview](docs/screenshots/overview.png) | ![Query Optimization](docs/screenshots/optimization.png) |
+| ![Overview](docs/screenshots/overview.png) | ![Query & Batch Workbench](docs/screenshots/optimization.png) |
 
 | WASM & BATCH TELEMETRY | Inference / BYOK |
 | --- | --- |
 | ![WASM & BATCH TELEMETRY](docs/screenshots/telemetry.png) | ![Inference](docs/screenshots/inference.png) |
 
-Banner source: [`docs/banner.html`](docs/banner.html). Industrial light enterprise theme, captured on Chromium at 1440 px wide. Figma source: [Dalangs QueryPlan — UI & Motion](https://www.figma.com/design/RFWVJq1T807hHXz4wRbly7).
+Banner source: [`docs/banner.html`](docs/banner.html). Industrial light instrument theme, captured on Chromium at 1440 px wide. Figma source: [Dalangs QueryPlan — UI & Motion](https://www.figma.com/design/RFWVJq1T807hHXz4wRbly7?node-id=7-2) (refreshed capture of this theme).
 
 ### Interaction design
 
