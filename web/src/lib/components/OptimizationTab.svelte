@@ -102,6 +102,7 @@
 			messages={session.assistantMessages}
 			busy={session.assistantBusy}
 			error={session.assistantError}
+			model={session.assistantModel}
 			onAsk={(text) => void session.askAssistant(text)}
 			onStop={() => session.cancel()}
 			onLoadSql={(sql) => session.loadAssistantSql(sql)}

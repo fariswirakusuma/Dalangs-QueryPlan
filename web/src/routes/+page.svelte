@@ -174,7 +174,7 @@
 		initial={session.settings}
 		routerDefault={session.inference.routerIsDefault}
 		defaultRouterEndpoint={session.inference.defaultRouterEndpoint}
-		agents={session.agentNames}
+		agents={[...session.agentNames, 'sql_assistant']}
 		unavailable={session.failedModels}
 		onClearUnavailable={() => session.clearFailedModels()}
 		onModelsLoaded={(models) => session.inference.rememberModels(models)}

@@ -30,7 +30,6 @@ export interface InteropCheck {
 const observed = (value: MetricValue | undefined): value is MetricValue => value !== undefined;
 
 export function interopChecks(o: InteropObservation): InteropCheck[] {
-	const accepted = o.networkLoaded && o.contractProblems.length === 0;
 	const rejected = o.networkLoaded && o.contractProblems.length > 0;
 	const peerConsent = o.consentDecisions.filter((entry) => entry.kind === 'peer_network_load');
 	const bounded = observed(o.agentInvocations) && observed(o.delegationDepth);

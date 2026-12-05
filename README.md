@@ -71,13 +71,21 @@ All motion is CSS/SVG only (no animation library) and collapses under `prefers-r
 
 ![Dalangs-QueryPlan-Agentic architecture](assets/drawio/Architecture.png)
 
-Source: [`assets/drawio/Architecture.drawio`](assets/drawio/Architecture.drawio).
+Editable diagram: [`assets/drawio/Architecture.drawio`](assets/drawio/Architecture.drawio). The source includes the SQL Assistant (UI) annotation; the exported PNG is the drawio layout.
 
 Three zones:
 
 - **Build and verification.** Go module in `backend/`, SvelteKit app in `web/`, one CI workflow.
-- **Browser runtime.** SvelteKit UI, JavaScript agent runtime, Wasm worker, WASM & Batch Telemetry panel.
+- **Browser runtime.** SvelteKit UI, SQL Assistant, JavaScript agent runtime, Wasm worker, WASM & Batch Telemetry panel.
 - **External boundaries.** Stateless proxy (`Dockerfile.lambda`, also runnable locally), visitor-supplied inference (BYOK), optional cross-origin peer agent, optional metadata-only MCP services.
+
+The **SQL Assistant** is a UI capability, not a fourth network agent. It has its own
+`sql_assistant` inference slot in the Inference dialog (default router or BYOK,
+configured independently per task) and falls back to the default slot, then
+`query_orchestrator`. `agent-manifest.json` and `dalangs_network.json` are
+unchanged: the published delegation graph is still
+`query_orchestrator` → `plan_detector` / `index_projector`, and the assistant has
+no network identity and cannot be delegated to. See [`docs/assistant.md`](docs/assistant.md).
 
 ### Second-origin peer (Profile 0.3)
 

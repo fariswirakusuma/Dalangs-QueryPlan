@@ -1,5 +1,20 @@
 import { describe, expect, it } from 'vitest';
-import { formatDuration } from './format';
+import { bottleneckLabel, bottleneckTone, formatDuration } from './format';
+
+describe('bottleneck labels', () => {
+	it('names every kind the classifier emits', () => {
+		expect(bottleneckLabel('missing_index')).toBe('MISSING INDEX');
+		expect(bottleneckLabel('full_scan_optimal')).toBe('FULL SCAN OPTIMAL');
+		expect(bottleneckLabel('')).toBe('—');
+	});
+
+	it('reserves red for a fixable access path', () => {
+		expect(bottleneckTone('missing_index')).toBe('bad');
+		expect(bottleneckTone('write_amplification_reject')).toBe('warn');
+		expect(bottleneckTone('full_scan_optimal')).toBe('ok');
+		expect(bottleneckTone('none')).toBe('ok');
+	});
+});
 
 describe('formatDuration', () => {
 	it('switches from ms to s to m as the value grows', () => {

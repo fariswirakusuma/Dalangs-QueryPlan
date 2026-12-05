@@ -22,10 +22,9 @@
 			<DalangsLogo />
 			<span class="pulse" aria-hidden="true"></span>
 			<span class="text-base font-semibold tracking-tight text-[#F8FAFC]">Dalangs QueryPlan</span>
-			<span class="spec hidden lg:inline">PROFILE 0.3 · WASM + SSE</span>
 			<span
-				class="header-subtitle hidden xl:inline-block text-xs font-mono text-[#94A3B8] border-l border-[#334155] pl-3"
-				>Browser-Native Multi-Agent SQL Reasoner & Cost Workbench</span
+				class="header-subtitle hidden lg:inline-block text-xs font-mono text-[#94A3B8] border-l border-[#334155] pl-3"
+				>SQL execution plan optimizer</span
 			>
 		</div>
 		<div class="flex items-center gap-3">
@@ -111,14 +110,6 @@
 		background: #10B981;
 		box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.18);
 		animation: status-pulse 1.8s ease-in-out infinite;
-	}
-	.spec {
-		border-left: 1px solid #334155;
-		padding-left: 0.6rem;
-		color: #94A3B8;
-		font-family: var(--mono);
-		font-size: 10.5px;
-		letter-spacing: 0.08em;
 	}
 	@keyframes status-pulse {
 		50% {

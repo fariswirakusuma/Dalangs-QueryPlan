@@ -18,7 +18,6 @@ export interface ApplyRequest {
 	classification: StatementClass;
 }
 
-const DESTRUCTIVE = new Set(['DROP', 'TRUNCATE', 'ALTER', 'GRANT', 'REVOKE']);
 const WRITE = new Set(['CREATE', 'INSERT', 'UPDATE', 'DELETE', 'REPLACE', 'MERGE', 'COMMENT']);
 
 /** Removes leading line/block comments and returns the uppercased first word. */

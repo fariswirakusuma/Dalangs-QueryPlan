@@ -150,6 +150,9 @@
 		return options.find((model) => model.id === id)?.name ?? id;
 	}
 
+	// Row labels stay human; the ids in aria-labels and element ids are contract.
+	const AGENT_LABELS: Record<string, string> = { sql_assistant: 'SQL Assistant' };
+
 	// Every agent gets a slot row; "inherit" keeps the default endpoint.
 	// svelte-ignore state_referenced_locally
 	for (const agent of agents) {
@@ -326,7 +329,7 @@
 				{#each agents as agent (agent)}
 					<div class="slot">
 						<div class="slot-head">
-							<span class="slot-name">{agent}</span>
+							<span class="slot-name">{AGENT_LABELS[agent] ?? agent}</span>
 							{#if inheritedModel(agent)}
 								<span class="slot-effective">inherits · {inheritedModel(agent)}</span>
 							{/if}

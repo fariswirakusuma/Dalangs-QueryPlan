@@ -30,7 +30,6 @@ import {
 import { parseJsonLoose } from './jsonRepair';
 import type { McpCallResult } from '#lib/mcp/client';
 import type { ConsentGate } from './consentGuard';
-import { SlyData } from './slydataGuard';
 import { composeSummary, detectBottleneck, projectIndexes } from './wasmVerifierTool';
 import { isAbort } from './errors';
 import { PeerClient } from './peerClient';
@@ -824,10 +823,6 @@ export class AgentRuntime {
 			const key = `${String(rec.table ?? '')}|${(Array.isArray(rec.columns) ? rec.columns : []).map(String).join(',')}`;
 			if (typeof rec.rationale === 'string' && rec.rationale) rationaleByKey.set(key, rec.rationale);
 		}
-		const recommended = (scored.recommended ?? []).map((idx) => {
-			const key = `${idx.table}|${idx.columns.join(',')}`;
-			return { ...idx, rationale: rationaleByKey.get(key) ?? `Covers ${idx.columns.join(', ')} for the scored predicate/join path.` };
-		});
 		const rescoredProjection = projectIndexes(scored);
 		// preserve any LLM rationale on accepted recs
 		if (Array.isArray(rescoredProjection.recommended_indexes)) {

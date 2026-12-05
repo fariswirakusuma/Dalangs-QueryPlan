@@ -10,6 +10,7 @@
 		messages,
 		busy,
 		error,
+		model,
 		onAsk,
 		onStop,
 		onLoadSql
@@ -17,6 +18,8 @@
 		messages: AssistantMessage[];
 		busy: boolean;
 		error: string;
+		/** The slot + model the chat will use, from the session. */
+		model: string;
 		onAsk: (text: string) => void;
 		onStop: () => void;
 		onLoadSql: (sql: string) => void;
@@ -38,6 +41,7 @@
 		<span class="chev" aria-hidden="true">▸</span>
 		<span class="title">SQL Assistant</span>
 		<span class="note">UI helper · not a network agent</span>
+		<span class="model">{model}</span>
 	</summary>
 	<div class="assistant-body">
 		<p class="domain">
@@ -137,6 +141,18 @@
 		color: var(--text-muted);
 		font-family: var(--mono);
 		font-size: 10.5px;
+	}
+
+	.model {
+		margin-left: auto;
+		border: 1px solid var(--border-crisp);
+		border-radius: 999px;
+		background: var(--bg-subtle);
+		padding: 0.1rem 0.45rem;
+		color: #0f766e;
+		font-family: var(--mono);
+		font-size: 10px;
+		white-space: nowrap;
 	}
 
 	.assistant-body {

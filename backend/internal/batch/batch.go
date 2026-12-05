@@ -194,8 +194,6 @@ type session struct {
 	discovered  []DiscoveredDatabase
 }
 
-var identPart = regexp.MustCompile(`(?i)^[a-z_][a-z0-9_$]*$`)
-
 func norm(part string) string {
 	part = strings.TrimSpace(part)
 	if len(part) >= 2 {
@@ -302,16 +300,6 @@ func (s *session) flatCatalog() catalog.Catalog {
 		}
 	}
 	return cat
-}
-
-func (s *session) namesFor(ref tableRef) []string {
-	out := []string{ref.qualified}
-	for _, key := range []string{ref.table.Name, ref.schema + "." + ref.table.Name} {
-		if len(s.byName[strings.ToLower(key)]) == 1 {
-			out = append(out, key)
-		}
-	}
-	return out
 }
 
 func (s *session) dbOf(name string) string {

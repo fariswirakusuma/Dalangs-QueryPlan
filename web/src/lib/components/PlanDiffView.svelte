@@ -8,6 +8,7 @@
 	import CandidatesTable from './CandidatesTable.svelte';
 	import ExecutionPlanTreeSvg from './ExecutionPlanTreeSvg.svelte';
 	import PlanCostPanel from './PlanCostPanel.svelte';
+	import { bottleneckTone } from '#lib/format';
 
 	let {
 		result,
@@ -29,6 +30,14 @@
 	// A rejected candidate leaves the plan intact: one "current" tree is the
 	// honest view, not two identical panels.
 	const changed = $derived((result?.plan.deltaPercent ?? 0) > 0.005);
+	// The engine retained the plan because no index beats it: the tree must not
+	// paint the scan as a problem.
+	const retainedOptimal = $derived(
+		!changed &&
+			(result?.bottleneck.bottleneck === 'full_scan_optimal' ||
+				result?.bottleneck.bottleneck === 'none')
+	);
+	const kindTone = $derived(bottleneckTone(result?.bottleneck.bottleneck ?? ''));
 	const candidateRows = $derived(
 		result
 			? [
@@ -84,12 +93,27 @@
 		<h3>Execution plan tree</h3>
 		{#if changed}
 			<div class="plan-trees">
-				<ExecutionPlanTreeSvg node={result.plan.planTree.baseline} label="Baseline" tone="baseline" />
-				<ExecutionPlanTreeSvg node={result.plan.planTree.projected} label="Projected" tone="projected" />
+				<ExecutionPlanTreeSvg
+					node={result.plan.planTree.baseline}
+					label="Baseline"
+					tone="baseline"
+					optimal={retainedOptimal}
+				/>
+				<ExecutionPlanTreeSvg
+					node={result.plan.planTree.projected}
+					label="Projected"
+					tone="projected"
+					optimal={retainedOptimal}
+				/>
 			</div>
 		{:else}
 			<div class="plan-trees single">
-				<ExecutionPlanTreeSvg node={result.plan.planTree.baseline} label="Current plan" tone="projected" />
+				<ExecutionPlanTreeSvg
+					node={result.plan.planTree.baseline}
+					label="Current plan"
+					tone="projected"
+					optimal={retainedOptimal}
+				/>
 			</div>
 		{/if}
 	{/if}
@@ -101,7 +125,7 @@
 		{appliedIndexes}
 	/>
 
-	<h3 class="bottleneck-head">Bottleneck · {result.bottleneck.bottleneck}</h3>
+	<h3 class="bottleneck-head {kindTone}">Bottleneck · {result.bottleneck.bottleneck}</h3>
 	<p class="detail">{result.bottleneck.detail}</p>
 
 	{#if result.summary.recommendations.length > 0}
@@ -186,7 +210,16 @@
 		text-transform: uppercase;
 	}
 	h3.bottleneck-head {
+		color: #475569;
+	}
+	h3.bottleneck-head.bad {
 		color: #be123c;
+	}
+	h3.bottleneck-head.warn {
+		color: #b45309;
+	}
+	h3.bottleneck-head.ok {
+		color: #0f766e;
 	}
 	pre {
 		margin: 0;
@@ -215,7 +248,5 @@
 	}
 	.plan-trees.single {
 		grid-template-columns: minmax(0, 1fr);
-		max-width: 20rem;
-		margin-inline: auto;
 	}
 </style>
