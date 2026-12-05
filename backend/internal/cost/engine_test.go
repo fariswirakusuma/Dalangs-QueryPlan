@@ -213,6 +213,18 @@ func TestProjectDropsNonImprovingCandidates(t *testing.T) {
 	}
 }
 
+func TestAcceptedCandidatesRejectsWeakAndWriteHeavy(t *testing.T) {
+	cs := []Candidate{
+		{CostReductionPct: 3, WriteOverheadPct: 7.5},  // too little read gain
+		{CostReductionPct: 40, WriteOverheadPct: 20},  // too much write maintenance
+		{CostReductionPct: 12, WriteOverheadPct: 9.5}, // accepted
+	}
+	count, bestReduction, bestWrite := AcceptedCandidates(cs)
+	if count != 1 || bestReduction != 12 || bestWrite != 9.5 {
+		t.Fatalf("accepted = (%d, %.2f, %.2f), want (1, 12, 9.5)", count, bestReduction, bestWrite)
+	}
+}
+
 func TestProjectCandidatesAllImproveAndExportOnlyThem(t *testing.T) {
 	cat := catalog.Catalog{Tables: []catalog.Table{bigTable("orders", 1_000_000, false)}}
 	q := PlanSpec{Table: "orders", FilterColumn: "customer_id", Selectivity: 0.001}

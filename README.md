@@ -194,6 +194,12 @@ BYOK ships provider presets for **OpenRouter** (the default), **OpenAI**, **Groq
 
 *BYOK verified on a real run: `network validated`, `inference · byok`, and all three agents on `BYOK · openai/gpt-4o-mini`; no key is visible.*
 
+### SQL Assistant
+
+The **SQL Assistant** is a collapsible panel in the right column of **Query & Batch Workbench**. It answers SQL, execution-plan, index, and database-engineering questions grounded in the active catalog: a compact table/column/type/index block capped at 4,096 characters plus the detected dialect, with the last six messages. It uses the active inference slot — the default router or the visitor's BYOK endpoint — and a BYOK key travels only in the `Authorization` header, never in a prompt, trace, or telemetry record.
+
+Returned SQL arrives in fenced `sql` blocks with **Load into SQL Editor**; loading never executes anything. The panel is a UI capability, not a fourth agent: `agent-manifest.json` and `dalangs_network.json` are unchanged and the published graph stays three agents. It has no separate model preflight, router turns inherit the 700-token cap, and BYOK is bounded by the 115 s turn limit. See [`docs/assistant.md`](docs/assistant.md).
+
 ### Plan engine and batch analysis
 
 The wasm module is the only place cost math runs. Its request envelope is `{id, method, params}` and its response is `{id, result, error, meta}`; `meta` carries the `wasm_worker` metrics declared in `web/static/telemetry.json`.

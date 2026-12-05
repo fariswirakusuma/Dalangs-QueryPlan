@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/fariswirakusuma/Dalangs-QueryPlan-Agentic/internal/catalog"
+	"github.com/fariswirakusuma/Dalangs-QueryPlan-Agentic/internal/planner"
 )
 
 func table(name string, rows int, cols ...catalog.Column) catalog.Table {
@@ -128,6 +129,21 @@ func TestSubRowEstimateReportsOneRow(t *testing.T) {
 	}
 	if got := summaryFor(t, resp, 1).Rows; got != 0 {
 		t.Fatalf("an empty table must still report 0 rows, got %v", got)
+	}
+}
+
+func TestRejectedCandidateEndsAsFullScanOptimal(t *testing.T) {
+	// The covering index on bucket buys about 2% here, below the 5% policy, so
+	// the plan must not advertise a missing index the UI would refuse to apply.
+	dbs := []Database{{Name: "tiny", Dialect: "postgres", Schemas: []Schema{{Name: "public", Tables: []catalog.Table{
+		table("metrics", 10_000,
+			catalog.Column{Name: "id", Distinct: 10_000, Indexed: true},
+			catalog.Column{Name: "bucket", Distinct: 280}),
+	}}}}}
+	resp := run(t, Request{Databases: dbs, Statements: []Statement{{SQL: "SELECT id FROM tiny.public.metrics WHERE bucket = 42"}}})
+	summary := summaryFor(t, resp, 0)
+	if summary.Bottleneck != planner.BottleneckFullScanOptimal {
+		t.Fatalf("bottleneck = %q, want %q", summary.Bottleneck, planner.BottleneckFullScanOptimal)
 	}
 }
 

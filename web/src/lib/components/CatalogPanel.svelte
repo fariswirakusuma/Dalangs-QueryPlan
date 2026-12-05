@@ -131,7 +131,7 @@
 		attachNotice = '';
 		const sql = attachSql.trim();
 		if (!sql) {
-			attachError = 'paste a CREATE DATABASE or CREATE TABLE script first';
+			attachError = 'choose or paste a CREATE DATABASE or CREATE TABLE script first';
 			return;
 		}
 		if (!onImport) return;
@@ -159,6 +159,22 @@
 			attachError = error instanceof Error ? error.message : String(error);
 		} finally {
 			attachBusy = false;
+		}
+	}
+
+	// A chosen .sql file fills the textarea for review; Attach from SQL submits.
+	async function loadAttachFile(event: Event): Promise<void> {
+		const input = event.currentTarget as HTMLInputElement;
+		const file = input.files?.[0];
+		if (!file) return;
+		attachError = '';
+		attachNotice = '';
+		try {
+			attachSql = await file.text();
+		} catch (error) {
+			attachError = error instanceof Error ? error.message : String(error);
+		} finally {
+			input.value = '';
 		}
 	}
 
@@ -307,6 +323,14 @@
 				</select>
 			{:else}
 				<label for="attach-sql">SQL script</label>
+				<input
+					id="attach-file"
+					class="file-input"
+					type="file"
+					accept=".sql,text/plain"
+					onchange={loadAttachFile}
+				/>
+				<label class="btn-mini file-label" for="attach-file">Choose .sql file</label>
 				<textarea
 					id="attach-sql"
 					bind:value={attachSql}
@@ -528,6 +552,21 @@
 		resize: vertical;
 		font-family: var(--mono);
 		font-size: 12px;
+	}
+
+	.file-input {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		opacity: 0;
+		pointer-events: none;
+	}
+
+	.file-label {
+		justify-self: start;
+		display: inline-flex;
+		align-items: center;
+		cursor: pointer;
 	}
 
 	.mode-toggle {

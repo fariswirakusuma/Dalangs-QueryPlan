@@ -150,7 +150,7 @@ object. No zip library or server is involved in the bundle path.
 
 ## 6-stage runtime lifecycle
 
-The sequence below is the runtime's actual order.
+The sequence below is the runtime's actual order. The collapsible **SQL Assistant** panel is a UI capability over the active inference slot; it is outside the published delegation graph and is not named in `agent-manifest.json` or `dalangs_network.json`.
 
 ### 1. Discovery
 

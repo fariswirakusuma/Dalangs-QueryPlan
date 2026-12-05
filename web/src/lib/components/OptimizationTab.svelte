@@ -4,6 +4,7 @@
 	import type { PlaygroundSession } from '#lib/agents/session.svelte';
 	import { formatDuration } from '#lib/format';
 	import AgentLoopTimeline from './AgentLoopTimeline.svelte';
+	import AssistantPanel from './AssistantPanel.svelte';
 	import CatalogPanel from './CatalogPanel.svelte';
 	import Panel from './Panel.svelte';
 	import PlanDiffView from './PlanDiffView.svelte';
@@ -96,6 +97,15 @@
 		{#if session.result && session.result.trace.length > 0}
 			<RationalePanel result={session.result} onAskPeer={() => void session.askPeer()} />
 		{/if}
+
+		<AssistantPanel
+			messages={session.assistantMessages}
+			busy={session.assistantBusy}
+			error={session.assistantError}
+			onAsk={(text) => void session.askAssistant(text)}
+			onStop={() => session.cancel()}
+			onLoadSql={(sql) => session.loadAssistantSql(sql)}
+		/>
 
 		<AgentLoopTimeline
 			agents={session.agentNames}

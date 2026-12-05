@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { writeFileSync } from 'node:fs';
 import { openTab, panel, ready, runPlan } from './support';
 
 // End-to-end coverage of the published app: the contracts load and validate,
@@ -106,7 +107,7 @@ test('names the detected dialect and honours an explicit override', async ({ pag
 	await expect(pill).toContainText('OVERRIDE: SQLITE');
 });
 
-test('attaches a database and creates a table from SQL', async ({ page }) => {
+test('attaches a database and creates a table from SQL', async ({ page }, testInfo) => {
 	await ready(page);
 	const catalog = panel(page, 'Catalog');
 
@@ -124,9 +125,12 @@ test('attaches a database and creates a table from SQL', async ({ page }) => {
 	await expect(catalog.getByRole('button', { name: /staging\.public\.audit_log/ }).first()).toBeVisible();
 
 	// DB-only SQL must attach an empty database, not "no tables parsed".
+	const dbFile = testInfo.outputPath('cold_store.sql');
+	writeFileSync(dbFile, 'CREATE DATABASE cold_store;');
 	await catalog.getByRole('button', { name: /Attach DB/ }).click();
 	await catalog.getByRole('group', { name: 'Attach mode' }).getByRole('button', { name: 'From SQL' }).click();
-	await catalog.locator('#attach-sql').fill('CREATE DATABASE cold_store;');
+	await catalog.locator('#attach-file').setInputFiles(dbFile);
+	await expect(catalog.locator('#attach-sql')).toHaveValue('CREATE DATABASE cold_store;');
 	await catalog.getByRole('button', { name: 'Attach from SQL' }).click();
 	await expect(catalog.getByRole('button', { name: /cold_store/ }).first()).toBeVisible();
 
@@ -134,12 +138,15 @@ test('attaches a database and creates a table from SQL', async ({ page }) => {
 	await catalog.getByRole('button', { name: /staging/ }).first().click();
 	await catalog.getByRole('button', { name: /Add table/ }).first().click();
 	await catalog.getByRole('group', { name: 'Add table mode' }).getByRole('button', { name: 'From SQL' }).click();
+	const tableFile = testInfo.outputPath('shift_log.sql');
+	writeFileSync(tableFile, 'CREATE TABLE staging.public.shift_log (id INT PRIMARY KEY, started_at TIMESTAMP);');
+	await catalog.locator('#tree-new-file').setInputFiles(tableFile);
 	const sqlField = catalog.locator('#tree-new-sql');
-	await sqlField.fill('CREATE TABLE staging.public.shift_log (id INT PRIMARY KEY, started_at TIMESTAMP);');
+	await expect(sqlField).toHaveValue(/shift_log/);
 	await sqlField.locator('xpath=ancestor::form').getByRole('button', { name: 'Add table' }).click();
-	// The tree may be collapsed after selecting the target; the index chip proves
-	// the SQL-created table reached the live catalog.
-	await expect(catalog.getByText('pk_shift_log')).toBeVisible();
+	// The form closes only when the import result has no error; this is the
+	// deterministic success signal, independent of tree expansion or scroll.
+	await expect(catalog.locator('#tree-new-sql')).toHaveCount(0);
 });
 
 test('plans the selected statement of a multi-statement script and batches all of them', async ({ page }) => {

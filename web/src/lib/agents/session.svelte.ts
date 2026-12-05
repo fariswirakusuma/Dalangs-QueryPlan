@@ -27,7 +27,13 @@ import { InferenceStore, type InferenceTarget } from '#lib/state/inferenceStore.
 import { WasmBridge } from '#lib/wasm/workerClient';
 import { recordBatchMetrics } from '#lib/telemetry/batch';
 import { ConsentGate, type ConsentDecision, type ConsentKind, type ConsentRequest } from './consentGuard';
-import type { InferenceConfig, InferenceSettings } from './inference';
+import { streamChat, type ChatMessage, type InferenceConfig, type InferenceSettings } from './inference';
+import {
+	ASSISTANT_SYSTEM_PROMPT,
+	buildCatalogContext,
+	trimAssistantHistory,
+	type AssistantMessage
+} from '#lib/assistant/assistant';
 import { AgentRuntime, type ActionClient, type PeerResult, type RunResult } from './orchestrator';
 import { composeSummary, detectBottleneck, projectIndexes } from './wasmVerifierTool';
 import { toRunError, type RunError } from './errors';
@@ -141,6 +147,10 @@ export class PlaygroundSession {
 	dialect = $state<DialectDetection | null>(null);
 	/** Which statement of a multi-statement script the plan path analyzes. */
 	statementIndex = $state(0);
+	/** SQL Assistant thread; displayed and bounded to the last 6 messages. */
+	assistantMessages = $state<AssistantMessage[]>([]);
+	assistantBusy = $state(false);
+	assistantError = $state('');
 
 	/** Per-agent pipeline state for the progress indicator. */
 	agentStatus = $state<Record<string, 'active' | 'done' | 'failed' | 'fallback'>>({});
@@ -176,6 +186,7 @@ export class PlaygroundSession {
 	#runtime?: AgentRuntime;
 	#modelPolicy: ModelPolicy | null = null;
 	#computeController: AbortController | null = null;
+	#assistantController: AbortController | null = null;
 	#credentials = new SlyCredentialStore();
 	#mcp = new MetadataMcpClient({ tokenFor: (endpoint) => this.#credentials.get(endpoint) });
 	#mcpCalls = 0;
@@ -1119,7 +1130,78 @@ export class PlaygroundSession {
 	cancel(): void {
 		this.#computeController?.abort('cancelled by the visitor');
 		this.#computeController = null;
+		this.#assistantController?.abort('cancelled by the visitor');
+		this.#assistantController = null;
 		this.#runtime?.cancel();
+	}
+
+	/**
+	 * SQL Assistant: the same inference client as the agents, but one plain
+	 * chat turn over the system prompt, the bounded catalog context and the
+	 * last six messages. A key only ever travels in the Authorization header.
+	 */
+	async askAssistant(text: string): Promise<void> {
+		const question = text.trim();
+		if (!question || this.assistantBusy) return;
+		const config =
+			this.inference.config() ?? this.inference.agentConfig()['query_orchestrator'] ?? null;
+		if (!config) {
+			this.assistantError = 'Configure inference or BYOK in Settings to use the SQL Assistant.';
+			return;
+		}
+		this.assistantError = '';
+		this.assistantBusy = true;
+		const controller = new AbortController();
+		this.#assistantController = controller;
+		const history = trimAssistantHistory(this.assistantMessages);
+		this.assistantMessages = [
+			...history,
+			{ role: 'user', content: question },
+			{ role: 'assistant', content: '' }
+		];
+		const messages: ChatMessage[] = [
+			{ role: 'system', content: ASSISTANT_SYSTEM_PROMPT },
+			{ role: 'system', content: buildCatalogContext(this.catalog, this.resolvedDialect) },
+			...history,
+			{ role: 'user', content: question }
+		];
+		try {
+			const result = await streamChat(config, messages, [], {
+				signal: controller.signal,
+				ttftTimeoutMs: 45_000,
+				idleTimeoutMs: 15_000,
+				onDelta: (delta) => {
+					const last = this.assistantMessages.at(-1);
+					if (last?.role !== 'assistant') return;
+					this.assistantMessages = [
+						...this.assistantMessages.slice(0, -1),
+						{ ...last, content: last.content + delta }
+					];
+				}
+			});
+			if (result.text.trim() === '' && !controller.signal.aborted) {
+				this.assistantMessages = this.assistantMessages.slice(0, -1);
+				this.assistantError = 'The assistant returned no text.';
+			}
+		} catch (error) {
+			const last = this.assistantMessages.at(-1);
+			if (last?.role === 'assistant' && last.content === '') {
+				this.assistantMessages = this.assistantMessages.slice(0, -1);
+			}
+			if (!controller.signal.aborted) {
+				this.assistantError = error instanceof Error ? error.message : String(error);
+			}
+		} finally {
+			if (this.#assistantController === controller) this.#assistantController = null;
+			this.assistantBusy = false;
+			this.assistantMessages = trimAssistantHistory(this.assistantMessages);
+		}
+	}
+
+	/** Loads a suggested statement for review; it never runs automatically. */
+	loadAssistantSql(sql: string): void {
+		this.sql = sql;
+		this.statementIndex = 0;
 	}
 
 	async askPeer(): Promise<void> {
