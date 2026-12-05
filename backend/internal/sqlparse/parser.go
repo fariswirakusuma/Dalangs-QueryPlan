@@ -1259,7 +1259,7 @@ func (p *parser) parsePredicate() (Expr, error) {
 			return &CompareExpr{Column: column, Op: tok.Text, Subquery: sub}, nil
 		}
 		// `col = other_col` is a join predicate; `col = value` is a filter.
-		if next := p.peek(); next.Kind == KindIdent && !next.IsKeyword("null") {
+		if next := p.peek(); next.Kind == KindIdent && !isBoolOrNull(next) {
 			other, err := p.parseColumnRef()
 			if err != nil {
 				return nil, err
@@ -1305,11 +1305,24 @@ func (p *parser) parseFuncPredicate() (Expr, error) {
 		return nil, p.errorf(op, "expected a comparison operator after %s(), found %s", fn.Name, op.describe())
 	}
 	p.next()
+	if next := p.peek(); next.Kind == KindIdent && !isBoolOrNull(next) {
+		other, err := p.parseColumnRef()
+		if err != nil {
+			return nil, err
+		}
+		return &FuncCompareExpr{Function: fn.Name, Column: fn.Column, Op: op.Text, Other: &other, Pos: name.Pos}, nil
+	}
 	value, err := p.parseLiteral()
 	if err != nil {
 		return nil, err
 	}
 	return &FuncCompareExpr{Function: fn.Name, Column: fn.Column, Op: op.Text, Literal: &value, Pos: name.Pos}, nil
+}
+
+// isBoolOrNull reports the identifiers parseLiteral owns, so they are never
+// mistaken for a column reference on the right of a comparison.
+func isBoolOrNull(tok Token) bool {
+	return tok.IsKeyword("null") || tok.IsKeyword("true") || tok.IsKeyword("false")
 }
 
 func (p *parser) parseIn(column ColumnRef, negated bool, pos Position) (Expr, error) {
@@ -1412,9 +1425,13 @@ func (p *parser) parseLiteral() (Literal, error) {
 		p.next()
 		return Literal{Kind: "number", Text: tok.Text, Pos: tok.Pos}, nil
 	case KindIdent:
-		if tok.IsKeyword("null") {
+		switch {
+		case tok.IsKeyword("null"):
 			p.next()
 			return Literal{Kind: "null", Pos: tok.Pos}, nil
+		case tok.IsKeyword("true"), tok.IsKeyword("false"):
+			p.next()
+			return Literal{Kind: "bool", Text: strings.ToLower(tok.Text), Pos: tok.Pos}, nil
 		}
 	}
 	return Literal{}, p.errorf(tok, "expected a literal value, found %s", tok.describe())

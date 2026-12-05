@@ -55,7 +55,11 @@ func collectColumns(expr Expr, out map[string]bool) {
 		out[node.Column.Name] = true
 	case *FuncCompareExpr:
 		// Non-sargable: a function prevents any index on the column, so it must
-		// not become the FilterColumn.
+		// not become the FilterColumn. A column on the right is still referenced
+		// (a function-built join key).
+		if node.Other != nil {
+			out[node.Other.Name] = true
+		}
 	case *ArithExpr:
 		// Same as above: `col + 1` is not indexable.
 	case *BetweenExpr:

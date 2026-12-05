@@ -982,6 +982,19 @@ func stripOuter(expr sqlparse.Expr, local, outer func(sqlparse.ColumnRef) bool) 
 		}
 		return node, false, nil
 	case *sqlparse.FuncCompareExpr:
+		if node.Other != nil {
+			// A function-built join key correlates like any other comparison.
+			columnLocal := local(node.Column)
+			otherLocal := local(*node.Other)
+			if columnLocal && otherLocal {
+				return node, false, nil
+			}
+			if (columnLocal || otherLocal) && outer != nil &&
+				((!columnLocal && outer(node.Column)) || (!otherLocal && outer(*node.Other))) {
+				return node, true, nil
+			}
+			return node, false, nil
+		}
 		if !local(node.Column) {
 			if outer != nil && outer(node.Column) {
 				return nil, true, nil

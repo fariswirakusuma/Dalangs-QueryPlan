@@ -44,9 +44,15 @@
 		const notice = importNotice;
 		if (!notice) return '';
 		const count = notice.tables ?? 0;
-		const parts = [`Imported ${count} table${count === 1 ? '' : 's'}`];
+		const parts = [
+			count === 0
+				? `Attached ${notice.databases} database${notice.databases === 1 ? '' : 's'}`
+				: `Imported ${count} table${count === 1 ? '' : 's'}`
+		];
 		if (notice.dialect) parts.push(dialectLabel(notice.dialect));
-		if (notice.databases > 0) parts.push(`${notice.databases} database(s)`);
+		if (count > 0 && notice.databases > 0) {
+			parts.push(`${notice.databases} database${notice.databases === 1 ? '' : 's'}`);
+		}
 		if (notice.destructive) {
 			parts.push('contains destructive statements — ignored, nothing executed');
 		} else if (notice.ignored) {

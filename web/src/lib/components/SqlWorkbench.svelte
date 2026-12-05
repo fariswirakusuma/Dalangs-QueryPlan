@@ -150,21 +150,49 @@
 </div>
 
 <div class="sql-toolbar">
-	<label for="dialect-select">Dialect</label>
-	<select
-		id="dialect-select"
-		value={dialectOverride}
-		onchange={(event) => onDialectChange(event.currentTarget.value as 'auto' | SqlDialect)}
-		disabled={running}
-	>
-		{#each DIALECT_OPTIONS as option (option.value)}
-			<option value={option.value}>{option.label}</option>
-		{/each}
-	</select>
-	<span class="dialect-pill" data-testid="dialect-pill" title={cueTitle}>
-		{pill}
-		{#if confidence !== null}<span class="pct">{confidence}%</span>{/if}
-	</span>
+	<div class="toolbar-left">
+		<label for="dialect-select">Dialect</label>
+		<select
+			id="dialect-select"
+			value={dialectOverride}
+			onchange={(event) => onDialectChange(event.currentTarget.value as 'auto' | SqlDialect)}
+			disabled={running}
+		>
+			{#each DIALECT_OPTIONS as option (option.value)}
+				<option value={option.value}>{option.label}</option>
+			{/each}
+		</select>
+		<span class="dialect-pill" data-testid="dialect-pill" title={cueTitle}>
+			{pill}
+			{#if confidence !== null}<span class="pct">{confidence}%</span>{/if}
+		</span>
+	</div>
+	<div class="toolbar-actions">
+		<button class="btn-compute" onclick={onCompute} disabled={running}>
+			Compute Plan
+		</button>
+		<button class="btn-agentic" onclick={onRun} disabled={running}>
+			Run Agentic Reasoning
+		</button>
+		<button class="btn-soft" type="button" onclick={() => queryFile?.click()} disabled={running}>
+			Load query .sql
+		</button>
+		<input
+			id="query-file"
+			bind:this={queryFile}
+			type="file"
+			accept=".sql,text/plain"
+			hidden
+			onchange={loadQueryFile}
+		/>
+		{#if running}
+			<button class="btn-stop" onclick={onCancel}>Stop Run</button>
+		{/if}
+		<button class="btn-peer" onclick={askPeer} disabled={running || peerBusy}>
+			{peerBusy ? 'Consulting Peer…' : 'Consult Peer Agent'}
+		</button>
+		<span class="shortcut-hint">Ctrl + Enter runs Compute Plan</span>
+	</div>
 </div>
 
 <label for="sql">SQL -> PLAN SUMMARY (COMPILED IN GO WASM WORKER)</label>
@@ -182,47 +210,21 @@
 	rows="7"
 ></textarea>
 
-<div class="action-row">
-	<button class="btn-compute" onclick={onCompute} disabled={running}>
-		Compute Plan
-	</button>
-	<button class="btn-agentic" onclick={onRun} disabled={running}>
-		Run Agentic Reasoning
-	</button>
-	<button class="btn-soft" type="button" onclick={() => queryFile?.click()} disabled={running}>
-		Load query .sql
-	</button>
-	<input
-		id="query-file"
-		bind:this={queryFile}
-		type="file"
-		accept=".sql,text/plain"
-		hidden
-		onchange={loadQueryFile}
-	/>
-	{#if running}
-		<button class="btn-stop" onclick={onCancel}>Stop Run</button>
-	{/if}
-	{#if statements.length > 1}
-		<label class="statement-picker" for="statement-select">
-			<span>Statement</span>
-			<select
-				id="statement-select"
-				value={statementIndex}
-				onchange={(event) => onStatementChange(Number(event.currentTarget.value))}
-				disabled={running}
-			>
-				{#each statements as statement, index (index)}
-					<option value={index}>{index + 1} · {statementLabel(statement)}</option>
-				{/each}
-			</select>
-		</label>
-	{/if}
-	<button class="btn-peer" onclick={askPeer} disabled={running || peerBusy}>
-		{peerBusy ? 'Consulting Peer…' : 'Consult Peer Agent'}
-	</button>
-	<span class="shortcut-hint">Ctrl + Enter runs Compute Plan</span>
-</div>
+{#if statements.length > 1}
+	<label class="statement-picker" for="statement-select">
+		<span>Statement</span>
+		<select
+			id="statement-select"
+			value={statementIndex}
+			onchange={(event) => onStatementChange(Number(event.currentTarget.value))}
+			disabled={running}
+		>
+			{#each statements as statement, index (index)}
+				<option value={index}>{index + 1} · {statementLabel(statement)}</option>
+			{/each}
+		</select>
+	</label>
+{/if}
 {#if statements.length > 1}
 	<p class="statement-hint">
 		Batch grounds all {statements.length} statements; the plan shows statement {statementIndex + 1}.
@@ -386,14 +388,27 @@
 		display: flex;
 		flex-wrap: wrap;
 		align-items: center;
-		gap: 0.45rem;
-		margin-bottom: 0.4rem;
+		justify-content: space-between;
+		gap: 0.4rem 0.6rem;
+		margin-bottom: 0.55rem;
 		padding: 0.3rem 0.45rem;
 		border: 1px solid var(--border-crisp);
 		border-radius: 6px;
-		background: rgb(241 245 249 / 0.8);
+		background: rgb(241 245 249 / 0.6);
+	}
+	.toolbar-left,
+	.toolbar-actions {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 0.4rem;
+		min-width: 0;
+	}
+	.toolbar-actions {
+		margin-left: auto;
 	}
 	.sql-toolbar label {
+		margin-bottom: 0;
 		color: var(--text-muted);
 		font-family: var(--mono);
 		font-size: 10px;
@@ -428,19 +443,7 @@
 		font-variant-numeric: tabular-nums;
 	}
 
-	.action-row {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: center;
-		gap: 0.5rem;
-		margin-top: 0.75rem;
-		overflow: visible;
-	}
-
-	.action-row button {
-		font-size: 0.75rem;
-		font-weight: 500;
-		padding: 0.5rem 0.875rem;
+	.toolbar-actions button {
 		border-radius: 6px;
 		cursor: pointer;
 		transition:
@@ -450,7 +453,7 @@
 			box-shadow 0.15s ease,
 			transform 0.15s var(--ease-out-soft);
 	}
-	.action-row button:hover:not(:disabled) {
+	.toolbar-actions button:hover:not(:disabled) {
 		transform: translateY(-1px);
 	}
 	.run-progress {
@@ -479,7 +482,7 @@
 		}
 	}
 
-	.action-row button:disabled {
+	.toolbar-actions button:disabled {
 		opacity: 0.55;
 		cursor: not-allowed;
 	}
@@ -518,14 +521,16 @@
 	}
 
 	.btn-compute {
-		background-color: #ECFDF5;
-		color: #0F766E;
-		border: 1px solid #0D9488;
+		background-color: #0d9488;
+		color: #ffffff;
+		border: 1px solid #0f766e;
+		font-size: 0.75rem;
 		font-weight: 700;
+		padding: 0.45rem 0.75rem;
 	}
 
 	.btn-compute:hover:not(:disabled) {
-		background-color: #D1FAE5;
+		background-color: #0f766e;
 	}
 
 	.btn-compute:focus-visible {
@@ -534,16 +539,17 @@
 	}
 
 	.btn-agentic {
-		background-color: #4338CA;
-		color: #FFFFFF;
-		border: 1px solid #4338CA;
-		font-weight: 700;
+		background-color: #eef2ff;
+		color: #3730a3;
+		border: 1px solid #6366f1;
+		font-size: 0.75rem;
+		font-weight: 600;
+		padding: 0.45rem 0.7rem;
 	}
 
 	.btn-agentic:hover:not(:disabled) {
-		background-color: #3730A3;
-		border-color: #3730A3;
-		box-shadow: 0 8px 18px -8px rgba(67, 56, 202, 0.65);
+		background-color: #e0e7ff;
+		border-color: #4f46e5;
 	}
 
 	.tag.key-guard {
@@ -561,21 +567,29 @@
 		background-color: #dc2626;
 		color: #ffffff;
 		border: 1px solid #b91c1c;
+		font-size: 0.75rem;
+		font-weight: 600;
+		padding: 0.45rem 0.7rem;
 	}
 
 	.btn-stop:hover:not(:disabled) {
 		background-color: #b91c1c;
 	}
 
+	.btn-soft,
 	.btn-peer {
 		background-color: #ffffff;
 		color: #1e293b;
 		border: 1px solid #cbd5e1;
-		padding: 0.5rem 0.75rem;
+		font-size: 11.5px;
+		font-weight: 500;
+		padding: 0.32rem 0.6rem;
 	}
 
+	.btn-soft:hover:not(:disabled),
 	.btn-peer:hover:not(:disabled) {
 		background-color: #f1f5f9;
+		border-color: #94a3b8;
 	}
 
 	.batch-error {
@@ -585,10 +599,9 @@
 	}
 
 	.shortcut-hint {
-		margin-left: auto;
 		color: var(--text-muted);
 		font-family: var(--mono);
-		font-size: 11px;
+		font-size: 10.5px;
 	}
 	.run-hint {
 		margin: 0.45rem 0 0;
@@ -630,7 +643,7 @@
 	}
 
 	@media (max-width: 768px) {
-		.action-row button {
+		.toolbar-actions button {
 			min-height: 44px;
 		}
 
@@ -638,10 +651,6 @@
 		.chip-del,
 		.chip-add {
 			min-height: 44px;
-		}
-
-		.shortcut-hint {
-			margin-left: 0;
 		}
 	}
 

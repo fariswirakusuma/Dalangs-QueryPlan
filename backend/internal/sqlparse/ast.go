@@ -184,11 +184,14 @@ type ExistsExpr struct {
 }
 
 // FuncCompareExpr is a non-sargable predicate such as `LOWER(status) = 'x'`.
+// Other is set when the right side is a column (`CAST(ts AS DATE) = d.day`),
+// mutually exclusive with Literal.
 type FuncCompareExpr struct {
 	Function string
 	Column   ColumnRef
 	Op       string
 	Literal  *Literal
+	Other    *ColumnRef
 	Pos      Position
 }
 

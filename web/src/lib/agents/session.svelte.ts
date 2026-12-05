@@ -48,11 +48,13 @@ import { buildSchemaSql } from '#lib/export/schema';
 import { mergeCatalogHierarchy, withQualifiedAliases, type CatalogTarget } from '#lib/catalog/tree';
 import {
 	declaredDatabases,
+	declaredSchemas,
 	declaredTableTargets,
 	stripAttachCredentials,
 	type CatalogImportFile,
 	type CatalogImportMode,
 	type CatalogImportResult,
+	type SchemaPlacement,
 	type TablePlacement
 } from '#lib/catalog/import';
 import { dialectLabel } from '#lib/catalog/dialects';
@@ -666,39 +668,90 @@ export class PlaygroundSession {
 			outcome.destructive = destructive > 0;
 			const tables = new Map<string, CatalogTable>();
 			const declared = new Map<string, DiscoveredDatabase>();
+			const schemas: SchemaPlacement[] = [];
 			const rawPlacements: Record<string, TablePlacement> = {};
 			const engines = new Set<string>();
 
 			for (const file of files) {
 				const format = file.name.toLowerCase().endsWith('.csv') ? 'csv' : 'sql';
 				const content = format === 'sql' ? stripAttachCredentials(file.content) : file.content;
+				let declaresDatabase = false;
+				let declaresStructure = false;
 				if (format === 'sql') {
-					for (const database of declaredDatabases(content)) {
-						if (!declared.has(database.name)) declared.set(database.name, database);
-					}
-					Object.assign(rawPlacements, declaredTableTargets(content));
 					const detected = await bridge.call<DialectDetection>('detectDialect', {
 						sql: content,
 						dialect: ''
 					});
-					if (detected.result?.dialect) engines.add(detected.result.dialect);
+					const detectedDialect = detected.result?.dialect ?? '';
+					if (detectedDialect) engines.add(detectedDialect);
+					const fileDatabases = declaredDatabases(content);
+					for (const database of fileDatabases) {
+						if (!declared.has(database.name)) declared.set(database.name, database);
+					}
+					const fileSchemas = declaredSchemas(content);
+					schemas.push(...fileSchemas);
+					for (const schema of fileSchemas) {
+						// `CREATE SCHEMA db.schema` also attaches its database, so a
+						// schema-only script can land in a new tree node.
+						if (schema.database && !declared.has(schema.database)) {
+							declared.set(schema.database, {
+								name: schema.database,
+								dialect: detectedDialect || 'postgres'
+							});
+						}
+					}
+					declaresDatabase =
+						fileDatabases.length > 0 || fileSchemas.some((schema) => Boolean(schema.database));
+					declaresStructure = declaresDatabase || fileSchemas.length > 0;
+					const placements = declaredTableTargets(content);
+					Object.assign(rawPlacements, placements);
+					// No table target means parseCatalog can only return ErrNoTable;
+					// skip it so a database/schema-only script still attaches.
+					if (declaresStructure && Object.keys(placements).length === 0) continue;
 				}
-				const call = await bridge.call<Catalog>('parseCatalog', {
-					format,
-					content,
-					table: tableNameFor(file.name)
-				});
-				for (const table of call.result?.tables ?? []) {
-					if (!tables.has(table.name)) tables.set(table.name, table);
+				try {
+					const call = await bridge.call<Catalog>('parseCatalog', {
+						format,
+						content,
+						table: tableNameFor(file.name)
+					});
+					for (const table of call.result?.tables ?? []) {
+						if (!tables.has(table.name)) tables.set(table.name, table);
+					}
+				} catch (error) {
+					const message = error instanceof Error ? error.message : String(error);
+					// A database/schema-only script has no CREATE TABLE; not fatal.
+					if (format === 'sql' && declaresStructure && /no CREATE TABLE/i.test(message)) continue;
+					throw error;
 				}
 			}
 
-			if (tables.size === 0) return { ...outcome, error: 'no tables were parsed from that input' };
+			// A bare `CREATE SCHEMA analytics` targets the first declared or active
+			// database; that host is part of this attach.
+			if (schemas.some((schema) => !schema.database)) {
+				const host = [...declared.keys()][0] ?? this.catalogDatabases[0]?.name;
+				if (host && !declared.has(host)) {
+					const existing = this.catalogDatabases.find((database) => database.name === host);
+					declared.set(host, { name: host, dialect: existing?.dialect ?? 'postgres' });
+				}
+			}
+			if (tables.size === 0 && declared.size === 0) {
+				return { ...outcome, error: 'no tables were parsed from that input' };
+			}
+			const databases = [...declared.values()];
+			// `CREATE SCHEMA analytics` (one part) lands in the first declared or
+			// active database, matching the engine's session default schema.
+			const schemaTargets = schemas
+				.map((schema) => ({
+					database: schema.database ?? databases[0]?.name,
+					schema: schema.schema
+				}))
+				.filter((target): target is CatalogTarget => Boolean(target.database));
 
 			// One import is one engine. Mixing MySQL and DuckDB tables in a flat
 			// catalog would cost them with the wrong physical profile.
 			const fileDialect = engines.size === 1 ? [...engines][0] : '';
-			if (engines.size > 1) {
+			if (engines.size > 1 && tables.size > 0) {
 				return {
 					...outcome,
 					error: `these files mix ${[...engines].map(dialectLabel).join(' and ')}; import one engine per catalog or attach them as separate databases.`
@@ -707,6 +760,7 @@ export class PlaygroundSession {
 			const activeDialect = this.catalogStore.dialect || this.presetDialect;
 			if (
 				mode === 'merge' &&
+				tables.size > 0 &&
 				this.catalog.tables.length > 0 &&
 				fileDialect &&
 				activeDialect &&
@@ -717,16 +771,26 @@ export class PlaygroundSession {
 					error: `This file is ${dialectLabel(fileDialect)}; the active catalog is ${dialectLabel(activeDialect)}. Use "Replace catalog" or attach it as a separate database.`
 				};
 			}
+			// A table-less import has no engine-bearing DDL; name the engine from
+			// the declared databases instead of the SQL detector's default.
+			const declaredDialects = new Set(
+				databases.map((database) => database.dialect).filter((dialect): dialect is string => Boolean(dialect))
+			);
+			const outcomeDialect =
+				tables.size === 0
+					? declaredDialects.size === 1
+						? [...declaredDialects][0]
+						: ''
+					: fileDialect;
 			outcome.tables = tables.size;
-			outcome.dialect = fileDialect;
+			outcome.databases = databases.length;
+			outcome.dialect = outcomeDialect;
 			// Set the engine before tables are routed, so the tree badge and the
 			// cost profile match the imported file.
-			if (mode === 'replace' || !this.catalogStore.dialect) {
-				this.catalogStore.dialect = fileDialect;
+			if ((mode === 'replace' || !this.catalogStore.dialect) && outcomeDialect) {
+				this.catalogStore.dialect = outcomeDialect;
 			}
 
-			const databases = [...declared.values()];
-			outcome.databases = databases.length;
 			this.discoveredDatabases = databases;
 
 			if (mode === 'replace') {
@@ -745,6 +809,9 @@ export class PlaygroundSession {
 				for (const target of Object.values(placements)) {
 					if (target.schema !== 'public') this.addSchema(target.database, target.schema);
 				}
+				for (const target of schemaTargets) {
+					if (target.schema !== 'public') this.addSchema(target.database, target.schema);
+				}
 			}
 			if (mode === 'replace') {
 				this.tablePlacements = placements;
@@ -753,7 +820,7 @@ export class PlaygroundSession {
 				this.statementIndex = 0;
 				this.dialect = null;
 				this.#scheduleDetect();
-			} else {
+			} else if (tables.size > 0) {
 				const merged = new Map(this.catalog.tables.map((table) => [table.name, table] as const));
 				for (const table of tables.values()) if (!merged.has(table.name)) merged.set(table.name, table);
 				this.tablePlacements = { ...this.tablePlacements, ...placements };

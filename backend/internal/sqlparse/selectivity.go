@@ -105,7 +105,11 @@ func estimate(sc *scope, table catalog.Table, expr Expr) (float64, bool, error) 
 		return clampSelectivity(sel), true, nil
 	case *FuncCompareExpr:
 		// A function blocks the index but still filters rows. Fall back to the
-		// generic selectivity instead of pretending the predicate is free.
+		// generic selectivity instead of pretending the predicate is free. A
+		// column on the right makes this a join predicate; joinKey prices it.
+		if node.Other != nil {
+			return 0, false, nil
+		}
 		tbl, err := sc.resolve(node.Column)
 		if err != nil {
 			return 0, false, err

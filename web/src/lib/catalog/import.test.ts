@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { zipFiles } from '#lib/export/zip';
 import {
 	declaredDatabases,
+	declaredSchemas,
 	declaredTableTargets,
 	readCatalogFiles,
 	stripAttachCredentials
@@ -51,6 +52,22 @@ describe('declaredDatabases', () => {
 	it('deduplicates a database declared twice', () => {
 		const sql = "ATTACH 'a.duckdb' AS lake;\nCREATE DATABASE lake;";
 		expect(declaredDatabases(sql)).toEqual([{ name: 'lake', dialect: 'duckdb' }]);
+	});
+});
+
+describe('declaredSchemas', () => {
+	it('reads db.schema and bare schema names, with IF NOT EXISTS', () => {
+		const sql = [
+			'CREATE SCHEMA warehouse.public;',
+			'CREATE SCHEMA IF NOT EXISTS analytics;',
+			'CREATE SCHEMA "audit"."daily" AUTHORIZATION dba;'
+		].join('\n');
+
+		expect(declaredSchemas(sql)).toEqual([
+			{ database: 'warehouse', schema: 'public' },
+			{ schema: 'analytics' },
+			{ database: 'audit', schema: 'daily' }
+		]);
 	});
 });
 

@@ -6,12 +6,19 @@ WITH date_spine AS (
   SELECT CAST(order_date AS DATE) AS date_key
   FROM raw.orders
 )
-SELECT date_key, EXTRACT(YEAR FROM date_key) AS year
+SELECT
+  date_key,
+  EXTRACT(YEAR FROM date_key) AS year,
+  EXTRACT(QUARTER FROM date_key) AS quarter,
+  CASE
+    WHEN EXTRACT(DOW FROM date_key) IN (0, 6) THEN TRUE
+    ELSE FALSE
+  END AS is_weekend
 FROM date_spine
-GROUP BY date_key, year;
+GROUP BY date_key, year, quarter, is_weekend;
 
 CREATE OR REPLACE TABLE mart.dim_customer AS
-SELECT customer_id, full_name, region
+SELECT customer_id, full_name, city, province, tier
 FROM raw.customers;
 
 CREATE OR REPLACE TABLE mart.dim_product AS
@@ -22,8 +29,8 @@ CREATE OR REPLACE TABLE mart.fct_order_items AS
 SELECT
   oi.order_id,
   oi.customer_id,
-  oi.date_key,
   oi.product_id,
+  CAST(oi.order_date AS DATE) AS order_date,
   CAST(oi.quantity AS HUGEINT) AS quantity,
   CAST(oi.unit_price_cents AS BIGINT) AS unit_price_cents
 FROM raw.order_items oi;

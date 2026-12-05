@@ -8,6 +8,7 @@
 	import type { FederatedPreset } from '#lib/catalog/presets';
 	import type { CatalogImportFile, CatalogImportMode, CatalogImportResult } from '#lib/catalog/import';
 	import { buildCatalogTree, type CatalogTarget } from '#lib/catalog/tree';
+	import { dialectLabel } from '#lib/catalog/dialects';
 	import CatalogEditor from './CatalogEditor.svelte';
 	import CatalogTree from './CatalogTree.svelte';
 	import Panel from './Panel.svelte';
@@ -30,6 +31,7 @@
 		onAttachDatabase = undefined,
 		onAddSchema = undefined,
 		onAddTable,
+		onAddTableSql = undefined,
 		onDeleteTable,
 		onAddIndex,
 		onDeleteIndex
@@ -50,6 +52,8 @@
 		onAttachDatabase?: (name: string, dialect: string) => string | null;
 		onAddSchema?: (database: string, name: string) => string | null;
 		onAddTable: (table: CatalogTable, target?: CatalogTarget) => void;
+		/** DDL parsed in Wasm; never executed. */
+		onAddTableSql?: (sql: string) => Promise<CatalogImportResult>;
 		onDeleteTable: (name: string) => void;
 		onAddIndex: (table: string, index: CatalogIndex) => void;
 		onDeleteIndex: (table: string, name: string) => void;
@@ -95,13 +99,18 @@
 
 	// + Attach DB
 	let attachOpen = $state(false);
+	let attachMode = $state<'empty' | 'sql'>('empty');
 	let attachName = $state('');
 	let attachDialect = $state('duckdb');
+	let attachSql = $state('');
 	let attachError = $state('');
+	let attachNotice = $state('');
+	let attachBusy = $state(false);
 
 	function submitAttach(event: SubmitEvent): void {
 		event.preventDefault();
 		attachError = '';
+		attachNotice = '';
 		if (!onAttachDatabase) return;
 		const name = attachName.trim();
 		const error = onAttachDatabase(name, attachDialect);
@@ -112,6 +121,45 @@
 		selected = { database: name, schema: 'public' };
 		attachName = '';
 		attachOpen = false;
+	}
+
+	// DDL only: the Wasm parser attaches declared databases/schemas/tables;
+	// SELECT and write statements are classified, reported and never executed.
+	async function submitAttachSql(event: SubmitEvent): Promise<void> {
+		event.preventDefault();
+		attachError = '';
+		attachNotice = '';
+		const sql = attachSql.trim();
+		if (!sql) {
+			attachError = 'paste a CREATE DATABASE or CREATE TABLE script first';
+			return;
+		}
+		if (!onImport) return;
+		attachBusy = true;
+		try {
+			const result = await onImport([{ name: 'attach.sql', content: sql }], 'merge');
+			if (result.error) {
+				attachError = result.error;
+				return;
+			}
+			const tables = result.tables ?? 0;
+			const parts = [
+				tables === 0
+					? `Attached ${result.databases} database${result.databases === 1 ? '' : 's'}`
+					: `Imported ${tables} table${tables === 1 ? '' : 's'}`
+			];
+			if (result.dialect) parts.push(dialectLabel(result.dialect));
+			if (tables > 0 && result.databases > 0) {
+				parts.push(`${result.databases} database${result.databases === 1 ? '' : 's'}`);
+			}
+			attachNotice = `${parts.join(' · ')}.`;
+			attachSql = '';
+			attachOpen = false;
+		} catch (error) {
+			attachError = error instanceof Error ? error.message : String(error);
+		} finally {
+			attachBusy = false;
+		}
 	}
 
 	// + Add Schema
@@ -206,6 +254,10 @@
 		</div>
 	</div>
 
+	{#if attachNotice}
+		<p class="attach-note" role="status">{attachNotice}</p>
+	{/if}
+
 	{#if active}
 		<nav class="scope-crumb" aria-label="Active catalog scope">
 			<span>DB: <strong>{active.database}</strong></span>
@@ -216,19 +268,74 @@
 	{/if}
 
 	{#if attachOpen && onAttachDatabase}
-		<form class="inline-form" onsubmit={submitAttach}>
-			<label for="attach-name">Database name</label>
-			<input id="attach-name" bind:value={attachName} placeholder="warehouse" />
-			<label for="attach-dialect">Dialect</label>
-			<select id="attach-dialect" bind:value={attachDialect}>
-				{#each DIALECTS as option (option)}
-					<option value={option}>{option}</option>
-				{/each}
-			</select>
+		<form class="inline-form" onsubmit={attachMode === 'sql' ? submitAttachSql : submitAttach}>
+			<div class="mode-toggle" role="group" aria-label="Attach mode">
+				<button
+					class="mode"
+					class:active={attachMode === 'empty'}
+					type="button"
+					aria-pressed={attachMode === 'empty'}
+					onclick={() => {
+						attachMode = 'empty';
+						attachError = '';
+					}}
+				>
+					Empty database
+				</button>
+				<button
+					class="mode"
+					class:active={attachMode === 'sql'}
+					type="button"
+					aria-pressed={attachMode === 'sql'}
+					disabled={!onImport}
+					onclick={() => {
+						attachMode = 'sql';
+						attachError = '';
+					}}
+				>
+					From SQL
+				</button>
+			</div>
+			{#if attachMode === 'empty'}
+				<label for="attach-name">Database name</label>
+				<input id="attach-name" bind:value={attachName} placeholder="warehouse" />
+				<label for="attach-dialect">Dialect</label>
+				<select id="attach-dialect" bind:value={attachDialect}>
+					{#each DIALECTS as option (option)}
+						<option value={option}>{option}</option>
+					{/each}
+				</select>
+			{:else}
+				<label for="attach-sql">SQL script</label>
+				<textarea
+					id="attach-sql"
+					bind:value={attachSql}
+					rows="4"
+					spellcheck="false"
+					placeholder={'CREATE DATABASE warehouse;\nCREATE SCHEMA warehouse.public;\nCREATE TABLE warehouse.public.orders (id INT PRIMARY KEY, customer_id BIGINT);'}
+				></textarea>
+				<p class="hint">
+					Declared databases, schemas and tables are attached. SELECT/write statements are ignored;
+					nothing is executed.
+				</p>
+			{/if}
 			{#if attachError}<p class="error" role="alert">{attachError}</p>{/if}
 			<div class="form-actions">
-				<button class="btn-primary" type="submit">Attach database</button>
-				<button class="btn-soft" type="button" onclick={() => (attachOpen = false)}>Cancel</button>
+				{#if attachMode === 'sql'}
+					<button class="btn-primary" type="submit" disabled={attachBusy}>
+						{attachBusy ? 'Attaching…' : 'Attach from SQL'}
+					</button>
+				{:else}
+					<button class="btn-primary" type="submit">Attach database</button>
+				{/if}
+				<button
+					class="btn-soft"
+					type="button"
+					disabled={attachBusy}
+					onclick={() => (attachOpen = false)}
+				>
+					Cancel
+				</button>
 			</div>
 		</form>
 	{/if}
@@ -254,6 +361,7 @@
 		onTarget={(database, schema) => (selected = { database, schema })}
 		onDeleteTable={onDeleteTable}
 		onAddTable={(target, table) => onAddTable(table, target)}
+		{onAddTableSql}
 	/>
 
 	<CatalogEditor
@@ -413,6 +521,55 @@
 	.inline-form input,
 	.inline-form select {
 		font-size: 13px;
+	}
+
+	.inline-form textarea {
+		min-height: 5.5rem;
+		resize: vertical;
+		font-family: var(--mono);
+		font-size: 12px;
+	}
+
+	.mode-toggle {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.3rem;
+	}
+
+	.mode {
+		border: 1px solid var(--border-crisp);
+		border-radius: 5px;
+		background: #ffffff;
+		padding: 0.25rem 0.55rem;
+		color: var(--text-muted);
+		font-size: 11px;
+		cursor: pointer;
+	}
+
+	.mode.active {
+		border-color: #0f766e;
+		background: rgba(13, 148, 136, 0.1);
+		color: #0f766e;
+		font-weight: 600;
+	}
+
+	.mode:disabled {
+		opacity: 0.55;
+		cursor: not-allowed;
+	}
+
+	.hint {
+		margin: 0;
+		color: var(--text-muted);
+		font-size: 11px;
+		line-height: 1.4;
+	}
+
+	.attach-note {
+		margin: 0 0 0.4rem;
+		color: #0f766e;
+		font-family: var(--mono);
+		font-size: 11px;
 	}
 
 	.form-actions {

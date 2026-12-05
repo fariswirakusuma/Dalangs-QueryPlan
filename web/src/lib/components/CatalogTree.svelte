@@ -4,6 +4,7 @@
 	// form that targets the active `db.schema`.
 	import type { Catalog, CatalogTable } from '#lib/types/catalog';
 	import type { BatchDatabase } from '#lib/types/plan';
+	import type { CatalogImportResult } from '#lib/catalog/import';
 	import {
 		buildCatalogTree,
 		findTable,
@@ -22,7 +23,8 @@
 		onSelect = () => {},
 		onTarget = () => {},
 		onDeleteTable = undefined,
-		onAddTable = undefined
+		onAddTable = undefined,
+		onAddTableSql = undefined
 	}: {
 		catalog: Catalog;
 		databases?: BatchDatabase[];
@@ -34,6 +36,8 @@
 		onTarget?: (database: string, schema: string) => void;
 		onDeleteTable?: (name: string) => void;
 		onAddTable?: (target: CatalogTarget, table: CatalogTable) => void;
+		/** DDL parsed in Wasm; never executed. */
+		onAddTableSql?: (sql: string) => Promise<CatalogImportResult>;
 	} = $props();
 
 	const tree = $derived(buildCatalogTree(catalog.tables ?? [], databases, fallbackDatabase, dialect));
@@ -90,11 +94,43 @@
 
 	// Add table form, scoped to the active db.schema.
 	let adding = $state(false);
+	let addMode = $state<'manual' | 'sql'>('manual');
 	let name = $state('');
 	let rows = $state(10000);
 	let columns = $state('id, created_at');
 	let indexColumns = $state('');
 	let formError = $state('');
+	let tableSql = $state('');
+	let sqlError = $state('');
+	let sqlBusy = $state(false);
+	const sqlPlaceholder = $derived(
+		`CREATE TABLE ${activeDatabase && activeSchema ? `${qualified(activeDatabase, activeSchema)}.` : ''}name (id INT PRIMARY KEY, total_cents BIGINT);`
+	);
+
+	async function submitTableSql(event: SubmitEvent): Promise<void> {
+		event.preventDefault();
+		sqlError = '';
+		const sql = tableSql.trim();
+		if (!sql) {
+			sqlError = 'paste a CREATE TABLE statement first';
+			return;
+		}
+		if (!onAddTableSql) return;
+		sqlBusy = true;
+		try {
+			const result = await onAddTableSql(sql);
+			if (result.error) {
+				sqlError = result.error;
+				return;
+			}
+			tableSql = '';
+			adding = false;
+		} catch (error) {
+			sqlError = error instanceof Error ? error.message : String(error);
+		} finally {
+			sqlBusy = false;
+		}
+	}
 
 	function submitTable(event: SubmitEvent): void {
 		event.preventDefault();
@@ -240,22 +276,69 @@
 	{/if}
 
 	{#if adding && activeDatabase && activeSchema}
-		<form class="inline-form" onsubmit={submitTable}>
-			<label for="tree-new-name">
-				Table name in <code>{qualified(activeDatabase, activeSchema)}</code>
-			</label>
-			<input id="tree-new-name" bind:value={name} placeholder="orders" />
-			<label for="tree-new-rows">Estimated rows</label>
-			<input id="tree-new-rows" type="number" min="1" bind:value={rows} />
-			<label for="tree-new-cols">Columns (comma separated)</label>
-			<input id="tree-new-cols" bind:value={columns} placeholder="id, total_cents, customer_id" />
-			<label for="tree-new-idx">Index columns (optional)</label>
-			<input id="tree-new-idx" bind:value={indexColumns} placeholder="customer_id" />
-			{#if formError}<p class="error" role="alert">{formError}</p>{/if}
-			<div class="add-row">
-				<button class="btn-primary" type="submit">Add table</button>
-				<button class="btn-soft" type="button" onclick={() => (adding = false)}>Cancel</button>
-			</div>
+		<form class="inline-form" onsubmit={addMode === 'sql' ? submitTableSql : submitTable}>
+			{#if onAddTableSql}
+				<div class="mode-toggle" role="group" aria-label="Add table mode">
+					<button
+						class="mode"
+						class:active={addMode === 'manual'}
+						type="button"
+						aria-pressed={addMode === 'manual'}
+						disabled={sqlBusy}
+						onclick={() => {
+							addMode = 'manual';
+							sqlError = '';
+						}}
+					>
+						Manual columns
+					</button>
+					<button
+						class="mode"
+						class:active={addMode === 'sql'}
+						type="button"
+						aria-pressed={addMode === 'sql'}
+						disabled={sqlBusy}
+						onclick={() => {
+							addMode = 'sql';
+							formError = '';
+						}}
+					>
+						From SQL
+					</button>
+				</div>
+			{/if}
+			{#if addMode === 'sql'}
+				<label for="tree-new-sql">
+					CREATE TABLE in <code>{qualified(activeDatabase, activeSchema)}</code>
+				</label>
+				<textarea id="tree-new-sql" bind:value={tableSql} rows="4" spellcheck="false" placeholder={sqlPlaceholder}></textarea>
+				<p class="hint">Parsed in Wasm; SELECT/write statements are ignored and nothing is executed.</p>
+				{#if sqlError}<p class="error" role="alert">{sqlError}</p>{/if}
+				<div class="add-row">
+					<button class="btn-primary" type="submit" disabled={sqlBusy}>
+						{sqlBusy ? 'Adding…' : 'Add table'}
+					</button>
+					<button class="btn-soft" type="button" disabled={sqlBusy} onclick={() => (adding = false)}>
+						Cancel
+					</button>
+				</div>
+			{:else}
+				<label for="tree-new-name">
+					Table name in <code>{qualified(activeDatabase, activeSchema)}</code>
+				</label>
+				<input id="tree-new-name" bind:value={name} placeholder="orders" />
+				<label for="tree-new-rows">Estimated rows</label>
+				<input id="tree-new-rows" type="number" min="1" bind:value={rows} />
+				<label for="tree-new-cols">Columns (comma separated)</label>
+				<input id="tree-new-cols" bind:value={columns} placeholder="id, total_cents, customer_id" />
+				<label for="tree-new-idx">Index columns (optional)</label>
+				<input id="tree-new-idx" bind:value={indexColumns} placeholder="customer_id" />
+				{#if formError}<p class="error" role="alert">{formError}</p>{/if}
+				<div class="add-row">
+					<button class="btn-primary" type="submit">Add table</button>
+					<button class="btn-soft" type="button" onclick={() => (adding = false)}>Cancel</button>
+				</div>
+			{/if}
 		</form>
 	{/if}
 </div>
@@ -485,6 +568,47 @@
 
 	.inline-form input {
 		font-size: 13px;
+	}
+
+	.inline-form textarea {
+		min-height: 5.5rem;
+		resize: vertical;
+		font-family: var(--mono);
+		font-size: 12px;
+	}
+
+	.mode-toggle {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.3rem;
+	}
+
+	.mode {
+		border: 1px solid var(--border-crisp);
+		border-radius: 5px;
+		background: #ffffff;
+		padding: 0.25rem 0.55rem;
+		color: var(--text-muted);
+		font-size: 11px;
+		cursor: pointer;
+	}
+
+	.mode.active {
+		border-color: #0f766e;
+		background: rgba(13, 148, 136, 0.1);
+		color: #0f766e;
+		font-weight: 600;
+	}
+
+	.mode:disabled {
+		opacity: 0.55;
+		cursor: not-allowed;
+	}
+
+	.hint {
+		margin: 0;
+		color: var(--text-muted);
+		font-size: 11px;
 	}
 
 	.error {

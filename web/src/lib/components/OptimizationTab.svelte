@@ -38,6 +38,7 @@
 			onAttachDatabase={(name, dialect) => session.attachDatabase(name, dialect)}
 			onAddSchema={(database, name) => session.addSchema(database, name)}
 			onAddTable={(table, target) => session.addTable(table, target)}
+			onAddTableSql={(sql) => session.importCatalog([{ name: 'table.sql', content: sql }], 'merge')}
 			onDeleteTable={(name) => session.deleteTable(name)}
 			onAddIndex={(table, index) => session.addIndex(table, index)}
 			onDeleteIndex={(table, name) => session.deleteIndex(table, name)}
