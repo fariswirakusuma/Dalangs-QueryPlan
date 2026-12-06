@@ -187,13 +187,22 @@ keep the PostgreSQL row-store defaults.
 
 - `SELECT` is compiled and costed against the catalog as it exists at that
   point in the batch.
-- DDL: `CREATE TABLE`, `DROP TABLE`, `CREATE INDEX`, `DROP INDEX`,
-  `CREATE SCHEMA`, `DROP SCHEMA`, `ALTER TABLE ... ADD COLUMN`/`DROP COLUMN`,
-  `TRUNCATE`, and the database-import statements listed under *DDL import
-  surface*.
-- DML: `INSERT` adds the number of top-level `VALUES` tuples to the table's row
-  estimate. `UPDATE` and `DELETE` validate and report the target object but do
-  not estimate a row delta or a `WHERE` selectivity yet.
+- DDL: `CREATE TABLE`, `CREATE [OR REPLACE] [MATERIALIZED] VIEW`,
+  `DROP TABLE/VIEW`, `CREATE INDEX`, `DROP INDEX`, `CREATE SCHEMA`,
+  `DROP SCHEMA`, `ALTER TABLE ... ADD COLUMN`/`DROP COLUMN`, `TRUNCATE`,
+  `REFRESH MATERIALIZED VIEW`, the utility statements (`COMMENT`, `GRANT`,
+  `REVOKE`, `VACUUM`, `ANALYZE`), and the database-import statements listed
+  under *DDL import surface*.
+- DML: `INSERT`, `INSERT ... SELECT`, `UPDATE`, `DELETE`, `MERGE`,
+  `REPLACE`, `UPSERT`, `INSERT ... ON CONFLICT`, `ON DUPLICATE KEY UPDATE`,
+  and `INSERT OR REPLACE`. `INSERT` adds the number of top-level tuples to the
+  row estimate. `UPDATE`/`DELETE` validate and report the target object but do
+  not estimate a row delta or `WHERE` selectivity yet. These are simulated on
+  the ephemeral catalog and never executed.
+- Nested selects (correlated scalar, `IN (SELECT ...)`, `EXISTS`), CTEs,
+  window functions, `HAVING`, `UNION ALL`, and view-backed reads are accepted
+  by the parser and covered by the multi-query workload. Join enumeration stays
+  left-deep.
 - A bad individual statement is reported in its slot and the batch continues,
   which is what a session would do. A hard-limit violation aborts the whole
   request before the bounded work starts.
@@ -413,7 +422,6 @@ unverified projection.
 These are not implemented and the parser or batch classifier rejects them with a
 named error:
 
-- `ORDER BY`, `LIMIT`, `OFFSET`.
 - `CROSS` and `FULL` joins.
 - Correlated predicates inside `JOIN ... ON` (correlated `WHERE` and select-list
   scalar subqueries work).
