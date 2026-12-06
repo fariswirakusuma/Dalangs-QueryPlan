@@ -35,8 +35,8 @@
 		</div>
 	</div>
 	<p class="pitch">
-		The Go WebAssembly planner runs in a worker in this tab: no SQL, no row data, and no credentials leave
-		it.
+		TinyGo Wasm runs cost estimation in a worker; only PlanSummary metadata and explicit chat SQL reach
+		your LLM router, while row data, sly_data, and BYOK keys stay local.
 	</p>
 	<dl class="status-strip" aria-label="Workbench status">
 		<div><dt>Catalog</dt><dd>{catalogName}</dd></div>

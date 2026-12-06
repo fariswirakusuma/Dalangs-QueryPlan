@@ -35,3 +35,11 @@ The federation file declares `oltp_pg` and `dw_duckdb` with `CREATE DATABASE`,
 which the importer maps to databases and the 3-part table names to schemas.
 `Compute Plan` uses a flat catalog and cannot resolve those 3-part names, so run
 the federation query through the batch analyzer instead.
+
+## Heavy workloads
+
+The `heavy/` directory holds opt-in fixtures for stress and regression demos: a
+200-database DuckDB catalog, 10- and 12-table joins per dialect, a 500-statement
+batch, destructive statements, and a primary-key lookup. They are not Quick
+Launch presets, so the normal demo stays fast. See `heavy/README.md` for file
+sizes, expected bottlenecks, and the exact import path.

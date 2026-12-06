@@ -30,7 +30,7 @@ import { ConsentGate, type ConsentDecision, type ConsentKind, type ConsentReques
 import { streamChat, type ChatMessage, type InferenceConfig, type InferenceSettings } from './inference';
 import {
 	ASSISTANT_SYSTEM_PROMPT,
-	buildCatalogContext,
+	buildAssistantContext,
 	trimAssistantHistory,
 	type AssistantMessage
 } from '#lib/assistant/assistant';
@@ -160,7 +160,7 @@ export class PlaygroundSession {
 	agentNames = $derived(this.network?.tools.map((agent) => agent.name) ?? []);
 	/** Last single-statement batch result; null until the visitor runs one. */
 	batch = $state<BatchResult | null>(null);
-	/** Databases an imported script declared beyond the 16-mount cap. */
+	/** Databases an imported script declared beyond the 256-mount cap. */
 	discoveredDatabases = $state<DiscoveredDatabase[]>([]);
 	/** Empty databases/schemas the visitor attached to this session. */
 	attachedDatabases = $state<BatchDatabase[]>([]);
@@ -532,7 +532,7 @@ export class PlaygroundSession {
 		if (this.catalogDatabases.some((database) => database.name === clean)) {
 			return `database "${clean}" already exists`;
 		}
-		if (this.catalogDatabases.length >= 16) return 'the session already mounts 16 databases';
+		if (this.catalogDatabases.length >= 256) return 'the session already mounts 256 databases';
 		this.attachedDatabases = [
 			...this.attachedDatabases,
 			{ name: clean, dialect, schemas: [{ name: 'public', tables: [] }] }
@@ -568,7 +568,7 @@ export class PlaygroundSession {
 
 	/** Attaches the databases the visitor kept in the selective mount picker. */
 	mountDatabases(names: string[]): void {
-		for (const name of names.slice(0, 16)) {
+		for (const name of names.slice(0, 256)) {
 			const dialect =
 				this.discoveredDatabases.find((database) => database.name === name)?.dialect ?? 'duckdb';
 			if (this.attachDatabase(name, dialect)) continue;
@@ -826,13 +826,13 @@ export class PlaygroundSession {
 				this.mcpCatalog = null;
 				this.catalogStore.presetName = 'custom';
 			}
-			if (databases.length <= 16) {
+			if (databases.length <= 256) {
 				for (const database of databases) {
 					this.attachDatabase(database.name, database.dialect ?? 'postgres');
 				}
 			}
 			const placements = this.#resolvePlacements(rawPlacements, databases);
-			if (databases.length <= 16) {
+			if (databases.length <= 256) {
 				for (const target of Object.values(placements)) {
 					if (target.schema !== 'public') this.addSchema(target.database, target.schema);
 				}
@@ -954,12 +954,16 @@ export class PlaygroundSession {
 		// structured-cloned into the Web Worker. `sql` lets the module compile and
 		// detect the dialect in the same call; '' means auto.
 		const catalog = $state.snapshot(this.#catalogForWasm());
+		// The imported/preset catalog knows its engine. Pass it when the visitor
+		// left the pill on Auto, so a 200-database DuckDB worksheet is costed with
+		// the columnar profile instead of falling back to the row-store default.
+		const catalogDialect = this.catalogStore.dialect;
 		const call = await bridge.call<RunResult['plan']>(
 			'computePlan',
 			{
 				catalog,
 				sql: this.activeSql,
-				dialect: this.dialectOverride === 'auto' ? '' : this.dialectOverride
+				dialect: this.dialectOverride === 'auto' ? catalogDialect : this.dialectOverride
 			},
 			signal
 		);
@@ -1176,7 +1180,19 @@ export class PlaygroundSession {
 		];
 		const messages: ChatMessage[] = [
 			{ role: 'system', content: ASSISTANT_SYSTEM_PROMPT },
-			{ role: 'system', content: buildCatalogContext(this.catalog, this.resolvedDialect) },
+			{
+				role: 'system',
+				// The chat reads the engine's own summary; it never computes one.
+				content: buildAssistantContext({
+					catalog: this.catalog,
+					dialect: this.resolvedDialect,
+					sql: this.activeSql,
+					planSummary:
+						this.batch?.top_k_summaries?.find(
+							(entry) => entry.statement === this.statementIndex
+						) ?? this.batch?.top_k_summaries?.[0]
+				})
+			},
 			...history,
 			{ role: 'user', content: question }
 		];

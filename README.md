@@ -6,7 +6,8 @@
 
 <p align="center">
   <img src="https://img.shields.io/badge/Go-1.26-00ADD8?logo=go&logoColor=white" alt="Go 1.26" />
-  <img src="https://img.shields.io/badge/WebAssembly-js%2Fwasm%20%C2%B7%204.5%20MiB-654FF0?logo=webassembly&logoColor=white" alt="Go WebAssembly" />
+  <img src="https://img.shields.io/badge/TinyGo-0.45-00ADD8?logo=go&logoColor=white" alt="TinyGo 0.45" />
+  <img src="https://img.shields.io/badge/WebAssembly-js%2Fwasm%20%C2%B7%201.6%20MiB-654FF0?logo=webassembly&logoColor=white" alt="TinyGo WebAssembly" />
   <img src="https://img.shields.io/badge/Goroutines-cooperative%20%2F%20Wasm-00ADD8" alt="Go goroutines in Wasm" />
   <img src="https://img.shields.io/badge/SvelteKit-3.4%20%C2%B7%20Svelte%205.59-FF3E00?logo=svelte&logoColor=white" alt="SvelteKit and Svelte" />
   <img src="https://img.shields.io/badge/JS%20runtime-ES%20modules%20%2B%20Worker-F7DF1E?logo=javascript&logoColor=black" alt="JavaScript runtime" />
@@ -18,7 +19,7 @@
   <a href="https://github.com/fariswirakusuma/Dalangs-QueryPlan/security/code-scanning"><img src="https://github.com/fariswirakusuma/Dalangs-QueryPlan/actions/workflows/github-code-scanning/codeql/badge.svg" alt="CodeQL" /></a>
 </p>
 
-Dalangs-QueryPlan is a **Browser-Native Multi-Agent SQL Reasoner & Cost Workbench**: a SQL execution plan optimizer with a deterministic Go/WebAssembly cost model and a three-agent orchestration runtime, built against the Worldwide Agentic Web MVP (Profile 0.3) specification.
+Dalangs-QueryPlan is a **Browser-Native Multi-Agent SQL Reasoner & Cost Workbench**: a SQL execution plan optimizer with a deterministic TinyGo/WebAssembly cost model and a three-agent orchestration runtime, built against the Worldwide Agentic Web MVP (Profile 0.3) specification.
 
 The cost model runs inside the visitor's browser as a Local Site Action in a Web Worker. It understands a multi-database `Database → Schema → Table` session catalog, resolves 1/2/3-part table names, and can run an ordered batch of DDL and DML where later statements see the catalog earlier statements changed. A stateless Go Fiber proxy provides optional default inference. Agent orchestration, schema validation, and tool invocation execute client-side; the proxy persists no query text, catalog statistics, or credentials.
 
@@ -57,8 +58,9 @@ All motion is CSS/SVG only (no animation library) and collapses under `prefers-r
 
 | Layer | Version / runtime |
 | --- | --- |
-| Go (proxy + Wasm engine) | **Go 1.26**, `CGO_ENABLED=0` |
-| Wasm engine | `GOOS=js GOARCH=wasm` → `dalangs_cost.wasm` (~4.5 MiB) with `wasm_exec.js` from the same Go 1.26 toolchain, executed in a module Web Worker |
+| Go (proxy + tests) | **Go 1.26**, `CGO_ENABLED=0`; `go test ./...` still exercises every engine package on the host |
+| Wasm engine | **TinyGo 0.45** `-target=wasm -opt=2 -no-debug` → `dalangs_cost.wasm` (**1.6 MiB** raw, **581 KiB** gzip) with TinyGo's matching `wasm_exec.js`, executed in a module Web Worker. The artifact test starts at **12 linear-memory pages (768 KiB)** |
+| Wasm migration | The standard Go build produced a 5.1 MiB module / 1.37 MiB gzip and 2.7 MB linear memory; TinyGo cuts the module by ~67%, the gzipped download by ~57%, and the initial Wasm memory by ~72% without changing the JSON-RPC contract or the planner |
 | Plan engine | Deterministic `Database → Schema → Table` session catalog. `compileSql` + `computePlan` serve the single-statement Compute Plan path; `analyzeBatch` runs ordered DDL/DML over the session catalog and returns only the top-5 `PlanSummary` items (≤ 2.5 KB each, ≤ 12 KB total). Hard limits are in [`docs/engine.md`](docs/engine.md#hard-limits) |
 | Goroutines | Go scheduler inside the single-threaded module Web Worker; cooperative goroutines, no OS threads. `go_goroutines` is exported in telemetry |
 | Browser JavaScript | SvelteKit **3.4**, Svelte **5.59**, Vite **8.4**, ES modules + module Web Worker |
@@ -204,7 +206,7 @@ BYOK ships provider presets for **OpenRouter** (the default), **OpenAI**, **Groq
 
 ### SQL Assistant
 
-The **SQL Assistant** is a collapsible panel in the right column of **Query & Batch Workbench**. It answers SQL, execution-plan, index, and database-engineering questions grounded in the active catalog: a compact table/column/type/index block capped at 4,096 characters plus the detected dialect, with the last six messages. It uses the active inference slot — the default router or the visitor's BYOK endpoint — and a BYOK key travels only in the `Authorization` header, never in a prompt, trace, or telemetry record.
+The **SQL Assistant** is a collapsible panel in the right column of **Query & Batch Workbench**. It answers SQL, execution-plan, index, and database-engineering questions grounded in the active catalog: a compact table/column/type/index block capped at 4,096 characters (the tables referenced by the active SQL first), the detected dialect, the active SQL capped at 1,200 characters, and the engine's **PlanSummary** capped at 800 characters, with the last six messages. It **never calculates** costs, selectivity, join order, or index size and **never executes SQL**: numbers must come verbatim from the engine summary, otherwise it asks the visitor to run **Compute Plan**. Off-topic requests get a one-sentence refusal. It uses the active inference slot — the default router or the visitor's BYOK endpoint — and a BYOK key travels only in the `Authorization` header, never in a prompt, trace, or telemetry record.
 
 Returned SQL arrives in fenced `sql` blocks with **Load into SQL Editor**; loading never executes anything. The panel is a UI capability, not a fourth agent: `agent-manifest.json` and `dalangs_network.json` are unchanged and the published graph stays three agents. It has no separate model preflight, router turns inherit the 700-token cap, and BYOK is bounded by the 115 s turn limit. See [`docs/assistant.md`](docs/assistant.md).
 
@@ -214,7 +216,7 @@ The wasm module is the only place cost math runs. Its request envelope is `{id, 
 
 - **Session catalog.** `Database → Schema → Table`, with an optional dialect profile per database (`postgres`, `mysql`, `sqlite`, `clickhouse`, `bigquery`, `snowflake`, `duckdb`). A table may be named as `table`, `schema.table`, or `db.schema.table`; the default database/schema and `search_path` resolve a short name. An ambiguous name fails closed instead of picking the first match.
 - **DuckDB profile.** `duckdb` is the only columnar profile: columnar projection width, zonemap pruning on declared partition keys, a vectorized hash-join spill penalty above the 64 MiB build budget, and an extra `1.25` `ATTACH` factor on cross-database joins. PostgreSQL, MySQL, SQLite, and SQL Server keep row-store costs with their own page size and heap/rowid fetch charge. See [`docs/engine.md`](docs/engine.md#physical-profiles).
-- **DDL import surface.** `ATTACH '<path>' AS <name> [(TYPE <dialect>)]`, `USE`, `CREATE DATABASE`, and `CREATE SCHEMA` mount databases in the session catalog without opening a file. The `ATTACH` target is parsed for its database name only: userinfo and credential-looking query parameters are stripped in the browser before the script is sent and again in Go Wasm before any label is stored, and the target is capped at 512 bytes. Beyond 16 mounted databases, extra declarations are returned in `discovered_databases[]` instead of failing the import.
+- **DDL import surface.** `ATTACH '<path>' AS <name> [(TYPE <dialect>)]`, `USE`, `CREATE DATABASE`, and `CREATE SCHEMA` mount databases in the session catalog without opening a file. The `ATTACH` target is parsed for its database name only: userinfo and credential-looking query parameters are stripped in the browser before the script is sent and again in Go Wasm before any label is stored, and the target is capped at 512 bytes. Beyond 256 mounted databases, extra declarations are returned in `discovered_databases[]` instead of failing the import.
 - **Stateful and ephemeral.** `analyzeBatch` applies ordered DDL (`CREATE`/`DROP TABLE`, `CREATE`/`DROP INDEX`, `CREATE`/`DROP SCHEMA`, `ALTER TABLE ADD/DROP COLUMN`, `TRUNCATE`) and DML (`INSERT`) to a session copy. A later statement sees the change. Nothing is returned as a catalog unless the request sets `commit: true`.
 - **Effect classification.** Every supported statement result carries `effect_classification` (`read`, `write`, or `destructive`). `DROP`, `TRUNCATE`, `UPDATE`/`DELETE` without `WHERE`, and `ALTER TABLE ... DROP COLUMN` are simulated on the ephemeral catalog, never executed, and carry a `risk` note in their `PlanSummary`.
 - **Cross-database joins.** A query block that touches more than one database is multiplied by `1.5` per extra database and flagged `cross_database` with a note in its `PlanSummary`; a DuckDB block adds the `ATTACH` factor.
@@ -273,7 +275,7 @@ The **Catalog** panel is one hierarchy: a scope bar with `X Databases · Y Schem
 
 ### Sample SQL Files
 
-`samples/` holds schema, query, seed, CSV, and federation fixtures for MySQL, PostgreSQL, DuckDB, SQLite, and SQL Server. [`samples/README.md`](samples/README.md) indexes every file with its engine, statement type, expected bottleneck, and import steps. The two MySQL files remain the smallest end-to-end path: nine InnoDB tables, then a five-table join over `orders`, `customer`, `dining`, `waiter`, and `manager`, filtered to `order_status = 'COMPLETED'` from December 2026.
+`samples/` holds schema, query, seed, CSV, and federation fixtures for MySQL, PostgreSQL, DuckDB, SQLite, and SQL Server. [`samples/README.md`](samples/README.md) indexes every file with its engine, statement type, expected bottleneck, and import steps. [`samples/heavy/`](samples/heavy/README.md) adds opt-in stress fixtures — a 200-database / 2,002-table DuckDB catalog, 10–12 table joins per dialect, a 500-statement batch, and destructive scenarios — deliberately kept out of Quick Launch. The two MySQL files remain the smallest end-to-end path: nine InnoDB tables, then a five-table join over `orders`, `customer`, `dining`, `waiter`, and `manager`, filtered to `order_status = 'COMPLETED'` from December 2026.
 
 1. **Schema:** `Catalog → Import or attach schema → Upload files → Import files`, choose `samples/mysql_restaurant_schema.sql`, then **Replace active catalog**. The importer detects the engine (`MySQL (InnoDB)`) from the DDL, so no dialect has to be chosen by hand. **Merge / Attach into session** adds only tables that are not already present, and only when the active catalog uses the same engine; a different engine is refused instead of mixing physical profiles.
 2. **Query:** `Query → Load query .sql`, choose `samples/mysql_restaurant_query.sql`, then **Compute Plan**.
@@ -288,7 +290,7 @@ The runtime follows six stages: **discovery**, **model policy preflight**, **con
 
 ### Measured local execution
 
-On the development machine (Chromium), a catalog query measured **9.5 ms** end to end: **5.7 ms** inside the Go Wasm module and **3.8 ms** of JS/Worker bridge overhead. The same run reported an **8.8 MB** footprint: **2.7 MB** Wasm linear memory, **0.5 MB** Wasm heap, and **5.6 MB** JS heap.
+On the development machine (Chromium), a catalog query measured **70.2 ms** end to end after the TinyGo migration: **31.8 ms** inside the Wasm module and **38.4 ms** of JS/Worker bridge overhead. The Wasm-side footprint is **~1.3 MB**: **0.77 MB** linear memory (12 × 64 KiB pages) and **0.56 MB** heap; the standard-Go build used 2.7 MB linear memory and 0.5 MB heap for the same query.
 
 These are one machine's measurements, reproduced from the **WASM & BATCH TELEMETRY** panel, not a benchmark guarantee. [`docs/telemetry.md`](docs/telemetry.md) gives the exact steps and the metric names behind each number.
 
@@ -316,8 +318,9 @@ The latest analysis (run [`47111353599`](https://github.com/fariswirakusuma/Dala
 ## Development
 
 ```bash
-./scripts/verify.sh                        # go vet/test, wasm build, contracts, web tests, svelte-check, static build
-./scripts/build_wasm.sh                    # web/static/dalangs_cost.wasm + wasm_exec.js
+# TinyGo 0.45 is required for the browser artifact: https://tinygo.org/getting-started/install/
+./scripts/verify.sh                        # go vet/test, TinyGo wasm build, contracts, web tests, svelte-check, static build
+./scripts/build_wasm.sh                    # web/static/dalangs_cost.wasm + TinyGo wasm_exec.js
 node scripts/test_wasm.cjs                 # execute the artifact outside the browser
 ./scripts/dev.sh                           # proxy container + SvelteKit dev server
 (cd web && npm install && npm run dev)     # http://localhost:3030

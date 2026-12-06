@@ -107,9 +107,31 @@ func TestErrorsStayInEnvelope(t *testing.T) {
 }
 
 func TestOversizedPayloadIsRejectedBeforeParsing(t *testing.T) {
-	resp := decode(t, Handle(`{"id":"big","method":"computePlan","params":{"pad":"`+strings.Repeat("a", MaxPayloadBytes)+`"}}`))
+	resp := decode(t, Handle(`{"id":"big","method":"parseCatalog","params":{"pad":"`+strings.Repeat("a", MaxPayloadBytes)+`"}}`))
 	if !strings.Contains(resp.Error, "512 KiB") {
 		t.Fatalf("want payload cap error, got %q", resp.Error)
+	}
+}
+
+func TestComputePlanPayloadCapAllowsLargeCatalog(t *testing.T) {
+	resp := call(t, map[string]any{
+		"id": "big-plan", "method": MethodComputePlan,
+		"params": map[string]any{
+			"catalog": shopCatalog(),
+			"query":   map[string]any{"table": "orders", "filterColumn": "customer_id", "selectivity": 0.001},
+			"pad":     strings.Repeat("a", 600*1024),
+		},
+	})
+	if resp.Error != "" {
+		t.Fatalf("600 KiB computePlan rejected by envelope cap: %s", resp.Error)
+	}
+	if resp.Result == nil {
+		t.Fatal("600 KiB computePlan returned no result")
+	}
+
+	oversized := decode(t, Handle(`{"id":"big-plan-2","method":"computePlan","params":{"pad":"`+strings.Repeat("a", MaxPlanPayloadBytes)+`"}}`))
+	if !strings.Contains(oversized.Error, "8 MiB") {
+		t.Fatalf("want 8 MiB cap error, got %q", oversized.Error)
 	}
 }
 
@@ -588,18 +610,19 @@ func TestComputePlanSimulatesNonSelectStatements(t *testing.T) {
 		sql  string
 		op   string
 		dml  bool
+		want string
 	}{
-		{"update with where", "UPDATE orders SET customer_id = 1 WHERE id = 7", "Update", true},
-		{"update without where", "UPDATE orders SET customer_id = 1", "Update", true},
-		{"delete", "DELETE FROM orders WHERE id = 7", "Delete", true},
-		{"insert", "INSERT INTO orders (id) VALUES (7)", "Insert", true},
-		{"merge", "MERGE INTO orders o USING orders s ON o.id = s.id WHEN MATCHED THEN UPDATE SET customer_id = 1", "Merge", true},
-		{"replace", "REPLACE INTO orders (id) VALUES (7)", "Insert", true},
-		{"upsert", "UPSERT INTO orders (id) VALUES (7)", "Insert", true},
-		{"create view", "CREATE VIEW v AS SELECT id FROM orders", "DDL", false},
-		{"create materialized view", "CREATE MATERIALIZED VIEW mv AS SELECT id FROM orders", "DDL", false},
-		{"drop table", "DROP TABLE orders", "DDL", false},
-		{"truncate", "TRUNCATE TABLE orders", "DDL", false},
+		{"update with where", "UPDATE orders SET customer_id = 1 WHERE id = 7", "Update", true, "NONE"},
+		{"update without where", "UPDATE orders SET customer_id = 1", "Update", true, "WRITE_AMPLIFICATION_REJECT"},
+		{"delete", "DELETE FROM orders WHERE id = 7", "Delete", true, "NONE"},
+		{"insert", "INSERT INTO orders (id) VALUES (7)", "Insert", true, "NONE"},
+		{"merge", "MERGE INTO orders o USING orders s ON o.id = s.id WHEN MATCHED THEN UPDATE SET customer_id = 1", "Merge", true, "NONE"},
+		{"replace", "REPLACE INTO orders (id) VALUES (7)", "Insert", true, "NONE"},
+		{"upsert", "UPSERT INTO orders (id) VALUES (7)", "Insert", true, "NONE"},
+		{"create view", "CREATE VIEW v AS SELECT id FROM orders", "DDL", false, "NONE"},
+		{"create materialized view", "CREATE MATERIALIZED VIEW mv AS SELECT id FROM orders", "DDL", false, "NONE"},
+		{"drop table", "DROP TABLE orders", "DDL", false, "NONE"},
+		{"truncate", "TRUNCATE TABLE orders", "DDL", false, "NONE"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -649,7 +672,7 @@ func TestComputePlanSimulatesNonSelectStatements(t *testing.T) {
 			if out.PlanTree == nil || out.PlanTree.Baseline.Op != tc.op {
 				t.Fatalf("plan tree missing: %+v", out.PlanTree)
 			}
-			if out.BottleneckKind != "NONE" || !strings.Contains(out.BottleneckDetail, "nothing executed") {
+			if out.BottleneckKind != tc.want || !strings.Contains(out.BottleneckDetail, "nothing executed") {
 				t.Fatalf("simulation detail missing: %+v", out)
 			}
 			if tc.dml {
@@ -663,6 +686,109 @@ func TestComputePlanSimulatesNonSelectStatements(t *testing.T) {
 				t.Fatalf("DDL must cost 0: %v", out.Before.Total)
 			}
 		})
+	}
+}
+
+func TestSimulateClassifiesWrites(t *testing.T) {
+	small := map[string]any{"tables": []any{map[string]any{
+		"name": "orders", "rows": 100, "pageSize": 8192,
+		"columns": []any{
+			map[string]any{"name": "id", "distinct": 100, "indexed": true},
+			map[string]any{"name": "customer_id", "distinct": 50},
+		},
+		"indexes": []any{},
+	}}}
+	large := map[string]any{"tables": []any{map[string]any{
+		"name": "orders", "rows": 5_000_000, "pageSize": 8192,
+		"columns": []any{
+			map[string]any{"name": "id", "distinct": 5_000_000, "indexed": true},
+			map[string]any{"name": "customer_id", "distinct": 250_000},
+		},
+		"indexes": []any{},
+	}}}
+	cases := []struct {
+		name string
+		cat  map[string]any
+		sql  string
+		want string
+		in   string
+	}{
+		{"update unindexed where", shopCatalog(), "UPDATE orders SET customer_id = 1 WHERE customer_id = 7", "MISSING_INDEX", "customer_id"},
+		{"update without where large", large, "UPDATE orders SET customer_id = 1", "WRITE_AMPLIFICATION_REJECT", "every row"},
+		{"update by primary key", shopCatalog(), "UPDATE orders SET customer_id = 1 WHERE id = 7", "NONE", "nothing executed"},
+		{"delete without where small", small, "DELETE FROM orders", "NONE", "nothing executed"},
+		{"alter drop column", shopCatalog(), "ALTER TABLE orders DROP COLUMN customer_id", "WRITE_AMPLIFICATION_REJECT", "destructive"},
+		{"truncate", shopCatalog(), "TRUNCATE TABLE orders", "NONE", "nothing executed"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			resp := call(t, map[string]any{
+				"id": "sim-class", "method": MethodComputePlan,
+				"params": map[string]any{"catalog": tc.cat, "sql": tc.sql},
+			})
+			if resp.Error != "" {
+				t.Fatalf("unexpected error: %s", resp.Error)
+			}
+			b, _ := json.Marshal(resp.Result)
+			var out struct {
+				BottleneckKind   string `json:"bottleneck_kind"`
+				BottleneckDetail string `json:"bottleneck_detail"`
+			}
+			if err := json.Unmarshal(b, &out); err != nil {
+				t.Fatalf("result shape: %v", err)
+			}
+			if out.BottleneckKind != tc.want || !strings.Contains(strings.ToLower(out.BottleneckDetail), tc.in) {
+				t.Fatalf("kind=%q detail=%q, want %q containing %q", out.BottleneckKind, out.BottleneckDetail, tc.want, tc.in)
+			}
+		})
+	}
+}
+
+func TestComputePlanHandlesTwelveRelationJoin(t *testing.T) {
+	tables := make([]any, 12)
+	for i := range tables {
+		tables[i] = map[string]any{
+			"name": fmt.Sprintf("t%d", i), "rows": 10_000, "pageSize": 8192,
+			"columns": []any{map[string]any{"name": "id", "distinct": 10_000, "indexed": true}},
+			"indexes": []any{},
+		}
+	}
+	var sql strings.Builder
+	sql.WriteString("SELECT * FROM t0")
+	for i := 1; i < len(tables); i++ {
+		fmt.Fprintf(&sql, " JOIN t%d ON t%d.id = t%d.id", i, i-1, i)
+	}
+
+	resp := call(t, map[string]any{
+		"id": "twelve", "method": MethodComputePlan,
+		"params": map[string]any{"catalog": map[string]any{"tables": tables}, "sql": sql.String()},
+	})
+	if resp.Error != "" {
+		t.Fatalf("12-relation join failed: %s", resp.Error)
+	}
+	b, _ := json.Marshal(resp.Result)
+	var out struct {
+		Before struct {
+			Total float64 `json:"total"`
+			Root  struct {
+				Op       string `json:"op"`
+				Children []struct {
+					Op string `json:"op"`
+				} `json:"children"`
+			} `json:"root"`
+		} `json:"before"`
+		PlanTree *struct {
+			Baseline struct {
+				Op string `json:"op"`
+			} `json:"baseline"`
+		} `json:"planTree"`
+	}
+	if err := json.Unmarshal(b, &out); err != nil {
+		t.Fatalf("result shape: %v", err)
+	}
+	if out.Before.Total <= 0 || out.Before.Root.Op == "" ||
+		len(out.Before.Root.Children) == 0 || out.PlanTree == nil || out.PlanTree.Baseline.Op == "" {
+		t.Fatalf("12-relation plan tree is empty: %+v", out)
 	}
 }
 

@@ -12,7 +12,7 @@
     "databases": {
       "type": "array",
       "minItems": 1,
-      "maxItems": 16,
+      "maxItems": 256,
       "items": {
         "$ref": "#/$defs/database"
       }
@@ -96,7 +96,7 @@
         },
         "tables": {
           "type": "array",
-          "maxItems": 250,
+          "maxItems": 8192,
           "items": {
             "$ref": "#/$defs/table"
           }

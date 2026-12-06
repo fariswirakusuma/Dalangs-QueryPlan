@@ -1,24 +1,34 @@
 #!/usr/bin/env bash
-# Builds the deterministic cost engine for the browser and refreshes the Go
-# wasm_exec.js shim that must match the Go version used here.
-# Output lands in web/static/, which SvelteKit serves at the origin root.
+# Builds the deterministic cost engine for the browser with TinyGo and copies
+# the matching runtime shim. Output lands in web/static/, which SvelteKit serves
+# at the origin root.
+#
+# TinyGo's wasm_exec.js is not interchangeable with the standard Go shim: the
+# module ABI differs, so both files are always refreshed together.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 out="web/static/dalangs_cost.wasm"
 mkdir -p web/static
 
-# -buildvcs=false matters for a committed artifact: without it the binary embeds
-# vcs.revision/vcs.modified, so every commit rewrites these bytes and verify.sh
-# leaves the tree dirty. Same source must mean same bytes.
-(cd backend && CGO_ENABLED=0 GOOS=js GOARCH=wasm go build -trimpath -buildvcs=false -ldflags="-s -w" -o "../$out" ./cmd/wasm)
+if ! command -v tinygo >/dev/null 2>&1; then
+  echo "build_wasm: tinygo not found; install TinyGo 0.45.0 (https://tinygo.org/getting-started/install/)" >&2
+  exit 1
+fi
 
-exec_js=""
-for candidate in "$(go env GOROOT)/lib/wasm/wasm_exec.js" "$(go env GOROOT)/misc/wasm/wasm_exec.js"; do
-  if [ -f "$candidate" ]; then exec_js="$candidate"; break; fi
-done
-if [ -z "$exec_js" ]; then
-  echo "build_wasm: wasm_exec.js not found in GOROOT" >&2
+# -trimpath and -no-debug keep the committed artifact deterministic: the same
+# source must produce the same bytes, or verify.sh leaves the tree dirty.
+(cd backend && CGO_ENABLED=0 tinygo build \
+  -trimpath \
+  -o "../$out" \
+  -target=wasm \
+  -opt=2 \
+  -no-debug \
+  ./cmd/wasm)
+
+exec_js="$(tinygo env TINYGOROOT)/targets/wasm_exec.js"
+if [ ! -f "$exec_js" ]; then
+  echo "build_wasm: TinyGo wasm_exec.js not found at $exec_js" >&2
   exit 1
 fi
 cp "$exec_js" web/static/wasm_exec.js

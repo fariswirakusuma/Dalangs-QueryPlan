@@ -1,6 +1,6 @@
 <script lang="ts">
 	// Catalog panel: scope bar, the single 3-level tree, DDL/CSV/zip import and
-	// the table editor. A script that declares more than 16 databases opens the
+	// the table editor. A script that declares more than 256 databases opens the
 	// selective mount picker instead of failing the import.
 	import type { Catalog, CatalogIndex, CatalogTable, Preset } from '#lib/types/catalog';
 	import type { DiscoveredDatabase } from '#lib/types/plan';
@@ -13,7 +13,7 @@
 	import CatalogTree from './CatalogTree.svelte';
 	import Panel from './Panel.svelte';
 
-	const MOUNT_LIMIT = 16;
+	const MOUNT_LIMIT = 256;
 	const DIALECTS = ['duckdb', 'postgres', 'mysql', 'sqlite', 'tsql', 'clickhouse'];
 
 	let {

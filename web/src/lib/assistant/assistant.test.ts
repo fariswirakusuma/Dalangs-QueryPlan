@@ -2,18 +2,56 @@ import { describe, expect, it } from 'vitest';
 import type { Catalog, CatalogTable } from '#lib/types/catalog';
 import {
 	ASSISTANT_SYSTEM_PROMPT,
+	buildAssistantContext,
 	buildCatalogContext,
 	CATALOG_CONTEXT_LIMIT,
 	extractSqlBlocks,
+	PLAN_SUMMARY_LIMIT,
+	referencedTableNames,
+	SQL_CONTEXT_LIMIT,
 	trimAssistantHistory,
 	type AssistantMessage
 } from './assistant';
 
+const catalog: Catalog = {
+	tables: [
+		{
+			name: 'users',
+			rows: 10,
+			columns: [{ name: 'id', type: 'bigint' }]
+		},
+		{
+			name: 'orders',
+			rows: 250000,
+			columns: [
+				{ name: 'id', type: 'bigint' },
+				{ name: 'customer_id', type: 'bigint' }
+			],
+			indexes: [{ name: 'idx_orders_customer', columns: ['customer_id'] }]
+		}
+	]
+};
+
 describe('ASSISTANT_SYSTEM_PROMPT', () => {
-	it('states the SQL / plan / database domain and the decline rule', () => {
+	it('states the SQL / plan / database domain and the exact refusal', () => {
 		expect(ASSISTANT_SYSTEM_PROMPT).toMatch(/SQL/);
 		expect(ASSISTANT_SYSTEM_PROMPT).toMatch(/execution plan/i);
-		expect(ASSISTANT_SYSTEM_PROMPT).toMatch(/decline/i);
+		expect(ASSISTANT_SYSTEM_PROMPT).toContain(
+			'I can only help with SQL, execution plans, indexes, and this catalog.'
+		);
+	});
+
+	it('forbids arithmetic and engine-only numbers outside the PlanSummary', () => {
+		expect(ASSISTANT_SYSTEM_PROMPT).toMatch(/never calculate/i);
+		expect(ASSISTANT_SYSTEM_PROMPT).toMatch(/Do not do arithmetic/);
+		expect(ASSISTANT_SYSTEM_PROMPT).toMatch(/PlanSummary/);
+		expect(ASSISTANT_SYSTEM_PROMPT).toMatch(/Compute Plan/);
+	});
+
+	it('forbids execution and routes SQL through Load into SQL Editor', () => {
+		expect(ASSISTANT_SYSTEM_PROMPT).toMatch(/never execute/i);
+		expect(ASSISTANT_SYSTEM_PROMPT).toContain('Load into SQL Editor');
+		expect(ASSISTANT_SYSTEM_PROMPT).toMatch(/credentials/);
 	});
 });
 
@@ -52,6 +90,73 @@ describe('buildCatalogContext', () => {
 		const context = buildCatalogContext({ tables }, 'duckdb');
 		expect(context.length).toBeLessThanOrEqual(CATALOG_CONTEXT_LIMIT);
 		expect(context).toContain('catalog truncated');
+	});
+
+	it('lists focused tables before the rest', () => {
+		const context = buildCatalogContext(catalog, 'postgres', ['orders']);
+		expect(context.indexOf('- orders')).toBeLessThan(context.indexOf('- users'));
+	});
+});
+
+describe('referencedTableNames', () => {
+	it('returns the last identifier after FROM/JOIN, deduped', () => {
+		expect(
+			referencedTableNames(
+				'SELECT * FROM public.orders o JOIN customers c ON o.customer_id = c.id JOIN orders x ON true'
+			)
+		).toEqual(['orders', 'customers']);
+	});
+});
+
+describe('buildAssistantContext', () => {
+	it('includes the active SQL and the engine PlanSummary verbatim', () => {
+		const summary = { plan_summary: 'SeqScan on orders · cost 150000', statements: 1 };
+		const context = buildAssistantContext({
+			catalog,
+			dialect: 'postgres',
+			sql: 'SELECT * FROM orders WHERE customer_id = 42',
+			planSummary: summary
+		});
+		expect(context).toContain('Active SQL (reference only; never execute):');
+		expect(context).toContain('SELECT * FROM orders WHERE customer_id = 42');
+		expect(context).toContain('Engine PlanSummary (verbatim; do not recalculate):');
+		expect(context).toContain(JSON.stringify(summary));
+	});
+
+	it('caps the PlanSummary block at the limit', () => {
+		const context = buildAssistantContext({
+			catalog,
+			dialect: 'postgres',
+			planSummary: 'x'.repeat(5000)
+		});
+		const section = context.split('Engine PlanSummary (verbatim; do not recalculate):\n')[1] ?? '';
+		expect(section.length).toBeLessThanOrEqual(PLAN_SUMMARY_LIMIT);
+	});
+
+	it('caps the active SQL block at the limit', () => {
+		const context = buildAssistantContext({
+			catalog,
+			dialect: 'postgres',
+			sql: `SELECT ${'x'.repeat(5000)}`
+		});
+		const section = context.match(/Active SQL \(reference only; never execute\):\n([\s\S]*?)\n\n/)?.[1] ?? '';
+		expect(section.length).toBeLessThanOrEqual(SQL_CONTEXT_LIMIT);
+	});
+
+	it('says the engine has not computed a summary instead of guessing', () => {
+		const context = buildAssistantContext({ catalog, dialect: 'postgres', sql: 'SELECT 1' });
+		expect(context).toContain(
+			'Engine PlanSummary: not computed. Do not calculate; ask the visitor to run Compute Plan or Run Agentic Reasoning.'
+		);
+	});
+
+	it('puts tables referenced by the active SQL first', () => {
+		const context = buildAssistantContext({
+			catalog,
+			dialect: 'postgres',
+			sql: 'SELECT * FROM orders'
+		});
+		expect(context.indexOf('- orders')).toBeLessThan(context.indexOf('- users'));
 	});
 });
 

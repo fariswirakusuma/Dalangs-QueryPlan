@@ -153,9 +153,66 @@ func simulateNonSelect(sql, kind, effect string, cat catalog.Catalog, dialectOve
 	if found {
 		result.WriteRatePerSec = tbl.WriteRatePerSec
 	}
-	result.BottleneckKind = planner.BottleneckNone
-	result.BottleneckDetail = simulatedDetail(kind, op, relation, effect)
+	result.BottleneckKind, result.BottleneckDetail = simulatedBottleneck(sql, kind, effect, tbl, found, op, relation)
 	return result
+}
+
+// simulatedBottleneck classifies the write a simulated statement would perform
+// from the catalog stats the module already holds. Nothing runs either way.
+func simulatedBottleneck(sql, kind, effect string, tbl catalog.Table, found bool, op, relation string) (string, string) {
+	if !found {
+		return planner.BottleneckNone, simulatedDetail(kind, op, relation, effect)
+	}
+	switch kind {
+	case "update", "delete":
+		if !whereClause.MatchString(sql) {
+			if tbl.Rows >= 1_000_000 || tbl.WriteRatePerSec >= 500 {
+				return planner.BottleneckWriteAmplification, fmt.Sprintf(
+					"simulated %s on %s rewrites every row (no WHERE clause); nothing executed", op, relation)
+			}
+			return planner.BottleneckNone, simulatedDetail(kind, op, relation, effect)
+		}
+		if col := whereFilterColumn(sql); col != "" && !hasIndexOn(tbl, col) {
+			return planner.BottleneckMissingIndex, fmt.Sprintf(
+				"simulated %s on %s filters on unindexed column %s; the write scans the whole table and nothing executed",
+				op, relation, col)
+		}
+		return planner.BottleneckNone, simulatedDetail(kind, op, relation, effect)
+	case "ddl":
+		if isAlterDrop(sql) {
+			return planner.BottleneckWriteAmplification, fmt.Sprintf(
+				"simulated DDL on %s rewrites the table to drop a column and takes a full-table lock; destructive statement; nothing executed",
+				relation)
+		}
+	}
+	return planner.BottleneckNone, simulatedDetail(kind, op, relation, effect)
+}
+
+// hasIndexOn reports whether col leads any index or carries the indexed flag.
+func hasIndexOn(tbl catalog.Table, col string) bool {
+	if c, ok := tbl.Column(col); ok && c.Indexed {
+		return true
+	}
+	for _, idx := range tbl.Indexes {
+		if len(idx.Columns) > 0 && idx.Columns[0] == col {
+			return true
+		}
+	}
+	return false
+}
+
+// isAlterDrop reports an ALTER that rewrites the table to drop an object.
+func isAlterDrop(sql string) bool {
+	fields := strings.Fields(strings.ToLower(sql))
+	if len(fields) == 0 || fields[0] != "alter" {
+		return false
+	}
+	for _, f := range fields[1:] {
+		if strings.TrimRight(f, "(,;") == "drop" {
+			return true
+		}
+	}
+	return false
 }
 
 func simulatedDialect(sql string, cat catalog.Catalog, name, override string) (string, float64, []string) {

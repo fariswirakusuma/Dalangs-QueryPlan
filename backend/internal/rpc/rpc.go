@@ -30,8 +30,15 @@ const (
 )
 
 // MaxPayloadBytes bounds the whole envelope before it is parsed, so a huge
-// request is rejected before it allocates inside the visitor's browser tab.
+// request is rejected before it allocates inside the visitor's browser tab. It
+// is the default for every method; analyzeBatch and computePlan carry their own
+// larger caps because the session catalog travels with the request.
 const MaxPayloadBytes = 512 * 1024
+
+// MaxPlanPayloadBytes lets one computePlan carry a whole flat catalog, including
+// the qualified aliases the browser adds for a 200-database worksheet. It is the
+// same ceiling as analyzeBatch; every other method keeps the 512 KiB default.
+const MaxPlanPayloadBytes = 8 << 20
 
 // MaxBatchPayloadBytes leaves room for the 5 MiB SQL budget plus the session
 // catalog that travels with the statements.
@@ -67,10 +74,13 @@ type Meta struct {
 }
 
 type Response struct {
-	ID     string `json:"id"`
-	Result any    `json:"result,omitempty"`
-	Error  string `json:"error,omitempty"`
-	Meta   *Meta  `json:"meta,omitempty"`
+	ID string `json:"id"`
+	// Result is encoded from one concrete type before it enters the envelope.
+	// Keeping an interface{} here would make TinyGo reflect over every result
+	// shape at the JS boundary; json.RawMessage keeps that step typed.
+	Result json.RawMessage `json:"result,omitempty"`
+	Error  string          `json:"error,omitempty"`
+	Meta   *Meta           `json:"meta,omitempty"`
 }
 
 type parseParams struct {
@@ -130,8 +140,10 @@ func Handle(payload string) string {
 	switch {
 	case payload == "":
 		resp.Error = "missing request"
-	case len(payload) > MaxPayloadBytes && !isBatch(payload):
+	case len(payload) > MaxPayloadBytes && !isBatch(payload) && !isComputePlan(payload):
 		resp.Error = "payload exceeds 512 KiB"
+	case len(payload) > MaxPlanPayloadBytes && !isBatch(payload):
+		resp.Error = "payload exceeds 8 MiB"
 	case len(payload) > MaxBatchPayloadBytes:
 		resp.Error = "payload exceeds 8 MiB"
 	default:
@@ -164,8 +176,8 @@ func readMeta(elapsed time.Duration, before *runtime.MemStats, timing *dispatchT
 	runtime.ReadMemStats(&after)
 
 	pauseMS := 0.0
-	if after.PauseTotalNs >= before.PauseTotalNs {
-		pauseMS = float64(after.PauseTotalNs-before.PauseTotalNs) / 1e6
+	if pauseTotalNs(&after) >= pauseTotalNs(before) {
+		pauseMS = float64(pauseTotalNs(&after)-pauseTotalNs(before)) / 1e6
 	}
 	return &Meta{
 		WasmExecDurationMS: float64(elapsed.Nanoseconds()) / 1e6,
@@ -188,14 +200,18 @@ func readMeta(elapsed time.Duration, before *runtime.MemStats, timing *dispatchT
 	}
 }
 
-func dispatch(req Request, timing *dispatchTiming) (any, error) {
+func dispatch(req Request, timing *dispatchTiming) (json.RawMessage, error) {
 	switch req.Method {
 	case MethodParseCatalog:
 		var p parseParams
 		if err := json.Unmarshal(req.Params, &p); err != nil {
 			return nil, fmt.Errorf("invalid params: %w", err)
 		}
-		return catalog.Parse(p.Format, p.Table, []byte(p.Content))
+		parsed, err := catalog.Parse(p.Format, p.Table, []byte(p.Content))
+		if err != nil {
+			return nil, err
+		}
+		return marshalResult(parsed)
 	case MethodCompileSQL:
 		var p compileParams
 		if err := json.Unmarshal(req.Params, &p); err != nil {
@@ -207,7 +223,7 @@ func dispatch(req Request, timing *dispatchTiming) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		return spec, nil
+		return marshalResult(spec)
 	case MethodAnalyzeBatch:
 		var p batch.Request
 		if err := json.Unmarshal(req.Params, &p); err != nil {
@@ -221,7 +237,7 @@ func dispatch(req Request, timing *dispatchTiming) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		return result, nil
+		return marshalResult(result)
 	case MethodComputePlan:
 		var p planParams
 		if err := json.Unmarshal(req.Params, &p); err != nil {
@@ -254,7 +270,7 @@ func dispatch(req Request, timing *dispatchTiming) (any, error) {
 			if kind, effect, kerr := batch.ClassifyStatement(p.SQL); kerr == nil && kind != "select" {
 				// Non-SELECT statements are simulated, never executed. This keeps
 				// Compute Plan usable for DML/DDL and avoids "expected SELECT".
-				return simulateNonSelect(p.SQL, kind, effect, p.Catalog, p.Dialect), nil
+				return marshalResult(simulateNonSelect(p.SQL, kind, effect, p.Catalog, p.Dialect))
 			}
 			started := time.Now()
 			lowered, compileErr := sqlparse.Compile(p.SQL, p.Catalog)
@@ -335,7 +351,7 @@ func dispatch(req Request, timing *dispatchTiming) (any, error) {
 			Pages:            result.Before.Root.Pages,
 			UsesIndex:        cost.UsesIndexScan(result.Before.Root),
 		})
-		return result, nil
+		return marshalResult(result)
 	case MethodDetectDialect:
 		var p detectParams
 		if err := json.Unmarshal(req.Params, &p); err != nil {
@@ -345,13 +361,13 @@ func dispatch(req Request, timing *dispatchTiming) (any, error) {
 		if types := planner.TypeText(p.Catalog, nil); types != "" {
 			ddl += " " + types
 		}
-		return planner.DetectDialect(p.SQL, ddl, p.Dialect), nil
+		return marshalResult(planner.DetectDialect(p.SQL, ddl, p.Dialect))
 	case MethodClassifyScript:
 		var p classifyParams
 		if err := json.Unmarshal(req.Params, &p); err != nil {
 			return nil, fmt.Errorf("invalid params: %w", err)
 		}
-		return batch.ClassifyScript(p.SQL), nil
+		return marshalResult(batch.ClassifyScript(p.SQL))
 	default:
 		return nil, fmt.Errorf("unknown method %q", req.Method)
 	}
@@ -365,12 +381,31 @@ func isBatch(payload string) bool {
 	return json.Unmarshal([]byte(payload), &head) == nil && head.Method == MethodAnalyzeBatch
 }
 
+// isComputePlan peeks the method so only computePlan may carry the 8 MiB cap.
+func isComputePlan(payload string) bool {
+	var head struct {
+		Method string `json:"method"`
+	}
+	return json.Unmarshal([]byte(payload), &head) == nil && head.Method == MethodComputePlan
+}
+
 func encode(r Response) string {
 	b, err := json.Marshal(r)
 	if err != nil {
 		return `{"error":"encode failed"}`
 	}
 	return string(b)
+}
+
+// marshalResult encodes one concrete result before it enters Response.Result.
+// The generic instantiation keeps TinyGo away from interface reflection while
+// still giving the caller a normal error when a result cannot be encoded.
+func marshalResult[T any](value T) (json.RawMessage, error) {
+	encoded, err := json.Marshal(value)
+	if err != nil {
+		return nil, fmt.Errorf("encode result: %w", err)
+	}
+	return encoded, nil
 }
 
 func tableStats(cat catalog.Catalog, name string) (rows, writeRate int) {
