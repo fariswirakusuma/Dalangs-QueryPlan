@@ -45,8 +45,9 @@
 	</summary>
 	<div class="assistant-body">
 		<p class="domain">
-			Reasons over the engine's PlanSummary; never calculates costs and never executes SQL.
-			Suggestions load into the editor for your explicit review.
+			Ask for SQL, a complex test, or a multi-query demo against this catalog. It reasons over
+			the engine's PlanSummary, never calculates costs, and never executes SQL; suggestions load
+			into the editor for explicit review. Off-topic chat is declined.
 		</p>
 
 		{#if messages.length > 0}
