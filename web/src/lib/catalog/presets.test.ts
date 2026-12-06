@@ -4,12 +4,31 @@ import { validateAgainst } from '#lib/agents/validator';
 import type { CatalogTable } from '#lib/types/catalog';
 import batchSchema from '../../../static/schemas/batch-request.schema.json';
 import warehouseMesh from '../../../static/presets/warehouse_mesh.json';
-import { presetFacts, type FederatedPreset } from './presets';
+import duckdbMesh from '../../../static/presets/duckdb_20db_800tables.json';
+import { presetFacts, presetTables, type FederatedPreset } from './presets';
 
 const preset = warehouseMesh as unknown as FederatedPreset & {
 	databases: NonNullable<FederatedPreset['databases']>;
 };
 const tableSchema = resolveLocalRefs(batchSchema.$defs.table, batchSchema);
+
+describe('duckdb_20db_800tables preset', () => {
+	const mesh = duckdbMesh as unknown as FederatedPreset;
+
+	it('flattens 20 databases and 800 unique tables from the published tree', () => {
+		expect(mesh.databases).toHaveLength(20);
+		expect(presetTables(mesh)).toHaveLength(800);
+		expect(new Set(presetTables(mesh).map((table) => table.name)).size).toBe(800);
+	});
+
+	it('reports the 20-DB / 800-table federation for Quick Launch', () => {
+		const facts = presetFacts(mesh);
+		expect(facts.badge).toBe('MULTI-DB · DUCKDB FEDERATION');
+		expect(facts.databaseCount).toBe(20);
+		expect(facts.schemaCount).toBe(20);
+		expect(facts.tableCount).toBe(800);
+	});
+});
 
 describe('warehouse_mesh preset', () => {
 	it('is a real three-database federation with the declared dialects', () => {

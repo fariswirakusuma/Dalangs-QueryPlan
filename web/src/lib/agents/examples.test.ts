@@ -4,10 +4,12 @@ import { PRESET_QUERIES, exampleQuery } from './examples';
 describe('example queries', () => {
 	it('has a curated query for every published preset', () => {
 		expect(Object.keys(PRESET_QUERIES).sort()).toEqual([
+			'duckdb_20db_800tables',
 			'duckdb_event_warehouse',
 			'ecommerce',
 			'mysql_inventory_innodb',
 			'pg_enrollment_oltp',
+			'pg_enterprise_multi_query',
 			'pg_point_lookup',
 			'sqlite_sensor_log',
 			'tsql_orders_year',

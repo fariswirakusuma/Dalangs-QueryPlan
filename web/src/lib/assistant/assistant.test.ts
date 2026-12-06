@@ -41,6 +41,13 @@ describe('ASSISTANT_SYSTEM_PROMPT', () => {
 		);
 	});
 
+	it('treats test, demo, and multi-statement authoring as in-domain', () => {
+		expect(ASSISTANT_SYSTEM_PROMPT).toMatch(/test/i);
+		expect(ASSISTANT_SYSTEM_PROMPT).toMatch(/demo/i);
+		expect(ASSISTANT_SYSTEM_PROMPT).toMatch(/multi-statement/i);
+		expect(ASSISTANT_SYSTEM_PROMPT).toMatch(/do not refuse it/i);
+	});
+
 	it('forbids arithmetic and engine-only numbers outside the PlanSummary', () => {
 		expect(ASSISTANT_SYSTEM_PROMPT).toMatch(/never calculate/i);
 		expect(ASSISTANT_SYSTEM_PROMPT).toMatch(/Do not do arithmetic/);

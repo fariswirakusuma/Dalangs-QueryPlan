@@ -4,6 +4,7 @@
 // step: the session follows it with the matching example query.
 
 import type { Catalog, CatalogIndex, CatalogTable, Preset } from '#lib/types/catalog';
+import { presetTables } from '#lib/catalog/presets';
 
 export class CatalogStore {
 	catalog = $state<Catalog>({ tables: [] });
@@ -23,7 +24,7 @@ export class CatalogStore {
 		const preset = this.presets.find((candidate) => candidate.name === name);
 		this.presetName = name;
 		if (preset) {
-			this.catalog = { tables: preset.tables };
+			this.catalog = { tables: presetTables(preset) };
 			this.dialect = preset.dialect ?? '';
 		}
 		return Boolean(preset);

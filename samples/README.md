@@ -2,9 +2,10 @@
 
 Fixtures for the catalog importer and the deterministic planner. Each schema was
 parsed with `catalog.Parse`; each query compiles through `computePlan` (single
-catalog) or `analyzeBatch` (the two-database file). Queries contain one
-statement and avoid `ORDER BY`, `LIMIT`, `OFFSET`, and `TOP`, which the shipped
-parser rejects.
+catalog) or `analyzeBatch` (the two-database and multi-query files). The
+single-query fixtures contain one statement and avoid `ORDER BY`, `LIMIT`,
+`OFFSET`, and `TOP`, which the single-statement path can reject; the
+multi-query workload is a batch by design.
 
 | File | Engine | Type | Expected bottleneck | How to use |
 | --- | --- | --- | --- | --- |
@@ -22,6 +23,7 @@ parser rejects.
 | `mixed_schema_seed.sql` | Mixed demo | Seed | `NONE` (demo) | Import; only the two `CREATE TABLE` statements become tables |
 | `multi_database_federation.sql` | PostgreSQL + DuckDB (declared) | Federation DDL | — | Import; 3-part names map to databases/schemas |
 | `multi_database_query.sql` | PostgreSQL + DuckDB (declared) | Federation query | `FULL_SCAN_OPTIMAL` · cross-database | Import the DDL, then run the batch analyzer |
+| `multi_query_workload.sql` | PostgreSQL | Schema + 36-query batch | `MIXED` (JOIN / POINT / SCAN / NON-SARGABLE / WRITE) | Import as schema, then `Query → Load query .sql` with the same file; or use the one-click preset `PostgreSQL · 10-Table Multi-Query Batch` |
 | `csv_sensor_readings.csv` | Engine-neutral | CSV | — | Import as a CSV table named `csv_sensor_readings` (from the filename) |
 
 The bottleneck column is the workload scenario, not a promise: DDL import starts
@@ -35,6 +37,24 @@ The federation file declares `oltp_pg` and `dw_duckdb` with `CREATE DATABASE`,
 which the importer maps to databases and the 3-part table names to schemas.
 `Compute Plan` uses a flat catalog and cannot resolve those 3-part names, so run
 the federation query through the batch analyzer instead.
+
+## Multi-query workload
+
+`multi_query_workload.sql` is one PostgreSQL file with a 10-table schema
+(`customers` 50M, `addresses` 120M, `merchants` 2M, `warehouses` 50K,
+`categories` 25K, `products` 10M, `promotions` 5M, `orders` 500M,
+`order_items` 1.2B, `shipments` 480M) followed by 36 statements: deep joins,
+OLTP point lookups, reporting scans, non-SARGable predicates, and four
+multi-statement sequences. Import it as a schema so the `-- rows: N` directives
+keep the real row counts, then use **Load query .sql** with the same file. The
+one-click preset **PostgreSQL · 10-Table Multi-Query Batch** ships the same
+10-table catalog with a 12-query starting batch.
+
+**Compute Plan** runs a batch of every statement in the editor. Telemetry &
+Audit → **WASM & BATCH TELEMETRY** → **BATCH ANALYSIS** reports the statement
+count and the top-K `PlanSummary`. Nothing is executed against a database: the
+Wasm engine simulates each statement on an ephemeral catalog copy, and DML is
+classified and simulated, never run.
 
 ## Heavy workloads
 

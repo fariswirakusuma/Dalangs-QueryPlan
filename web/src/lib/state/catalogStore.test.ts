@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import type { Preset } from '#lib/types/catalog';
+import duckdbMesh from '../../../static/presets/duckdb_20db_800tables.json';
 import { CatalogStore } from './catalogStore.svelte';
 
 function store(): CatalogStore {
@@ -10,6 +12,17 @@ function store(): CatalogStore {
 	});
 	return catalog;
 }
+
+describe('CatalogStore federated preset loading', () => {
+	it('flattens a preset that publishes databases without a duplicate tables array', () => {
+		const catalog = new CatalogStore();
+		catalog.presets = [duckdbMesh as unknown as Preset];
+
+		expect(catalog.selectPreset('duckdb_20db_800tables')).toBe(true);
+		expect(catalog.catalog.tables).toHaveLength(800);
+		expect(catalog.dialect).toBe('duckdb');
+	});
+});
 
 describe('CatalogStore index resolution', () => {
 	it('attaches an index reported as schema.table to the bare table', () => {

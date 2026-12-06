@@ -473,6 +473,116 @@ CREATE OR REPLACE TEMP MATERIALIZED VIEW mv2 AS SELECT CAST(x AS INTEGER) AS n F
 	}
 }
 
+func TestParseSQLRowsDirective(t *testing.T) {
+	cases := []struct {
+		name  string
+		src   string
+		table string
+		want  int
+	}{
+		{
+			name: "directive applies to the next table",
+			src: `
+-- rows: 500000000
+CREATE TABLE orders (id BIGINT PRIMARY KEY);
+`,
+			table: "orders",
+			want:  500000000,
+		},
+		{
+			name: "blank lines and comments do not break the directive",
+			src: `
+-- ROWS: 42
+
+-- a note about the table
+
+CREATE TABLE customers (id BIGINT);
+`,
+			table: "customers",
+			want:  42,
+		},
+		{
+			name:  "no directive keeps the default",
+			src:   `CREATE TABLE plain (id BIGINT);`,
+			table: "plain",
+			want:  DefaultRows,
+		},
+		{
+			name: "directive before a view does not leak to a later table",
+			src: `
+-- rows: 999
+CREATE VIEW v AS SELECT id FROM t;
+CREATE TABLE after_view (id BIGINT);
+`,
+			table: "after_view",
+			want:  DefaultRows,
+		},
+		{
+			name: "directive before a non-table statement is discarded",
+			src: `
+-- rows: 7
+SELECT 1;
+CREATE TABLE after_select (id BIGINT);
+`,
+			table: "after_select",
+			want:  DefaultRows,
+		},
+		{
+			name: "invalid directive falls back",
+			src: `
+-- rows: lots
+CREATE TABLE bad_words (id BIGINT);
+-- rows: 0
+CREATE TABLE zero_rows (id BIGINT);
+-- rows: 99999999999999999999
+CREATE TABLE overflow_rows (id BIGINT);
+`,
+			table: "bad_words",
+			want:  DefaultRows,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cat, err := Parse("sql", "", []byte(tc.src))
+			if err != nil {
+				t.Fatalf("parse: %v", err)
+			}
+			tbl, ok := cat.Table(tc.table)
+			if !ok {
+				t.Fatalf("table %q missing: %+v", tc.table, cat.Tables)
+			}
+			if tbl.Rows != tc.want {
+				t.Fatalf("%s rows: want %d, got %d", tc.table, tc.want, tbl.Rows)
+			}
+			if tbl.PageSize != 8192 {
+				t.Fatalf("%s page size changed: %d", tc.table, tbl.PageSize)
+			}
+		})
+	}
+}
+
+// An ignored directive is still consumed by its own statement, so it must not
+// fall through to a later table.
+func TestParseSQLInvalidRowsDirectiveDoesNotLeak(t *testing.T) {
+	src := `
+-- rows: 0
+CREATE TABLE zero_rows (id BIGINT);
+-- rows: 99999999999999999999
+CREATE TABLE overflow_rows (id BIGINT);
+CREATE TABLE plain (id BIGINT);
+`
+	cat, err := Parse("sql", "", []byte(src))
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	for _, name := range []string{"zero_rows", "overflow_rows", "plain"} {
+		tbl, ok := cat.Table(name)
+		if !ok || tbl.Rows != DefaultRows {
+			t.Fatalf("%s: want DefaultRows, got %+v", name, tbl)
+		}
+	}
+}
+
 func TestParseScriptWithViewAndManipulation(t *testing.T) {
 	src := `
 CREATE VIEW v AS SELECT id FROM t;

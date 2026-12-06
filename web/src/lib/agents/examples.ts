@@ -23,7 +23,108 @@ export const PRESET_QUERIES: Record<string, string> = {
 	tsql_orders_year:
 		"SELECT [id], [customer_id], [total_cents] FROM [orders] WHERE YEAR([order_date]) = 2026 AND [status] = 'OPEN';",
 	warehouse:
-		'SELECT l.id, l.amount_cents FROM sales_order_lines l JOIN products p ON l.product_id = p.id WHERE p.brand_id = 4242 AND l.amount_cents = 4999'
+		'SELECT l.id, l.amount_cents FROM sales_order_lines l JOIN products p ON l.product_id = p.id WHERE p.brand_id = 4242 AND l.amount_cents = 4999',
+	duckdb_20db_800tables: `SELECT a.id, b.tenant_id, l.amount FROM dw00.main.dw00_t00 a JOIN dw01.main.dw01_t00 b ON b.id = a.tenant_id JOIN dw02.main.dw02_t00 c ON c.id = b.tenant_id JOIN dw03.main.dw03_t00 d ON d.id = c.tenant_id JOIN dw04.main.dw04_t00 e ON e.id = d.tenant_id JOIN dw05.main.dw05_t00 f ON f.id = e.tenant_id JOIN dw06.main.dw06_t00 g ON g.id = f.tenant_id JOIN dw07.main.dw07_t00 h ON h.id = g.tenant_id JOIN dw08.main.dw08_t00 i ON i.id = h.tenant_id JOIN dw09.main.dw09_t00 j ON j.id = i.tenant_id JOIN dw10.main.dw10_t00 k ON k.id = j.tenant_id JOIN dw11.main.dw11_t00 l ON l.id = k.tenant_id WHERE a.tenant_id = 4242;
+SELECT a.id, j.region FROM dw10.main.dw10_t01 a JOIN dw11.main.dw11_t01 b ON b.id = a.tenant_id JOIN dw12.main.dw12_t01 c ON c.id = b.tenant_id JOIN dw13.main.dw13_t01 d ON d.id = c.tenant_id JOIN dw14.main.dw14_t01 e ON e.id = d.tenant_id JOIN dw15.main.dw15_t01 f ON f.id = e.tenant_id JOIN dw16.main.dw16_t01 g ON g.id = f.tenant_id JOIN dw17.main.dw17_t01 h ON h.id = g.tenant_id JOIN dw18.main.dw18_t01 i ON i.id = h.tenant_id JOIN dw19.main.dw19_t01 j ON j.id = i.tenant_id WHERE j.status = 'active';
+SELECT a.region, COUNT(*) AS hits, SUM(h.amount) AS gross FROM dw02.main.dw02_t02 a JOIN dw03.main.dw03_t02 b ON b.id = a.tenant_id JOIN dw04.main.dw04_t02 c ON c.id = b.tenant_id JOIN dw05.main.dw05_t02 d ON d.id = c.tenant_id JOIN dw06.main.dw06_t02 e ON e.id = d.tenant_id JOIN dw07.main.dw07_t02 f ON f.id = e.tenant_id JOIN dw08.main.dw08_t02 g ON g.id = f.tenant_id JOIN dw09.main.dw09_t02 h ON h.id = g.tenant_id GROUP BY a.region ORDER BY gross DESC;
+SELECT id, amount FROM dw03.main.dw03_t07 WHERE id = 918273;
+SELECT id, tenant_id, amount FROM dw05.main.dw05_t12 WHERE tenant_id = 777;
+SELECT a.region, COUNT(*) AS hits, SUM(f.amount) AS gross FROM dw12.main.dw12_t03 a JOIN dw13.main.dw13_t03 b ON b.id = a.tenant_id JOIN dw14.main.dw14_t03 c ON c.id = b.tenant_id JOIN dw15.main.dw15_t03 d ON d.id = c.tenant_id JOIN dw16.main.dw16_t03 e ON e.id = d.tenant_id JOIN dw17.main.dw17_t03 f ON f.id = e.tenant_id GROUP BY a.region ORDER BY hits DESC;
+SELECT a.id, e.amount FROM dw00.main.dw00_t04 a JOIN dw01.main.dw01_t04 b ON b.id = a.tenant_id JOIN dw02.main.dw02_t04 c ON c.id = b.tenant_id JOIN dw03.main.dw03_t04 d ON d.id = c.tenant_id JOIN dw04.main.dw04_t04 e ON e.id = d.tenant_id WHERE YEAR(a.created_at) = 2026;
+SELECT a.id, d.status FROM dw06.main.dw06_t05 a JOIN dw07.main.dw07_t05 b ON b.id = a.tenant_id JOIN dw08.main.dw08_t05 c ON c.id = b.tenant_id JOIN dw09.main.dw09_t05 d ON d.id = c.tenant_id WHERE LOWER(a.status) = 'active';
+SELECT a.id, i.region FROM dw09.main.dw09_t06 a JOIN dw10.main.dw10_t06 b ON b.id = a.tenant_id JOIN dw11.main.dw11_t06 c ON c.id = b.tenant_id JOIN dw12.main.dw12_t06 d ON d.id = c.tenant_id JOIN dw13.main.dw13_t06 e ON e.id = d.tenant_id JOIN dw14.main.dw14_t06 f ON f.id = e.tenant_id JOIN dw15.main.dw15_t06 g ON g.id = f.tenant_id JOIN dw16.main.dw16_t06 h ON h.id = g.tenant_id JOIN dw17.main.dw17_t06 i ON i.id = h.tenant_id WHERE i.status = 'active';
+SELECT a.region, COUNT(*) AS hits, SUM(g.amount) AS gross FROM dw04.main.dw04_t07 a JOIN dw05.main.dw05_t07 b ON b.id = a.tenant_id JOIN dw06.main.dw06_t07 c ON c.id = b.tenant_id JOIN dw07.main.dw07_t07 d ON d.id = c.tenant_id JOIN dw08.main.dw08_t07 e ON e.id = d.tenant_id JOIN dw09.main.dw09_t07 f ON f.id = e.tenant_id JOIN dw10.main.dw10_t07 g ON g.id = f.tenant_id GROUP BY a.region ORDER BY gross DESC;
+SELECT a.id, j.tenant_id FROM dw05.main.dw05_t08 a JOIN dw06.main.dw06_t08 b ON b.id = a.tenant_id JOIN dw07.main.dw07_t08 c ON c.id = b.tenant_id JOIN dw08.main.dw08_t08 d ON d.id = c.tenant_id JOIN dw09.main.dw09_t08 e ON e.id = d.tenant_id JOIN dw10.main.dw10_t08 f ON f.id = e.tenant_id JOIN dw11.main.dw11_t08 g ON g.id = f.tenant_id JOIN dw12.main.dw12_t08 h ON h.id = g.tenant_id JOIN dw13.main.dw13_t08 i ON i.id = h.tenant_id JOIN dw14.main.dw14_t08 j ON j.id = i.tenant_id WHERE a.tenant_id = 2026;
+SELECT a.region, COUNT(*) AS hits, SUM(h.amount) AS gross FROM dw11.main.dw11_t09 a JOIN dw12.main.dw12_t09 b ON b.id = a.tenant_id JOIN dw13.main.dw13_t09 c ON c.id = b.tenant_id JOIN dw14.main.dw14_t09 d ON d.id = c.tenant_id JOIN dw15.main.dw15_t09 e ON e.id = d.tenant_id JOIN dw16.main.dw16_t09 f ON f.id = e.tenant_id JOIN dw17.main.dw17_t09 g ON g.id = f.tenant_id JOIN dw18.main.dw18_t09 h ON h.id = g.tenant_id GROUP BY a.region ORDER BY gross DESC;`,
+	pg_enterprise_multi_query: `SELECT o.order_id, c.email, o.total_cents, s.carrier
+FROM orders o
+JOIN customers c ON o.customer_id = c.customer_id
+JOIN addresses a ON a.customer_id = c.customer_id
+JOIN merchants m ON o.merchant_id = m.merchant_id
+JOIN promotions pr ON o.promotion_id = pr.promotion_id
+JOIN order_items oi ON oi.order_id = o.order_id
+JOIN products p ON oi.product_id = p.product_id
+JOIN categories cat ON p.category_id = cat.category_id
+JOIN warehouses w ON oi.warehouse_id = w.warehouse_id
+JOIN shipments s ON s.order_id = o.order_id
+WHERE o.status = 'PAID' AND c.country = 'US' AND cat.name = 'Electronics' AND s.status = 'DELIVERED';
+
+SELECT o.order_id, o.total_cents, c.email, pr.code, s.carrier
+FROM orders o
+JOIN customers c ON o.customer_id = c.customer_id
+JOIN merchants m ON o.merchant_id = m.merchant_id
+JOIN promotions pr ON o.promotion_id = pr.promotion_id
+JOIN order_items oi ON oi.order_id = o.order_id
+JOIN products p ON oi.product_id = p.product_id
+JOIN categories cat ON p.category_id = cat.category_id
+JOIN warehouses w ON oi.warehouse_id = w.warehouse_id
+JOIN shipments s ON s.order_id = o.order_id
+WHERE o.status = 'SHIPPED' AND pr.discount_pct >= 25;
+
+SELECT m.country, cat.name AS category, COUNT(*) AS line_items, SUM(oi.quantity * oi.unit_price) AS gross_cents
+FROM orders o
+JOIN customers c ON o.customer_id = c.customer_id
+JOIN merchants m ON o.merchant_id = m.merchant_id
+JOIN order_items oi ON oi.order_id = o.order_id
+JOIN products p ON oi.product_id = p.product_id
+JOIN categories cat ON p.category_id = cat.category_id
+JOIN warehouses w ON oi.warehouse_id = w.warehouse_id
+JOIN shipments s ON s.order_id = o.order_id
+WHERE o.order_date >= '2026-01-01' AND w.region = 'EU'
+GROUP BY m.country, cat.name
+ORDER BY gross_cents DESC;
+
+SELECT order_id, customer_id, status, total_cents FROM orders WHERE order_id = 918273641;
+
+SELECT order_item_id, quantity, unit_price FROM order_items WHERE order_id = 4815162342 AND product_id = 7391;
+
+SELECT customer_id, full_name, country FROM customers WHERE email = 'ada@example.com';
+
+SELECT cat.name AS category, m.country, SUM(oi.quantity * oi.unit_price) AS gross_cents
+FROM order_items oi
+JOIN products p ON oi.product_id = p.product_id
+JOIN categories cat ON p.category_id = cat.category_id
+JOIN orders o ON oi.order_id = o.order_id
+JOIN merchants m ON o.merchant_id = m.merchant_id
+WHERE o.status = 'PAID'
+GROUP BY cat.name, m.country
+ORDER BY gross_cents DESC;
+
+SELECT o.order_id, o.order_date, o.total_cents, c.email
+FROM orders o
+JOIN customers c ON o.customer_id = c.customer_id
+WHERE YEAR(o.order_date) = 2026 AND o.status = 'PAID';
+
+SELECT c.customer_id, c.email, c.country FROM customers c WHERE LOWER(c.email) = 'ada@example.com' AND c.country = 'AU';
+
+SELECT s.carrier, w.region, m.country, COUNT(*) AS shipments, SUM(o.total_cents) AS booked_cents
+FROM shipments s
+JOIN orders o ON s.order_id = o.order_id
+JOIN warehouses w ON s.warehouse_id = w.warehouse_id
+JOIN merchants m ON o.merchant_id = m.merchant_id
+WHERE s.status = 'DELIVERED' AND s.delivered_at >= '2026-01-01'
+GROUP BY s.carrier, w.region, m.country
+ORDER BY booked_cents DESC;
+
+SELECT pr.code, m.name AS merchant_name, p.category_id, SUM(oi.quantity) AS units, SUM(oi.discount_cents) AS discount_cents
+FROM promotions pr
+JOIN orders o ON o.promotion_id = pr.promotion_id
+JOIN merchants m ON o.merchant_id = m.merchant_id
+JOIN order_items oi ON oi.order_id = o.order_id
+JOIN products p ON oi.product_id = p.product_id
+WHERE pr.ends_at >= '2026-01-01'
+GROUP BY pr.code, m.name, p.category_id
+ORDER BY discount_cents DESC;
+
+SELECT w.name AS warehouse, COUNT(*) AS lines, SUM(oi.quantity) AS units
+FROM warehouses w
+JOIN order_items oi ON oi.warehouse_id = w.warehouse_id
+JOIN products p ON oi.product_id = p.product_id
+JOIN orders o ON oi.order_id = o.order_id
+JOIN shipments s ON s.order_id = o.order_id
+WHERE o.status = 'PAID' AND s.status = 'SHIPPED'
+GROUP BY w.name
+ORDER BY units DESC;`
 };
 
 const IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_$]*$/;
