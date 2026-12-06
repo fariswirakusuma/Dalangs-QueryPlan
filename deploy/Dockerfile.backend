@@ -6,7 +6,7 @@
 # graph, so the cost engine cannot reach this binary. ./scripts/verify.sh proves
 # that with `go list -deps`.
 
-FROM golang:1.26-alpine AS build
+FROM golang:1.27-alpine AS build
 WORKDIR /src
 COPY backend/go.mod backend/go.sum ./
 RUN go mod download
