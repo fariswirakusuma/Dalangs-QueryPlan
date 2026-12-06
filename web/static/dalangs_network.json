@@ -92,6 +92,8 @@
               "tsql_orders_year",
               "pg_point_lookup",
               "warehouse",
+              "pg_enterprise_multi_query",
+              "duckdb_20db_800tables",
               "custom"
             ]
           }
