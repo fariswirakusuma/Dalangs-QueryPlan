@@ -110,6 +110,9 @@ type StatementResult struct {
 	CostBefore float64  `json:"cost_before,omitempty"`
 	CostAfter  float64  `json:"cost_after,omitempty"`
 	Affected   []string `json:"affected_objects,omitempty"`
+	// RowDelta is the deterministic estimate of rows an INSERT/UPDATE/DELETE/
+	// MERGE/REPLACE/UPSERT changes. SELECT and DDL leave it zero and omitted.
+	RowDelta   float64  `json:"row_delta,omitempty"`
 	Bottleneck string   `json:"bottleneck,omitempty"`
 	Features   []string `json:"features,omitempty"`
 	Error      string   `json:"error,omitempty"`
@@ -152,6 +155,9 @@ type PlanSummary struct {
 	RecommendedDDL   []string `json:"recommended_ddl,omitempty"`
 	Note             string   `json:"note,omitempty"`
 	Risk             string   `json:"risk,omitempty"`
+	// RowDelta mirrors StatementResult.RowDelta on the DML summary; SELECT and
+	// DDL summaries leave it zero and omitted.
+	RowDelta float64 `json:"row_delta,omitempty"`
 }
 
 // DiscoveredDatabase is a database a DDL import declared beyond the 256-database
@@ -403,15 +409,14 @@ func Analyze(req Request) (Response, Trace, error) {
 				}
 			}
 		case "insert", "update", "delete", "merge", "replace", "upsert":
-			affected, err := s.applyDML(stmt.SQL)
+			affected, rowDelta, err := s.applyDML(stmt.SQL)
 			if err != nil {
 				result.Error = err.Error()
 			} else {
 				result.Affected = affected
-				if result.Effect == "destructive" {
-					if summary, ok := destructiveSummary(i, kind, stmt.SQL, affected); ok {
-						summaries = append(summaries, summary)
-					}
+				result.RowDelta = round(rowDelta)
+				if summary, ok := dmlSummary(i, kind, stmt.SQL, affected, rowDelta, result.Effect == "destructive"); ok {
+					summaries = append(summaries, summary)
 				}
 			}
 		}
@@ -858,6 +863,7 @@ var (
 	reRefreshView  = regexp.MustCompile(`(?is)^refresh\s+materialized\s+view\s+(?:concurrently\s+)?(.+?)\s*$`)
 	reInsertRows   = regexp.MustCompile(`(?is)\bvalues\b(.*)$`)
 	reWhere        = regexp.MustCompile(`(?i)\bwhere\b`)
+	reWhereColumn  = regexp.MustCompile(`(?is)\bwhere\s+\(*\s*([a-z_][a-z0-9_$]*(?:\s*\.\s*[a-z_][a-z0-9_$]*)?)`)
 )
 
 func classify(sql string) (string, error) {
@@ -1019,6 +1025,32 @@ func destructiveSummary(index int, kind, sql string, affected []string) (PlanSum
 		Rows:      0,
 		Risk:      destructiveRisk(op),
 	}, true
+}
+
+// dmlSummary gives every DML statement the same compact shape the model reads.
+// A write carries its row-delta estimate; a destructive DML also names the risk,
+// exactly as destructiveSummary does for DDL.
+func dmlSummary(index int, kind, sql string, affected []string, rowDelta float64, destructive bool) (PlanSummary, bool) {
+	tables := affectedTargets(affected)
+	if len(tables) == 0 {
+		return PlanSummary{}, false
+	}
+	summary := PlanSummary{
+		Statement: index,
+		Kind:      kind,
+		Tables:    tables,
+		Cost:      0,
+		Rows:      0,
+		RowDelta:  round(rowDelta),
+	}
+	if destructive {
+		op := destructiveOp(sql)
+		summary.Plan = op + " (simulated on the ephemeral catalog)"
+		summary.Risk = destructiveRisk(op)
+	} else {
+		summary.Plan = strings.ToUpper(kind) + " (simulated on the ephemeral catalog)"
+	}
+	return summary, true
 }
 
 func affectedTargets(affected []string) []string {
@@ -1560,30 +1592,89 @@ func (s *session) removeTable(ref tableRef) {
 	}
 }
 
-func (s *session) applyDML(sql string) ([]string, error) {
+func (s *session) applyDML(sql string) ([]string, float64, error) {
 	trimmed := strings.TrimSpace(strings.TrimSuffix(stripLeadingComments(sql), ";"))
 	kind := firstWord(trimmed)
 	target, ok := dmlTarget(trimmed)
 	if !ok {
-		return nil, fmt.Errorf("batch: %s needs a target table", kind)
+		return nil, 0, fmt.Errorf("batch: %s needs a target table", kind)
 	}
 	ref, err := s.resolve(target)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	tbl := ref.table
+	var delta float64
 	switch strings.ToLower(kind) {
 	case "insert", "replace", "upsert":
 		if m := reInsertRows.FindStringSubmatch(trimmed); m != nil {
-			tbl.Rows += countTuples(m[1])
+			n := countTuples(m[1])
+			delta = float64(n)
+			tbl.Rows += n
+		} else {
+			// INSERT ... SELECT: the source estimate is not available without
+			// planning it, so the target's current size is the conservative
+			// full-source stand-in.
+			delta = float64(tbl.Rows)
 		}
-	case "delete":
-		// shortcut: DELETE/UPDATE do not estimate a WHERE selectivity here, so
-		// only the object is reported; upgrade when the parser exposes predicates.
+	case "update", "delete":
+		if reWhere.MatchString(trimmed) {
+			delta = estimateFilteredRows(tbl, firstWhereColumn(trimmed))
+		} else {
+			delta = float64(tbl.Rows)
+		}
+	case "merge":
+		// A MERGE can touch every target row, so its row count is the
+		// conservative full-scan estimate.
+		delta = float64(tbl.Rows)
 	}
 	s.setTable(ref, tbl)
 	s.reset()
-	return []string{"table " + ref.qualified}, nil
+	return []string{"table " + ref.qualified}, delta, nil
+}
+
+// estimateFilteredRows uses the first filtered column's distinct count as the
+// selectivity input: rows/distinct, floored at one row. Any missing or unusable
+// statistic falls back to a third of the table, the same default the planner
+// uses for an unknown predicate.
+func estimateFilteredRows(tbl catalog.Table, column string) float64 {
+	rows := float64(tbl.Rows)
+	if rows <= 0 {
+		return 0
+	}
+	for _, col := range tbl.Columns {
+		if !strings.EqualFold(col.Name, column) {
+			continue
+		}
+		if col.Distinct > 0 {
+			if est := rows / float64(col.Distinct); est >= 1 {
+				return est
+			}
+			return 1
+		}
+		break
+	}
+	if est := rows / 3; est >= 1 {
+		return est
+	}
+	return 1
+}
+
+// firstWhereColumn is the first identifier after WHERE, reduced to its column
+// part. A function call or other expression yields a name that matches no
+// column, which the estimator treats as "no usable stat".
+// shortcut: the first textual WHERE wins, so a predicate inside a SET subquery
+// can be read instead; upgrade to the lowered AST if this must be exact.
+func firstWhereColumn(sql string) string {
+	m := reWhereColumn.FindStringSubmatch(sql)
+	if m == nil {
+		return ""
+	}
+	name := strings.TrimSpace(m[1])
+	if i := strings.LastIndex(name, "."); i >= 0 {
+		name = strings.TrimSpace(name[i+1:])
+	}
+	return name
 }
 
 // dmlTarget finds the manipulated table in INSERT/UPDATE/DELETE/MERGE/REPLACE/

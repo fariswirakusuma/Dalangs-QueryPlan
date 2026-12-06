@@ -430,8 +430,12 @@ func (e *env) evalBlock(stmt *sqlparse.SelectStmt, depth int, outer func(sqlpars
 	if len(rels) > e.opts.MaxRelations {
 		return nil, fmt.Errorf("%w: E_LIMIT_JOINS (max %d relations per query block)", ErrRelations, e.opts.MaxRelations)
 	}
-	order, node := orderLeftDeep(rels)
+	order, node, bushy := orderLeftDeep(rels)
 	outSpec, projectable := projectSpec(rels, order)
+	if bushy {
+		// projectSpec replays left-deep; a bushy tree cannot be reproduced by it.
+		projectable = false
+	}
 	if e.pruned {
 		// cost.Compute does not model partition pruning, so the what-if replay
 		// would not reproduce this total; keep the plan authoritative.

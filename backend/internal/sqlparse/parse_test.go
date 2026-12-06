@@ -155,7 +155,6 @@ func TestParseRejectsConstructsOutsideTheSubset(t *testing.T) {
 		"SELECT * FROM orders UNION SELECT * FROM customers": "UNION is not supported",
 		"SELECT * FROM orders HAVING count(*) > 1":           "HAVING is not supported",
 		"SELECT * FROM (SELECT 1) x":                         "subqueries",
-		"SELECT * FROM orders o CROSS JOIN customers c":      "CROSS joins are not supported",
 		"SELECT DISTINCT id FROM orders":                     "DISTINCT is not supported",
 	}
 	for sql, want := range cases {
@@ -177,6 +176,17 @@ func TestParseJoinWithoutOnFails(t *testing.T) {
 	tokens, _ := Lex("SELECT * FROM orders JOIN customers")
 	if _, err := Parse(tokens); err == nil || !strings.Contains(err.Error(), "expected ON") {
 		t.Fatalf("want an ON error, got %v", err)
+	}
+}
+
+func TestParseAcceptsCrossAndFullJoins(t *testing.T) {
+	stmt := parse(t, "SELECT * FROM orders o CROSS JOIN customers c")
+	if len(stmt.Joins) != 1 || stmt.Joins[0].Type != "CROSS" || stmt.Joins[0].On != nil {
+		t.Fatalf("CROSS join lost: %+v", stmt.Joins)
+	}
+	stmt = parse(t, "SELECT * FROM orders o FULL JOIN customers c ON o.customer_id = c.id")
+	if len(stmt.Joins) != 1 || stmt.Joins[0].Type != "FULL" || stmt.Joins[0].On == nil {
+		t.Fatalf("FULL join lost: %+v", stmt.Joins)
 	}
 }
 
@@ -259,6 +269,29 @@ func TestLowerSupportsJoinChains(t *testing.T) {
 	}
 	if len(spec.Joins) != 2 || spec.Joins[1].Table != "items" {
 		t.Fatalf("join chain not lowered: %+v", spec.Joins)
+	}
+}
+
+func TestLowerCrossJoinHasNoKeyAndFullKeepsEquality(t *testing.T) {
+	spec := lower(t, "SELECT * FROM orders o CROSS JOIN customers c")
+	if len(spec.Joins) != 1 {
+		t.Fatalf("want 1 join, got %+v", spec.Joins)
+	}
+	cross := spec.Joins[0]
+	if cross.Kind != "CROSS" || cross.Column != "" || cross.Selectivity != 1 {
+		t.Fatalf("CROSS join spec: %+v", cross)
+	}
+
+	spec = lower(t, "SELECT * FROM orders o FULL OUTER JOIN customers c ON o.customer_id = c.id")
+	full := spec.Joins[0]
+	if full.Kind != "FULL" || full.Column != "id" || math.Abs(full.Selectivity-1.0/500_000) > 1e-9 {
+		t.Fatalf("FULL equality join spec: %+v", full)
+	}
+
+	spec = lower(t, "SELECT * FROM orders o FULL JOIN customers c ON o.id > c.id")
+	full = spec.Joins[0]
+	if full.Kind != "FULL" || full.Column != "" || full.Selectivity != 1 {
+		t.Fatalf("FULL non-equality join spec: %+v", full)
 	}
 }
 

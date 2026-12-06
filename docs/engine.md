@@ -187,13 +187,23 @@ keep the PostgreSQL row-store defaults.
 
 - `SELECT` is compiled and costed against the catalog as it exists at that
   point in the batch.
-- DDL: `CREATE TABLE`, `DROP TABLE`, `CREATE INDEX`, `DROP INDEX`,
-  `CREATE SCHEMA`, `DROP SCHEMA`, `ALTER TABLE ... ADD COLUMN`/`DROP COLUMN`,
-  `TRUNCATE`, and the database-import statements listed under *DDL import
-  surface*.
-- DML: `INSERT` adds the number of top-level `VALUES` tuples to the table's row
-  estimate. `UPDATE` and `DELETE` validate and report the target object but do
-  not estimate a row delta or a `WHERE` selectivity yet.
+- DDL: `CREATE TABLE`, `CREATE [OR REPLACE] [MATERIALIZED] VIEW`,
+  `DROP TABLE/VIEW`, `CREATE INDEX`, `DROP INDEX`, `CREATE SCHEMA`,
+  `DROP SCHEMA`, `ALTER TABLE ... ADD COLUMN`/`DROP COLUMN`, `TRUNCATE`,
+  `REFRESH MATERIALIZED VIEW`, the utility statements (`COMMENT`, `GRANT`,
+  `REVOKE`, `VACUUM`, `ANALYZE`), and the database-import statements listed
+  under *DDL import surface*.
+- DML: `INSERT`, `INSERT ... SELECT`, `UPDATE`, `DELETE`, `MERGE`,
+  `REPLACE`, `UPSERT`, `INSERT ... ON CONFLICT`, `ON DUPLICATE KEY UPDATE`,
+  and `INSERT OR REPLACE`. `INSERT` adds the number of top-level tuples to the
+  row estimate. `UPDATE`/`DELETE` report a deterministic `row_delta` from the
+  target table's statistics (`rows / distinct` for the first filter column,
+  `rows / 3` when no usable stat exists, all rows without `WHERE`). These are
+  simulated on the ephemeral catalog and never executed.
+- Nested selects (correlated scalar, `IN (SELECT ...)`, `EXISTS`), CTEs,
+  window functions, `HAVING`, `UNION ALL`, and view-backed reads are accepted
+  by the parser and covered by the multi-query workload. Join enumeration is
+  bushy (subset DP) for up to 12 relations and left-deep beam search above that.
 - A bad individual statement is reported in its slot and the batch continues,
   which is what a session would do. A hard-limit violation aborts the whole
   request before the bounded work starts.
@@ -386,9 +396,10 @@ boundary. `analyzeBatch` uses the multi-block planner. `compileSql` /
   solved to a fixed point.
 - `UNION` / `UNION ALL` / `INTERSECT` / `EXCEPT`; `GROUP BY` / `HAVING`;
   `DISTINCT`; window functions.
-- Join ordering: left-deep subset DP for `N <= 10` relations; greedy + beam
-  search with width 16 for `11..32`; deterministic tie-break. A 12-relation
-  plan is covered by a timing test.
+- Join ordering: bushy subset DP for `N <= 12` relations (every split into two
+  multi-relation halves is costed, not just relation-by-relation appends);
+  left-deep greedy + beam search with width 16 for `13..32`; deterministic
+  tie-break. A 12-relation plan is covered by a timing test.
 - Operators: `HashAggregate`/`SortAggregate`, `Having`, `WindowAgg`,
   `HashDistinct`/`SortDistinct`, set-operation nodes, `SemiJoin`, `Subquery`,
   and `CTEScan`.
@@ -408,20 +419,23 @@ CTEs, subqueries, set operations, aggregation, window, distinct, or partition
 pruning. Other blocks report `cost_after == cost_before` instead of an
 unverified projection.
 
+### Special forms and estimates
+
+- `CROSS` and `FULL` joins are accepted and costed. `FULL` is approximated as
+  an inner/cross join; null extension is not part of the cost.
+- Correlated predicates inside `JOIN ... ON`, correlated `WHERE`, and
+  select-list scalar subqueries are accepted.
+- Set operations use standard precedence: `INTERSECT` binds tighter than
+  `UNION`/`EXCEPT`, so `A UNION B INTERSECT C` is `A UNION (B INTERSECT C)`.
+- `UPDATE`/`DELETE` report a deterministic `row_delta` estimate from the target
+  table's statistics; the statement is still simulated, never executed.
+- `ORDER BY`, `LIMIT`, and `OFFSET` are accepted and reported as plan features;
+  the cost model scores the access path, not the sort buffer.
+
 ### Deferred (roadmap)
 
-These are not implemented and the parser or batch classifier rejects them with a
-named error:
+These remain outside the shipped subset:
 
-- `ORDER BY`, `LIMIT`, `OFFSET`.
-- `CROSS` and `FULL` joins.
-- Correlated predicates inside `JOIN ... ON` (correlated `WHERE` and select-list
-  scalar subqueries work).
-- Bushy join enumeration: the DP and beam search are left-deep, so a plan that
-  needs a bushy shape is not considered.
-- `INTERSECT` precedence inside a mixed set-operation chain; chains are
-  left-associative.
-- `UPDATE`/`DELETE` selectivity and row deltas (the target object is reported).
 - Recursive CTEs that anchor with `SELECT *` require an explicit CTE column list.
 
 Keep the roadmap in this section instead of describing the deferred pieces as

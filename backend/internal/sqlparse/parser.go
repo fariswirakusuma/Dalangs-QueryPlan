@@ -169,8 +169,11 @@ func (p *parser) parseCTE() (CTE, error) {
 	return cte, nil
 }
 
+// parseSetExpr parses UNION/EXCEPT, which are left-associative and bind looser
+// than INTERSECT. `A UNION B INTERSECT C` therefore becomes
+// `A UNION (B INTERSECT C)`: the INTERSECT attaches to the right operand.
 func (p *parser) parseSetExpr() (*SelectStmt, error) {
-	left, err := p.parseSelectBlock()
+	left, err := p.parseIntersectExpr()
 	if err != nil {
 		return nil, err
 	}
@@ -180,8 +183,6 @@ func (p *parser) parseSetExpr() (*SelectStmt, error) {
 		switch {
 		case tok.IsKeyword("union"):
 			kind = "UNION"
-		case tok.IsKeyword("intersect"):
-			kind = "INTERSECT"
 		case tok.IsKeyword("except"):
 			kind = "EXCEPT"
 		}
@@ -189,19 +190,44 @@ func (p *parser) parseSetExpr() (*SelectStmt, error) {
 			return left, nil
 		}
 		p.next()
-		all := false
-		if p.peek().IsKeyword("all") {
-			all = true
-			p.next()
-		} else if p.peek().IsKeyword("distinct") {
-			p.next()
-		}
-		right, err := p.parseSelectBlock()
+		all := p.consumeSetQuantifier()
+		right, err := p.parseIntersectExpr()
 		if err != nil {
 			return nil, err
 		}
 		left.SetOps = append(left.SetOps, SetOp{Kind: kind, All: all, Right: right, Pos: tok.Pos})
 	}
+}
+
+// parseIntersectExpr parses an INTERSECT chain, which binds tighter than
+// UNION/EXCEPT.
+func (p *parser) parseIntersectExpr() (*SelectStmt, error) {
+	left, err := p.parseSelectBlock()
+	if err != nil {
+		return nil, err
+	}
+	for p.peek().IsKeyword("intersect") {
+		tok := p.next()
+		all := p.consumeSetQuantifier()
+		right, err := p.parseSelectBlock()
+		if err != nil {
+			return nil, err
+		}
+		left.SetOps = append(left.SetOps, SetOp{Kind: "INTERSECT", All: all, Right: right, Pos: tok.Pos})
+	}
+	return left, nil
+}
+
+// consumeSetQuantifier consumes the optional ALL/DISTINCT after a set operator.
+func (p *parser) consumeSetQuantifier() bool {
+	if p.peek().IsKeyword("all") {
+		p.next()
+		return true
+	}
+	if p.peek().IsKeyword("distinct") {
+		p.next()
+	}
+	return false
 }
 
 func (p *parser) parseSelectBlock() (*SelectStmt, error) {
@@ -256,14 +282,15 @@ func (p *parser) parseSelectBlock() (*SelectStmt, error) {
 		for {
 			next := p.peek()
 			switch {
-			case next.IsKeyword("join"), next.IsKeyword("inner"), next.IsKeyword("left"), next.IsKeyword("right"):
+			case next.IsKeyword("join"), next.IsKeyword("inner"), next.IsKeyword("left"),
+				next.IsKeyword("right"), next.IsKeyword("cross"), next.IsKeyword("full"):
 				join, err := p.parseJoinSource()
 				if err != nil {
 					return nil, err
 				}
 				stmt.Joins = append(stmt.Joins, join)
 				continue
-			case next.IsKeyword("cross"), next.IsKeyword("full"), next.IsKeyword("outer"):
+			case next.IsKeyword("outer"):
 				return nil, p.errorf(next, "%s joins are not supported", strings.ToUpper(next.Text))
 			}
 			break
@@ -1094,6 +1121,12 @@ func (p *parser) parseJoinSource() (JoinClause, error) {
 	case tok.IsKeyword("right"):
 		p.next()
 		join.Type = "RIGHT"
+	case tok.IsKeyword("cross"):
+		p.next()
+		join.Type = "CROSS"
+	case tok.IsKeyword("full"):
+		p.next()
+		join.Type = "FULL"
 	}
 	if outer := p.peek(); outer.IsKeyword("outer") {
 		p.next()
@@ -1107,6 +1140,11 @@ func (p *parser) parseJoinSource() (JoinClause, error) {
 		return JoinClause{}, err
 	}
 	join.Table = table
+	// CROSS JOIN has no ON clause; tolerate one for MySQL compatibility. Any
+	// other join needs it.
+	if join.Type == "CROSS" && !p.peek().IsKeyword("on") {
+		return join, nil
+	}
 	if tok := p.peek(); !tok.IsKeyword("on") {
 		return JoinClause{}, p.errorf(tok, "expected ON after JOIN %s, found %s", table.Name, tok.describe())
 	}
@@ -1229,14 +1267,15 @@ func (p *parser) parseSelect(stmt *SelectStmt) error {
 	for {
 		tok := p.peek()
 		switch {
-		case tok.IsKeyword("join"), tok.IsKeyword("inner"), tok.IsKeyword("left"), tok.IsKeyword("right"):
+		case tok.IsKeyword("join"), tok.IsKeyword("inner"), tok.IsKeyword("left"),
+			tok.IsKeyword("right"), tok.IsKeyword("cross"), tok.IsKeyword("full"):
 			join, err := p.parseJoin()
 			if err != nil {
 				return err
 			}
 			stmt.Joins = append(stmt.Joins, join)
 			continue
-		case tok.IsKeyword("cross"), tok.IsKeyword("full"), tok.IsKeyword("outer"):
+		case tok.IsKeyword("outer"):
 			return p.errorf(tok, "%s joins are not supported", strings.ToUpper(tok.Text))
 		}
 		break
@@ -1308,6 +1347,12 @@ func (p *parser) parseJoin() (JoinClause, error) {
 	case tok.IsKeyword("right"):
 		p.next()
 		join.Type = "RIGHT"
+	case tok.IsKeyword("cross"):
+		p.next()
+		join.Type = "CROSS"
+	case tok.IsKeyword("full"):
+		p.next()
+		join.Type = "FULL"
 	}
 
 	if outer := p.peek(); outer.IsKeyword("outer") {
@@ -1325,6 +1370,11 @@ func (p *parser) parseJoin() (JoinClause, error) {
 	}
 	join.Table = table
 
+	// CROSS JOIN has no ON clause; tolerate one for MySQL compatibility. Any
+	// other join needs it.
+	if join.Type == "CROSS" && !p.peek().IsKeyword("on") {
+		return join, nil
+	}
 	if tok := p.peek(); !tok.IsKeyword("on") {
 		return JoinClause{}, p.errorf(tok, "expected ON after JOIN %s, found %s", table.Name, tok.describe())
 	}

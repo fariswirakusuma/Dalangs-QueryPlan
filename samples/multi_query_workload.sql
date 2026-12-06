@@ -347,3 +347,77 @@ SELECT order_id, status, total_cents FROM orders WHERE order_id = 739104825;
 UPDATE orders SET total_cents = 4999 WHERE order_id = 918273642;
 SELECT order_id, total_cents, status FROM orders WHERE order_id = 918273642;
 SELECT COUNT(*) AS pending FROM orders WHERE status = 'PENDING';
+
+-- =====================================================================
+-- 6. Nested selects, CTE, window, and special DML/DDL forms
+-- =====================================================================
+
+-- 6.1 correlated scalar subquery in the select list + IN (SELECT ...).
+SELECT o.order_id, c.email, o.total_cents,
+       (SELECT COUNT(*) FROM order_items oi2 WHERE oi2.order_id = o.order_id) AS item_count
+FROM orders o
+JOIN customers c ON c.customer_id = o.customer_id
+WHERE o.status = 'PAID'
+  AND o.order_id IN (SELECT oi3.order_id FROM order_items oi3 WHERE oi3.product_id = 5005);
+
+-- 6.2 CTE + window function + scalar subquery.
+WITH recent AS (
+  SELECT order_id, customer_id, total_cents, order_date
+  FROM orders
+  WHERE order_date >= '2026-01-01'
+)
+SELECT r.order_id, c.email, r.total_cents,
+       ROW_NUMBER() OVER (PARTITION BY c.country ORDER BY r.total_cents DESC) AS rn
+FROM recent r
+JOIN customers c ON c.customer_id = r.customer_id
+WHERE r.total_cents > (SELECT AVG(total_cents) FROM orders);
+
+-- 6.3 EXISTS subquery.
+SELECT o.order_id, o.total_cents
+FROM orders o
+WHERE EXISTS (SELECT 1 FROM shipments s WHERE s.order_id = o.order_id AND s.status = 'DELIVERED')
+  AND o.status = 'PAID';
+
+-- sequence: update with nested IN -> select
+UPDATE orders SET status = 'PAID'
+WHERE order_id IN (SELECT order_id FROM order_items WHERE product_id = 5005);
+SELECT o.order_id, o.status, o.total_cents,
+       (SELECT COUNT(*) FROM shipments s WHERE s.order_id = o.order_id) AS shipment_count
+FROM orders o
+WHERE o.order_id IN (SELECT order_id FROM order_items WHERE product_id = 5005);
+
+-- sequence: insert ... select -> insert ... on conflict
+INSERT INTO shipments (shipment_id, order_id, warehouse_id, carrier, shipped_at, delivered_at, status)
+SELECT 9100 + order_id, order_id, 7, 'DHL', '2026-01-02', '2026-01-05', 'DELIVERED'
+FROM orders WHERE order_id = 4815162342;
+INSERT INTO shipments (shipment_id, order_id, warehouse_id, carrier, shipped_at, delivered_at, status)
+VALUES (9200, 4815162343, 7, 'DHL', '2026-01-02', '2026-01-05', 'DELIVERED')
+ON CONFLICT (shipment_id) DO UPDATE SET status = 'DELIVERED';
+
+-- sequence: create or replace view -> select from it with a scalar subquery
+CREATE OR REPLACE VIEW v_multi_active AS
+SELECT o.order_id, c.email,
+       (SELECT COUNT(*) FROM order_items oi WHERE oi.order_id = o.order_id) AS items
+FROM orders o
+JOIN customers c ON c.customer_id = o.customer_id
+WHERE o.status = 'PAID';
+SELECT v.order_id, v.email, v.items
+FROM v_multi_active v
+WHERE v.items > (SELECT AVG(items) FROM v_multi_active);
+
+-- 6.4 CROSS JOIN is accepted and costed as a Cartesian product.
+SELECT o.order_id, w.warehouse_id
+FROM orders o CROSS JOIN warehouses w
+WHERE o.order_id = 4815162342;
+
+-- 6.5 FULL JOIN is accepted; null extension is approximated in the cost.
+SELECT o.order_id, s.shipment_id
+FROM orders o FULL JOIN shipments s ON s.order_id = o.order_id
+WHERE o.order_id = 4815162342;
+
+-- 6.6 correlated predicate inside JOIN ... ON.
+SELECT o.order_id
+FROM orders o
+JOIN shipments s ON s.order_id = o.order_id
+  AND EXISTS (SELECT 1 FROM order_items oi WHERE oi.order_id = o.order_id)
+WHERE o.status = 'PAID';

@@ -51,8 +51,9 @@ type CTE struct {
 	Pos     Position
 }
 
-// SetOp is one `UNION [ALL] | INTERSECT | EXCEPT` step. A chain is left-deep:
-// the root statement is the left side and Right is the next block.
+// SetOp is one `UNION [ALL] | INTERSECT | EXCEPT` step. INTERSECT binds tighter
+// than UNION/EXCEPT, so Right may itself carry SetOps: `A UNION B INTERSECT C`
+// is stored as A with one UNION step whose Right is B with one INTERSECT step.
 type SetOp struct {
 	Kind  string
 	All   bool
@@ -78,7 +79,8 @@ func (t TableRef) Ref() string {
 	return t.Name
 }
 
-// JoinClause is one `[INNER|LEFT|RIGHT] JOIN ... ON <expr>`.
+// JoinClause is one `[INNER|LEFT|RIGHT|FULL|CROSS] JOIN` step. Type is always
+// uppercase; a CROSS join has no ON clause.
 type JoinClause struct {
 	Type  string
 	Table TableRef

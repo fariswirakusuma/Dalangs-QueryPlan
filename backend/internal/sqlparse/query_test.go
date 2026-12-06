@@ -100,23 +100,43 @@ func TestParseQueryNonSargablePredicates(t *testing.T) {
 	}
 }
 
-func TestParseQueryRejectsConstructsOutsideTheSubset(t *testing.T) {
-	cases := map[string]string{
-		"SELECT * FROM orders o CROSS JOIN customers c": "CROSS joins are not supported",
-		"SELECT * FROM orders o FULL JOIN customers c":  "FULL joins are not supported",
+func TestParseQueryCrossAndFullJoins(t *testing.T) {
+	stmt := parseQuery(t, `SELECT * FROM orders o CROSS JOIN customers c`)
+	if len(stmt.Joins) != 1 || stmt.Joins[0].Type != "CROSS" || stmt.Joins[0].On != nil {
+		t.Fatalf("CROSS join lost: %+v", stmt.Joins)
 	}
-	for sql, want := range cases {
-		tokens, err := Lex(sql)
-		if err != nil {
-			t.Fatalf("%q: lex: %v", sql, err)
-		}
-		_, err = ParseQuery(tokens)
-		if err == nil || !strings.Contains(err.Error(), want) {
-			t.Fatalf("%q: want %q, got %v", sql, want, err)
-		}
-		if !strings.Contains(err.Error(), "line 1, column") {
-			t.Fatalf("%q: error must carry a position, got %v", sql, err)
-		}
+
+	stmt = parseQuery(t, `SELECT * FROM orders o FULL OUTER JOIN customers c ON o.customer_id = c.id`)
+	if len(stmt.Joins) != 1 || stmt.Joins[0].Type != "FULL" || stmt.Joins[0].On == nil {
+		t.Fatalf("FULL join lost: %+v", stmt.Joins)
+	}
+
+	stmt = parseQuery(t, `SELECT * FROM orders o FULL JOIN customers c ON o.id > c.id`)
+	if len(stmt.Joins) != 1 || stmt.Joins[0].Type != "FULL" || stmt.Joins[0].On == nil {
+		t.Fatalf("FULL join without an equality lost: %+v", stmt.Joins)
+	}
+}
+
+func TestParseQuerySetOpPrecedence(t *testing.T) {
+	// INTERSECT binds tighter: A UNION (B INTERSECT C).
+	stmt := parseQuery(t, `SELECT 1 UNION SELECT 2 INTERSECT SELECT 3`)
+	if len(stmt.SetOps) != 1 || stmt.SetOps[0].Kind != "UNION" {
+		t.Fatalf("root set op must be UNION: %+v", stmt.SetOps)
+	}
+	right := stmt.SetOps[0].Right
+	if len(right.SetOps) != 1 || right.SetOps[0].Kind != "INTERSECT" {
+		t.Fatalf("INTERSECT must attach to the UNION right operand: %+v", right.SetOps)
+	}
+
+	// Left-associative UNION/EXCEPT chain: (A INTERSECT B) UNION C.
+	stmt = parseQuery(t, `SELECT 1 INTERSECT SELECT 2 UNION SELECT 3`)
+	if len(stmt.SetOps) != 2 || stmt.SetOps[0].Kind != "INTERSECT" || stmt.SetOps[1].Kind != "UNION" {
+		t.Fatalf("left-associative chain lost: %+v", stmt.SetOps)
+	}
+
+	stmt = parseQuery(t, `SELECT 1 UNION ALL SELECT 2`)
+	if len(stmt.SetOps) != 1 || stmt.SetOps[0].Kind != "UNION" || !stmt.SetOps[0].All {
+		t.Fatalf("UNION ALL lost: %+v", stmt.SetOps)
 	}
 }
 

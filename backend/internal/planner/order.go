@@ -2,6 +2,7 @@ package planner
 
 import (
 	"math"
+	"math/bits"
 	"sort"
 
 	"github.com/fariswirakusuma/Dalangs-QueryPlan-Agentic/internal/catalog"
@@ -9,8 +10,13 @@ import (
 	"github.com/fariswirakusuma/Dalangs-QueryPlan-Agentic/internal/sqlparse"
 )
 
-// BeamWidth is the beam search width for blocks above the DPsub cutoff.
+// BeamWidth is the beam search width for blocks above the DP cutoff.
 const BeamWidth = 16
+
+// dpCutoff is the largest relation count the bushy subset DP enumerates. The
+// DP visits every bipartition of every subset, O(3^n); 3^12 = 531441 stays
+// practical in the Wasm worker, 3^13 does not.
+const dpCutoff = 12
 
 // relation is one scan candidate inside a block. whenFirst is the scan when the
 // relation starts the join plan; whenJoined is the scan used when it is joined
@@ -21,6 +27,7 @@ type relation struct {
 	catName    string // base catalog name, "" for a derived/CTE relation
 	table      catalog.Table
 	dialect    string
+	kind       string // "CROSS"/"FULL" for a join with no key column
 	keyCol     string
 	keySel     float64
 	filterCol  string
@@ -68,6 +75,7 @@ func (e *env) buildRelations(sources []*source, spec cost.PlanSpec, body *sqlpar
 		}
 		joined.keyCol = join.Column
 		joined.keySel = join.Selectivity
+		joined.kind = join.Kind
 		if joined.keySel <= 0 {
 			joined.keySel = 1
 		}
@@ -371,39 +379,81 @@ func blockDialect(rels []relation) string {
 	return ""
 }
 
-// orderLeftDeep returns a deterministic left-deep join order: subset DP up to
-// ten relations, beam search with width 16 above that. Ties compare the order
-// slice lexicographically, so the same input always yields the same plan.
-func orderLeftDeep(rels []relation) ([]int, cost.Node) {
+// labeledJoin costs a join and renames the node for the join kinds the cost
+// model cannot express with a key column. FULL keeps inner/cross cost: null
+// handling is not modelled.
+func labeledJoin(left cost.Node, rel relation, dialect string) cost.Node {
+	node := cost.JoinDialect(left, rel.whenJoined, rel.keySel, dialect)
+	switch rel.kind {
+	case "CROSS":
+		node.Op = "CrossJoin"
+	case "FULL":
+		node.Op = "FullJoin"
+	}
+	return node
+}
+
+// orderLeftDeep returns a deterministic join order: bushy subset DP up to
+// dpCutoff relations, left-deep beam search with width 16 above that. The
+// returned bool reports whether the chosen tree is bushy, which the caller must
+// treat as unreplayable by the left-deep PlanSpec projector. Ties compare the
+// order slice lexicographically, so the same input always yields the same plan.
+func orderLeftDeep(rels []relation) ([]int, cost.Node, bool) {
 	if len(rels) == 1 {
-		return []int{0}, rels[0].whenFirst
+		return []int{0}, rels[0].whenFirst, false
 	}
 	dialect := blockDialect(rels)
-	if len(rels) <= 10 {
-		return orderDP(rels, dialect)
+	var order []int
+	var node cost.Node
+	var bushy bool
+	if len(rels) <= dpCutoff {
+		order, node, bushy = orderDP(rels, dialect)
+	} else {
+		order, node = orderBeam(rels, dialect)
 	}
-	return orderBeam(rels, dialect)
+	// With two relations the single join is the CROSS/FULL join even when the
+	// optimizer starts from the CROSS/FULL side and attaches the other relation.
+	if len(order) == 2 && node.Op != "CrossJoin" && node.Op != "FullJoin" {
+		switch rels[order[0]].kind {
+		case "CROSS":
+			node.Op = "CrossJoin"
+		case "FULL":
+			node.Op = "FullJoin"
+		}
+	}
+	return order, node, bushy
 }
 
 type planState struct {
 	mask  int
 	node  cost.Node
 	order []int
+	bushy bool
 }
 
-func orderDP(rels []relation, dialect string) ([]int, cost.Node) {
+// orderDP enumerates bipartitions on top of the exact left-deep candidates.
+// Every subset still tries attaching one relation (so the old DP's plans and
+// scan choices are preserved), then every split into two multi-relation halves
+// is tried too. Bushy splits keep the lowest set bit in `sub`, so each partition
+// is visited once; join cost is symmetric, so the mirrored split it drops has
+// the same cost. Left-deep candidates run first, so an equal-cost tie keeps the
+// replayable shape.
+func orderDP(rels []relation, dialect string) ([]int, cost.Node, bool) {
 	n := len(rels)
 	size := 1 << n
 	best := make([]planState, size)
 	ok := make([]bool, size)
 	for i := 0; i < n; i++ {
-		best[1<<i] = planState{mask: 1 << i, node: rels[i].whenFirst, order: []int{i}}
-		ok[1<<i] = true
+		mask := 1 << i
+		best[mask] = planState{mask: mask, node: rels[i].whenFirst, order: []int{i}}
+		ok[mask] = true
 	}
 	for mask := 1; mask < size; mask++ {
-		if popcount(mask) < 2 {
+		k := bits.OnesCount(uint(mask))
+		if k < 2 {
 			continue
 		}
+		// Left-deep: attach one relation to an optimized subtree.
 		for i := 0; i < n; i++ {
 			bit := 1 << i
 			if mask&bit == 0 {
@@ -413,19 +463,123 @@ func orderDP(rels []relation, dialect string) ([]int, cost.Node) {
 			if !ok[sub] {
 				continue
 			}
-			node := cost.JoinDialect(best[sub].node, rels[i].whenJoined, rels[i].keySel, dialect)
+			left := best[sub]
 			cand := planState{
 				mask:  mask,
-				node:  node,
-				order: append(append([]int{}, best[sub].order...), i),
+				node:  labeledJoin(left.node, rels[i], dialect),
+				bushy: left.bushy,
 			}
-			if !ok[mask] || betterPlan(cand, best[mask]) {
+			if !ok[mask] || betterAppend(left.order, i, cand, best[mask]) {
+				cand.order = appendOrder(left.order, i)
+				best[mask] = cand
+				ok[mask] = true
+			}
+		}
+		// Bushy: join two already-multi-relation halves.
+		if k < 4 {
+			continue
+		}
+		// Split rest around the lowest set bit: each partition is visited once.
+		low := mask & -mask
+		rest := mask ^ low
+		for subRest := rest; subRest > 0; subRest = (subRest - 1) & rest {
+			sub := subRest | low
+			other := rest ^ subRest
+			if bits.OnesCount(uint(other)) < 2 || !ok[sub] || !ok[other] {
+				continue
+			}
+			left, right := best[sub], best[other]
+			if ok[mask] && left.node.Cost+right.node.Cost >= best[mask].node.Cost {
+				continue // join adds positive cost, so this split cannot win
+			}
+			sel := partitionSelectivity(rels, other)
+			op, total, rows := cost.JoinEstimate(left.node, right.node, sel, dialect)
+			cand := planState{
+				mask:  mask,
+				node:  cost.Node{Op: op, Cost: total, Rows: rows},
+				bushy: true, // two multi-relation halves cannot be replayed left-deep
+			}
+			if !ok[mask] || betterCandidate(left.order, right.order, cand, best[mask]) {
+				cand.node = cost.JoinDialect(left.node, right.node, sel, dialect)
+				cand.order = concatOrders(left.order, right.order)
 				best[mask] = cand
 				ok[mask] = true
 			}
 		}
 	}
-	return best[size-1].order, best[size-1].node
+	final := best[size-1]
+	return final.order, final.node, final.bushy
+}
+
+// partitionSelectivity estimates the join selectivity for a bushy split. The
+// keySel of a relation is the predicate that joins it onto the growing left
+// side; for two multi-relation halves no single predicate exists, so the minimum
+// positive keySel in `other` is used as a deterministic representative. This is
+// an estimate, clamped to (0,1] so a zero never divides or zeroes the join.
+func partitionSelectivity(rels []relation, other int) float64 {
+	sel := 0.0
+	for m := other; m != 0; m &= m - 1 {
+		k := rels[bits.TrailingZeros(uint(m))].keySel
+		if k > 0 && (sel == 0 || k < sel) {
+			sel = k
+		}
+	}
+	if sel <= 0 || sel > 1 {
+		return 1
+	}
+	return sel
+}
+
+func appendOrder(order []int, v int) []int {
+	out := make([]int, 0, len(order)+1)
+	out = append(out, order...)
+	return append(out, v)
+}
+
+// betterAppend compares a candidate that appends v to order against cur without
+// allocating the candidate order.
+func betterAppend(order []int, v int, cand, cur planState) bool {
+	if cand.node.Cost != cur.node.Cost {
+		return cand.node.Cost < cur.node.Cost
+	}
+	for i, x := range order {
+		if x != cur.order[i] {
+			return x < cur.order[i]
+		}
+	}
+	return v < cur.order[len(order)]
+}
+
+func concatOrders(a, b []int) []int {
+	out := make([]int, 0, len(a)+len(b))
+	out = append(out, a...)
+	return append(out, b...)
+}
+
+// lessConcat compares the concatenation of left and right against cur without
+// allocating: the candidate order is only materialized when it wins.
+func lessConcat(left, right, cur []int) bool {
+	i := 0
+	for _, v := range left {
+		if v != cur[i] {
+			return v < cur[i]
+		}
+		i++
+	}
+	for _, v := range right {
+		if v != cur[i] {
+			return v < cur[i]
+		}
+		i++
+	}
+	return false
+}
+
+func betterCandidate(left, right []int, cand, cur planState) bool {
+	if cand.node.Cost != cur.node.Cost {
+		return cand.node.Cost < cur.node.Cost
+	}
+	return lessConcat(left, right, cur.order)
 }
 
 func orderBeam(rels []relation, dialect string) ([]int, cost.Node) {
@@ -447,7 +601,7 @@ func orderBeam(rels []relation, dialect string) ([]int, cost.Node) {
 				if state.mask&bit != 0 {
 					continue
 				}
-				node := cost.JoinDialect(state.node, rels[i].whenJoined, rels[i].keySel, dialect)
+				node := labeledJoin(state.node, rels[i], dialect)
 				cand := planState{
 					mask:  state.mask | bit,
 					node:  node,
@@ -472,15 +626,6 @@ func orderBeam(rels []relation, dialect string) ([]int, cost.Node) {
 		return []int{0}, rels[0].whenFirst
 	}
 	return beam[0].order, beam[0].node
-}
-
-func popcount(v int) int {
-	count := 0
-	for v != 0 {
-		v &= v - 1
-		count++
-	}
-	return count
 }
 
 func betterPlan(a, b planState) bool {
@@ -525,7 +670,9 @@ func projectSpec(rels []relation, order []int) (cost.PlanSpec, bool) {
 	}
 	for _, idx := range order[1:] {
 		rel := rels[idx]
-		spec.Joins = append(spec.Joins, cost.JoinSpec{Table: rel.catName, Column: rel.keyCol, Selectivity: rel.keySel})
+		spec.Joins = append(spec.Joins, cost.JoinSpec{
+			Table: rel.catName, Column: rel.keyCol, Selectivity: rel.keySel, Kind: rel.kind,
+		})
 	}
 	return spec, projectable
 }

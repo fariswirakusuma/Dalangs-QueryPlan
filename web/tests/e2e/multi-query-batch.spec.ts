@@ -37,6 +37,17 @@ test('runs the 10-table multi-query preset as a batch with zero main-thread bloc
 	const sql = page.locator('#sql');
 	await expect(sql).toHaveValue(/SELECT/);
 	await expect(sql).toHaveValue(/FROM orders[\s\S]*FROM orders/);
+	// The batch must not regress to SELECT-only: it carries DML, DDL, nested
+	// selects, and a CTE/window sequence.
+	await expect(sql).toHaveValue(/UPDATE orders SET/);
+	await expect(sql).toHaveValue(/DELETE FROM order_items/);
+	await expect(sql).toHaveValue(/INSERT INTO shipments/);
+	await expect(sql).toHaveValue(/CREATE VIEW v_active_orders/);
+	await expect(sql).toHaveValue(/IN \(SELECT/);
+	await expect(sql).toHaveValue(/WITH recent AS/);
+	await expect(sql).toHaveValue(/ROW_NUMBER\(\) OVER/);
+	await expect(sql).toHaveValue(/ON CONFLICT \(shipment_id\)/);
+	await expect(sql).toHaveValue(/HAVING SUM/);
 
 	await compute.click();
 	await expect(page.getByRole('button', { name: 'Stop Run' })).toHaveCount(0);
