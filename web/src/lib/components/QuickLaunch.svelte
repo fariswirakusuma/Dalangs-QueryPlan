@@ -16,6 +16,7 @@
 		sqlite_sensor_log: '900M readings · write-heavy telemetry',
 		tsql_orders_year: '1.8B orders · non-SARGable date filter',
 		pg_enterprise_multi_query: '10-table schema · 12-query batch · top-K PlanSummary',
+		duckdb_20db_800tables: '20 DBs · 800 tables · 12-query cross-DB batch',
 		warehouse: '3-DB federation · Postgres OLTP + DuckDB warehouse + Parquet lake'
 	};
 
@@ -29,6 +30,7 @@
 		sqlite_sensor_log: 'WRITE AMPLIFICATION',
 		tsql_orders_year: 'NON-SARGABLE',
 		pg_enterprise_multi_query: 'MIXED · JOIN / POINT / SCAN',
+		duckdb_20db_800tables: 'FULL SCAN · CROSS-DB',
 		warehouse: 'MISSING INDEX'
 	};
 </script>

@@ -2,11 +2,24 @@
 // batch-shape `databases` next to its flattened `tables`; a plain preset is one
 // Postgres database with one schema.
 
-import type { Preset } from '#lib/types/catalog';
+import type { CatalogTable, Preset } from '#lib/types/catalog';
 import type { BatchDatabase } from '#lib/types/plan';
 
 export interface FederatedPreset extends Preset {
 	databases?: BatchDatabase[];
+}
+
+/**
+ * The flat table list a preset loads. A federated preset may publish only its
+ * `databases` tree (the new 20-DB mesh does), so flatten it instead of shipping
+ * the same 800 tables twice in the JSON.
+ */
+export function presetTables(preset: Preset): CatalogTable[] {
+	if (preset.tables && preset.tables.length > 0) return preset.tables;
+	const databases = (preset as FederatedPreset).databases ?? [];
+	return databases.flatMap((database) =>
+		(database.schemas ?? []).flatMap((schema) => schema.tables ?? [])
+	);
 }
 
 export interface PresetFacts {

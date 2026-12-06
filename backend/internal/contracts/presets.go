@@ -7,6 +7,32 @@ import (
 	"github.com/fariswirakusuma/Dalangs-QueryPlan-Agentic/internal/catalog"
 )
 
+// presetDocument accepts both published shapes: a flat `tables` array (most
+// presets) and a federated `databases` tree whose tables the browser flattens
+// before loading. The 20-database mesh publishes only the latter so the same 800
+// tables are not duplicated in the JSON.
+type presetDocument struct {
+	Tables    []catalog.Table `json:"tables"`
+	Databases []struct {
+		Schemas []struct {
+			Tables []catalog.Table `json:"tables"`
+		} `json:"schemas"`
+	} `json:"databases"`
+}
+
+func (p presetDocument) allTables() []catalog.Table {
+	if len(p.Tables) > 0 {
+		return p.Tables
+	}
+	var tables []catalog.Table
+	for _, database := range p.Databases {
+		for _, schema := range database.Schemas {
+			tables = append(tables, schema.Tables...)
+		}
+	}
+	return tables
+}
+
 func checkPresets(staticDir string) []string {
 	var problems []string
 	paths, err := filepath.Glob(filepath.Join(staticDir, "presets", "*.json"))
@@ -16,16 +42,17 @@ func checkPresets(staticDir string) []string {
 	for _, path := range paths {
 		// Decode into the type the engine actually uses, so a preset that the
 		// cost model cannot read fails here instead of at runtime.
-		var c catalog.Catalog
-		if err := decode(path, &c); err != nil {
+		var doc presetDocument
+		if err := decode(path, &doc); err != nil {
 			problems = append(problems, err.Error())
 			continue
 		}
 		name := filepath.Base(path)
-		if len(c.Tables) == 0 {
+		tables := doc.allTables()
+		if len(tables) == 0 {
 			problems = append(problems, fmt.Sprintf("%s: no tables", name))
 		}
-		for _, table := range c.Tables {
+		for _, table := range tables {
 			if table.Name == "" {
 				problems = append(problems, fmt.Sprintf("%s: table without a name", name))
 				continue
