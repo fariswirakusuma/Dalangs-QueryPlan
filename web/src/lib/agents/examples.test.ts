@@ -8,6 +8,7 @@ describe('example queries', () => {
 			'ecommerce',
 			'mysql_inventory_innodb',
 			'pg_enrollment_oltp',
+			'pg_enterprise_multi_query',
 			'pg_point_lookup',
 			'sqlite_sensor_log',
 			'tsql_orders_year',

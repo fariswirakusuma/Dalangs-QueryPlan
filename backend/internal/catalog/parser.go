@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -34,6 +35,8 @@ var (
 	createIndex  = regexp.MustCompile(`(?is)^create\s+(unique\s+)?index\s+(?:if\s+not\s+exists\s+)?(` + identPattern + `)\s+on\s+(` + identPattern + `)\s*\(([^)]*)\)`)
 	constraint   = regexp.MustCompile(`(?is)^(primary|unique|constraint|foreign|check|index|key)\b`)
 	primaryKey   = regexp.MustCompile(`(?is)primary\s+key\s*\(([^)]*)\)`)
+	// rowDirective is a `-- rows: N` comment annotating the next CREATE TABLE.
+	rowDirective = regexp.MustCompile(`(?i)^--\s*rows\s*:\s*([0-9]+)\s*$`)
 )
 
 // knownStatement marks scripts that carry real SQL but no catalog object. Such
@@ -84,10 +87,72 @@ func SplitStatements(src string) []string {
 	return out
 }
 
+// scanRowDirectives returns the `-- rows: N` annotation for each statement in
+// SplitStatements(src), 0 meaning none. It reads the raw source because
+// SplitStatements removes comments before the parser can see them.
+func scanRowDirectives(src string) []int {
+	out := make([]int, 0, 8)
+	pending, hasCode := 0, false
+	depth, quote := 0, byte(0)
+	for i := 0; i < len(src); i++ {
+		c := src[i]
+		switch {
+		case quote != 0:
+			if c == quote {
+				quote = 0
+			}
+		case c == '-' && i+1 < len(src) && src[i+1] == '-':
+			body := src[i:]
+			if end := strings.IndexByte(body, '\n'); end >= 0 {
+				body = body[:end]
+			}
+			if m := rowDirective.FindStringSubmatch(strings.TrimSpace(body)); m != nil {
+				// ParseInt with 32 bits keeps the result identical on the 32-bit
+				// Wasm target and rejects values that would overflow int.
+				if n, err := strconv.ParseInt(m[1], 10, 32); err == nil && n > 0 {
+					pending = int(n)
+				}
+			}
+			i += len(body) - 1 // loop increment lands on the newline
+		case c == '/' && i+1 < len(src) && src[i+1] == '*':
+			if end := strings.Index(src[i+2:], "*/"); end >= 0 {
+				i += end + 3
+			} else {
+				hasCode = true // SplitStatements leaves an unterminated block comment intact
+			}
+		case c == '\'' || c == '"' || c == '`':
+			quote, hasCode = c, true
+		case c == '(':
+			depth, hasCode = depth+1, true
+		case c == ')':
+			if depth > 0 {
+				depth--
+			}
+			hasCode = true
+		case c == ';' && depth == 0:
+			if hasCode {
+				out = append(out, pending)
+				pending, hasCode = 0, false
+			}
+		case c != ' ' && c != '\t' && c != '\r' && c != '\n':
+			hasCode = true
+		}
+	}
+	if hasCode {
+		out = append(out, pending)
+	}
+	return out
+}
+
 func parseSQL(src string) (Catalog, error) {
 	cat := Catalog{Tables: []Table{}}
 	recognized := false
-	for _, stmt := range SplitStatements(src) {
+	rowOverrides := scanRowDirectives(src)
+	for i, stmt := range SplitStatements(src) {
+		rows := 0
+		if i < len(rowOverrides) {
+			rows = rowOverrides[i]
+		}
 		if m := createTable.FindStringSubmatchIndex(stmt); m != nil {
 			recognized = true
 			name := lastPart(stmt[m[2]:m[3]])
@@ -95,12 +160,19 @@ func parseSQL(src string) (Catalog, error) {
 			if !ok {
 				return Catalog{}, fmt.Errorf("catalog: unterminated CREATE TABLE %s", name)
 			}
-			upsertTable(&cat, buildTable(name, body))
+			t := buildTable(name, body)
+			if rows > 0 {
+				t.Rows = rows
+			}
+			upsertTable(&cat, t)
 			continue
 		}
 		if m := createCTAS.FindStringSubmatchIndex(stmt); m != nil {
 			recognized = true
 			if t, ok := buildCTAS(lastPart(stmt[m[2]:m[3]]), stmt[m[4]:m[5]]); ok {
+				if rows > 0 {
+					t.Rows = rows
+				}
 				upsertTable(&cat, t)
 			}
 			continue

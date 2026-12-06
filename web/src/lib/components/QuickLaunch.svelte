@@ -15,6 +15,7 @@
 		duckdb_event_warehouse: '1.9B fact rows · star-schema aggregate & zone maps',
 		sqlite_sensor_log: '900M readings · write-heavy telemetry',
 		tsql_orders_year: '1.8B orders · non-SARGable date filter',
+		pg_enterprise_multi_query: '10-table schema · 12-query batch · top-K PlanSummary',
 		warehouse: '3-DB federation · Postgres OLTP + DuckDB warehouse + Parquet lake'
 	};
 
@@ -27,6 +28,7 @@
 		duckdb_event_warehouse: 'FULL SCAN OK',
 		sqlite_sensor_log: 'WRITE AMPLIFICATION',
 		tsql_orders_year: 'NON-SARGABLE',
+		pg_enterprise_multi_query: 'MIXED · JOIN / POINT / SCAN',
 		warehouse: 'MISSING INDEX'
 	};
 </script>
