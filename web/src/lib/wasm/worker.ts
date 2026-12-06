@@ -25,7 +25,7 @@ function boot(): Promise<void> {
 		// ("cannot import non-asset file /wasm_exec.js which is inside /public").
 		// A runtime URL keeps it out of static analysis in dev and in the build.
 		const execURL = `${self.location.origin}/wasm_exec.js${v}`;
-		// Both halves of the boot are fetched at once: the 17 KB shim must not
+		// Both halves of the boot are fetched at once: the TinyGo runtime shim must not
 		// delay the multi-megabyte module behind it.
 		const ctl = new AbortController();
 		const fetchTimer = setTimeout(() => ctl.abort(), 15_000);

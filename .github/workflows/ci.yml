@@ -23,6 +23,12 @@ jobs:
         with:
           go-version: "1.26"
           cache-dependency-path: backend/go.sum
+      - name: Install TinyGo
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/tinygo.tar.gz" \
+            https://github.com/tinygo-org/tinygo/releases/download/v0.45.0/tinygo0.45.0.linux-amd64.tar.gz
+          sudo tar -C /usr/local -xzf "$RUNNER_TEMP/tinygo.tar.gz"
+          echo "/usr/local/tinygo/bin" >> "$GITHUB_PATH"
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: "24"

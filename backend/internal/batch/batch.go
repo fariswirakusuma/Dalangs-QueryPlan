@@ -30,12 +30,14 @@ import (
 // one is checked before the work it bounds, so an oversized batch is rejected
 // before it allocates.
 const (
-	MaxSQLBytes          = 5 << 20 // 5 MiB, or roughly 50k tokens
-	MaxStatements        = 500
-	MaxNestingDepth      = 16
-	MaxDatabases         = 16
+	MaxSQLBytes     = 5 << 20 // 5 MiB, or roughly 50k tokens
+	MaxStatements   = 500
+	MaxNestingDepth = 16
+	// Large enough for the opt-in heavy catalogs: 200 databases and a few
+	// thousand tables, including the qualified aliases the browser sends.
+	MaxDatabases         = 256
 	MaxSchemasPerDB      = 32
-	MaxTablesPerSchema   = 250
+	MaxTablesPerSchema   = 8192
 	MaxJoinsPerBlock     = 32
 	MaxAttachURIBytes    = 512 // ATTACH target, before any of it is stored
 	TopKSummaries        = 5
@@ -152,7 +154,7 @@ type PlanSummary struct {
 	Risk             string   `json:"risk,omitempty"`
 }
 
-// DiscoveredDatabase is a database a DDL import declared beyond the 16-database
+// DiscoveredDatabase is a database a DDL import declared beyond the 256-database
 // mount limit. It is reported, not mounted, so the UI can offer a selective one.
 type DiscoveredDatabase struct {
 	Name    string `json:"name"`
@@ -1424,7 +1426,7 @@ func (s *session) isDiscovered(name string) bool {
 	return false
 }
 
-// declareDatabase mounts a database while there is room. Beyond the 16-database
+// declareDatabase mounts a database while there is room. Beyond the 256-database
 // limit it is reported, never mounted: extra declarations must not fail the
 // whole import.
 func (s *session) declareDatabase(name, dialect, seedSchema string) bool {

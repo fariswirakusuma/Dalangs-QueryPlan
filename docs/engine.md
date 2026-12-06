@@ -8,11 +8,13 @@ end.
 
 ## Artifact and worker
 
-- The engine is Go, built with `CGO_ENABLED=0 GOOS=js GOARCH=wasm` by
-  `./scripts/build_wasm.sh`.
-- The published pair is `web/static/dalangs_cost.wasm` and
-  `web/static/wasm_exec.js` from the same Go toolchain. `scripts/verify.sh`
-  refuses a `wasm_exec.js` that does not match the local toolchain.
+- The engine is Go, compiled for `GOOS=js GOARCH=wasm` by **TinyGo 0.45** with
+  `tinygo build -target=wasm -opt=2 -no-debug` in `./scripts/build_wasm.sh`.
+  The host packages and tests still use the standard Go 1.26 toolchain; TinyGo
+  only produces the browser artifact.
+- The published pair is `web/static/dalangs_cost.wasm` (1.6 MiB raw, 595 KiB
+  gzip) and TinyGo's `web/static/wasm_exec.js`. `scripts/verify.sh` refuses a
+  `wasm_exec.js` that does not match the local TinyGo toolchain.
 - `web/src/lib/wasm/worker.ts` is a module Web Worker. It fetches the module,
   instantiates it, waits for `globalThis.dalangsCall`, and posts `{ ready: true }`.
   The main thread never compiles or runs the module.
@@ -36,6 +38,11 @@ Response: `{ "id": string, "result": object, "error": string, "meta": object }`
 `wasm_cost_solve_ms`, `go_heap_inuse_bytes`, `go_gc_cycles`, `go_goroutines`,
 `batch_statements_count`, and `plan_summary_bytes`.
 
+TinyGo does not expose `runtime.MemStats.PauseTotalNs`, so the TinyGo artifact
+reports `wasm_gc_pause_ms: 0`. The remaining counters are read from TinyGo's
+`runtime.ReadMemStats`; the artifact test measures 12 linear-memory pages and a
+positive `wasm_heap_alloc_bytes` on the first call.
+
 ### Methods shipped
 
 | Method | Input | Output | Used by |
@@ -46,10 +53,11 @@ Response: `{ "id": string, "result": object, "error": string, "meta": object }`
 | `detectDialect` | optional `sql`, `ddl`, `dialect`, `catalog` | `{dialect, confidence, cues}` | A dialect probe; `dialect` is an explicit override and `""`/`auto` detects |
 | `analyzeBatch` | A batch request (see below) | Per-statement results plus top-k summaries | The **Run Stateful Batch (N statements)** control via `web/src/lib/agents/batchClient.ts`; the ABI is published by `web/static/schemas/batch-request.schema.json` |
 
-Every method except `analyzeBatch` shares the default `512 KiB` envelope cap.
-`analyzeBatch` is allowed up to `8 MiB`, because a 5 MiB SQL budget plus the
-session catalog travels in one request. Any other method above 512 KiB fails
-before unmarshalling.
+Every method except `analyzeBatch` and `computePlan` shares the default
+`512 KiB` envelope cap. `computePlan` and `analyzeBatch` are allowed up to
+`8 MiB`, because a large catalog plus the qualified aliases travels with the
+request; `analyzeBatch` additionally carries up to 5 MiB of SQL. Any other
+method above 512 KiB fails before unmarshalling.
 
 Two call paths exist in the shipped app: the **Compute Plan** control uses
 `compileSql` + `computePlan` for one statement, and the **Run Stateful Batch (N statements)** control calls
@@ -236,8 +244,8 @@ metadata and is never read.
 | `CREATE SCHEMA <name>` | Adds an empty schema (bounded by 32 per database). |
 | `CREATE TABLE`, `DROP TABLE`, `CREATE`/`DROP INDEX`, `ALTER TABLE ... ADD COLUMN` | The table-level DDL listed under *Stateful, ordered, ephemeral*. |
 
-The request may carry at most 16 databases. A DDL import mounts each new
-database while the catalog has room (16 total); every declaration beyond that
+The request may carry at most 256 databases. A DDL import mounts each new
+database while the catalog has room (256 total); every declaration beyond that
 is returned in `discovered_databases[]` as `{name, dialect}` instead of failing
 the import. A `SELECT` that references an unmounted database fails, and the UI
 offers a selective mount from the discovered list. The response field is
@@ -275,10 +283,10 @@ rejected before it allocates inside the tab.
 | SQL text per batch | 5 MiB (5,242,880 bytes) | `E_LIMIT_SQL_BYTES` |
 | Statements per batch | 500 | `E_LIMIT_STATEMENTS` |
 | Nesting depth | 16 | `E_LIMIT_NESTING` |
-| Databases in the request | 16 | `E_LIMIT_DATABASES` |
-| DDL import declarations beyond 16 mounted | — | Reported in `discovered_databases[]`, not fatal |
+| Databases in the request | 256 | `E_LIMIT_DATABASES` |
+| DDL import declarations beyond 256 mounted | — | Reported in `discovered_databases[]`, not fatal |
 | Schemas per database | 32 | `E_LIMIT_SCHEMAS` |
-| Tables per schema | 250 | `E_LIMIT_TABLES` |
+| Tables per schema | 8,192 | `E_LIMIT_TABLES`; the request-size cap still bounds memory |
 | Relations per query block | 32 | `E_LIMIT_JOINS` |
 | Summaries returned | 5 | Truncated to the five most expensive |
 | Bytes per summary | 2,500 | Field trimming (note, DDL, tables, plan) |

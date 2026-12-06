@@ -18,17 +18,22 @@ metric that was emitted without a declaration.
 ## Measured sample
 
 One run on the development machine, Chromium, with the E-Commerce Scale preset
-and the deterministic **Compute Plan** path:
+and the deterministic **Compute Plan** path, after the TinyGo migration. The
+panel reported:
 
 | Measurement | Value | Source metric |
 | --- | --- | --- |
-| Local execution, end to end | **9.5 ms** | `wasm_exec_duration_ms` + `js_wasm_bridge_overhead_ms` |
-| Go Wasm compute | **5.7 ms** | `wasm_exec_duration_ms` |
-| JS ↔ Worker bridge | **3.8 ms** | `js_wasm_bridge_overhead_ms` |
-| Memory footprint, total | **8.8 MB** | Wasm linear + Wasm heap + JS heap |
-| Wasm linear memory | **2.7 MB** | `wasm_linear_memory_pages` × 64 KiB |
-| Wasm heap | **0.5 MB** | `wasm_heap_alloc_bytes` |
-| JS heap | **5.6 MB** | `js_heap_used_bytes` |
+| Local execution, end to end | **70.2 ms** | `wasm_exec_duration_ms` + `js_wasm_bridge_overhead_ms` |
+| TinyGo Wasm compute | **31.8 ms** | `wasm_exec_duration_ms` |
+| JS ↔ Worker bridge | **38.4 ms** | `js_wasm_bridge_overhead_ms` |
+| Memory footprint, total | **11.3 MB** | Wasm linear + Wasm heap + JS heap |
+| Wasm linear memory | **0.77 MB** (12 × 64 KiB) | `wasm_linear_memory_pages` |
+| Wasm heap | **0.56 MB** | `wasm_heap_alloc_bytes` |
+| JS heap | **10 MB** | `js_heap_used_bytes` |
+
+The Wasm-side footprint is **~1.3 MB** (0.77 MB linear + 0.56 MB heap); the JS
+heap is browser-wide and varies with the page, not the module. The standard-Go
+build measured 2.7 MB linear memory and 0.5 MB heap for the same query.
 
 These are measured values from the panel, not a benchmark guarantee. Different
 hardware, browser, cold boot, and garbage-collection timing move them. The
@@ -65,7 +70,7 @@ All entries are from `web/static/telemetry.json` (version 1.0, sampled per run).
 
 | Metric | Unit | Emitter | Meaning |
 | --- | --- | --- | --- |
-| `wasm_exec_duration_ms` | ms | wasm_worker | Go Wasm work for the call |
+| `wasm_exec_duration_ms` | ms | wasm_worker | TinyGo Wasm work for the call |
 | `js_wasm_bridge_overhead_ms` | ms | runtime | Round trip minus module execution: postMessage + JSON |
 | `wasm_linear_memory_pages` | pages_64kb | wasm_worker | Go runtime `Sys` / 64 KiB, used as the linear-memory proxy |
 | `wasm_heap_alloc_bytes` | bytes | wasm_worker | Go `HeapAlloc` inside the module |

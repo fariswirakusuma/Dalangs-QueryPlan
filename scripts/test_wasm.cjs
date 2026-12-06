@@ -287,9 +287,11 @@ async function main() {
   const unknown = call({ id: "u", method: "dropTables", params: {} });
   check("unknown method fails closed", /unknown method/.test(unknown.error || ""), unknown.error);
 
+  // computePlan deliberately allows 2 MiB for large catalogs, so the 512 KiB
+  // guard is exercised through a method that still has the small envelope.
   const big = call({
     id: "big",
-    method: "computePlan",
+    method: "compileSql",
     params: { padding: "a".repeat(512 * 1024 + 16) },
   });
   check("oversized payload is rejected", /512 KiB/.test(big.error || ""), big.error);

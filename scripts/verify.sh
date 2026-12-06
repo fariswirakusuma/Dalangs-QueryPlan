@@ -70,22 +70,23 @@ fi
 
 step "toolchain shim"
 if [ -f web/static/wasm_exec.js ]; then
-  ref=""
-  for candidate in "$(go env GOROOT)/lib/wasm/wasm_exec.js" "$(go env GOROOT)/misc/wasm/wasm_exec.js"; do
-    if [ -f "$candidate" ]; then ref="$candidate"; break; fi
-  done
-  if [ -z "$ref" ]; then
-    skip "wasm_exec.js not found in GOROOT"
-  elif cmp -s web/static/wasm_exec.js "$ref"; then
-    :
+  if ! command -v tinygo >/dev/null 2>&1; then
+    fail_one "tinygo not found; install TinyGo 0.45.0"
   else
-    fail_one "web/static/wasm_exec.js does not match this Go toolchain (run ./scripts/build_wasm.sh)"
+    ref="$(tinygo env TINYGOROOT)/targets/wasm_exec.js"
+    if [ ! -f "$ref" ]; then
+      fail_one "TinyGo wasm_exec.js not found under TINYGOROOT"
+    elif cmp -s web/static/wasm_exec.js "$ref"; then
+      :
+    else
+      fail_one "web/static/wasm_exec.js does not match the TinyGo toolchain (run ./scripts/build_wasm.sh)"
+    fi
   fi
 else
   skip "no web/static/wasm_exec.js yet"
 fi
 
-step "backend: wasm build (GOOS=js GOARCH=wasm)"
+step "backend: wasm build (TinyGo -target=wasm)"
 if [ -f backend/go.mod ] && [ -d backend/cmd/wasm ]; then
   ./scripts/build_wasm.sh >/dev/null || fail_one "wasm build"
 else
