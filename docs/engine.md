@@ -12,7 +12,7 @@ end.
   `tinygo build -target=wasm -opt=2 -no-debug` in `./scripts/build_wasm.sh`.
   The host packages and tests still use the standard Go 1.26 toolchain; TinyGo
   only produces the browser artifact.
-- The published pair is `web/static/dalangs_cost.wasm` (1.6 MiB raw, 595 KiB
+- The published pair is `web/static/dalangs_cost.wasm` (1.6 MiB raw, 581 KiB
   gzip) and TinyGo's `web/static/wasm_exec.js`. `scripts/verify.sh` refuses a
   `wasm_exec.js` that does not match the local TinyGo toolchain.
 - `web/src/lib/wasm/worker.ts` is a module Web Worker. It fetches the module,

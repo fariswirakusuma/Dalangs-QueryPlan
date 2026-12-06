@@ -59,8 +59,8 @@ All motion is CSS/SVG only (no animation library) and collapses under `prefers-r
 | Layer | Version / runtime |
 | --- | --- |
 | Go (proxy + tests) | **Go 1.26**, `CGO_ENABLED=0`; `go test ./...` still exercises every engine package on the host |
-| Wasm engine | **TinyGo 0.45** `-target=wasm -opt=2 -no-debug` → `dalangs_cost.wasm` (**1.6 MiB** raw, **595 KiB** gzip) with TinyGo's matching `wasm_exec.js`, executed in a module Web Worker. The artifact test starts at **12 linear-memory pages (768 KiB)** |
-| Wasm migration | The standard Go build produced a 5.1 MiB module / 1.37 MiB gzip; TinyGo cuts the download by ~67% and the initial memory by ~65% without changing the JSON-RPC contract or the planner |
+| Wasm engine | **TinyGo 0.45** `-target=wasm -opt=2 -no-debug` → `dalangs_cost.wasm` (**1.6 MiB** raw, **581 KiB** gzip) with TinyGo's matching `wasm_exec.js`, executed in a module Web Worker. The artifact test starts at **12 linear-memory pages (768 KiB)** |
+| Wasm migration | The standard Go build produced a 5.1 MiB module / 1.37 MiB gzip and 2.7 MB linear memory; TinyGo cuts the module by ~67%, the gzipped download by ~57%, and the initial Wasm memory by ~72% without changing the JSON-RPC contract or the planner |
 | Plan engine | Deterministic `Database → Schema → Table` session catalog. `compileSql` + `computePlan` serve the single-statement Compute Plan path; `analyzeBatch` runs ordered DDL/DML over the session catalog and returns only the top-5 `PlanSummary` items (≤ 2.5 KB each, ≤ 12 KB total). Hard limits are in [`docs/engine.md`](docs/engine.md#hard-limits) |
 | Goroutines | Go scheduler inside the single-threaded module Web Worker; cooperative goroutines, no OS threads. `go_goroutines` is exported in telemetry |
 | Browser JavaScript | SvelteKit **3.4**, Svelte **5.59**, Vite **8.4**, ES modules + module Web Worker |
