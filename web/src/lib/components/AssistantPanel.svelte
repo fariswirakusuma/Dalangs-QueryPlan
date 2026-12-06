@@ -45,8 +45,8 @@
 	</summary>
 	<div class="assistant-body">
 		<p class="domain">
-			Ask about SQL, execution plans, indexes, or this catalog; off-topic requests are declined.
-			It is a UI capability over your inference slot, not a fourth agent.
+			Reasons over the engine's PlanSummary; never calculates costs and never executes SQL.
+			Suggestions load into the editor for your explicit review.
 		</p>
 
 		{#if messages.length > 0}

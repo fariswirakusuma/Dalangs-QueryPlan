@@ -21,16 +21,23 @@ delegated to.
 
 1. A fixed system prompt (`ASSISTANT_SYSTEM_PROMPT`) that limits the assistant
    to SQL authoring and rewriting, execution-plan interpretation, indexes, and
-   database engineering for the supported engines, and instructs it to decline
-   anything else in one sentence. The response shape is prompt guidance, not a
-   runtime content filter.
+   database engineering for the supported engines. Anything else gets exactly
+   one short refusal sentence. It also forbids arithmetic: costs, page I/O,
+   selectivity, join order, index size, and write amplification may only be
+   quoted verbatim from the engine's `PlanSummary`.
 2. A compact catalog block from `buildCatalogContext()`: the detected dialect,
    the table count, and one line per table with its columns and declared types,
-   row count, and indexes. The block is capped at **4,096 characters**
-   (`CATALOG_CONTEXT_LIMIT`) and ends with `… (catalog truncated)` when it does
-   not fit. It is schema metadata only; no row data, SQL text, or credentials
-   are included.
-3. The last **six** messages of the thread (`ASSISTANT_HISTORY_LIMIT`), then the
+   row count, and indexes. Tables referenced by the active SQL are listed first.
+   The block is capped at **4,096 characters** (`CATALOG_CONTEXT_LIMIT`) and
+   ends with `… (catalog truncated)` when it does not fit. It is schema metadata
+   only; no row data or credentials are included.
+3. The active SQL, capped at **1,200 characters** (`SQL_CONTEXT_LIMIT`), as a
+   reference only. It is never executed by the assistant.
+4. The engine's `PlanSummary` for the selected statement, capped at **800
+   characters** (`PLAN_SUMMARY_LIMIT`). If no plan has been computed, the
+   context says so and the assistant must ask the visitor to run
+   **Compute Plan**, never calculate the number itself.
+5. The last **six** messages of the thread (`ASSISTANT_HISTORY_LIMIT`), then the
    new question. The visible thread is trimmed back to six after every turn.
 
 The endpoint and model come from `#assistantConfig()`:
@@ -39,6 +46,22 @@ slot), then `agentConfig()['query_orchestrator']`. Each slot is set in the
 **Inference** dialog and can be router or BYOK. A run with no configured slot
 stops before any request and shows *Configure inference or BYOK in Settings to
 use the SQL Assistant.*
+
+## No arithmetic
+
+The assistant is a reasoning/chat layer, not a second cost engine. The TinyGo
+Wasm module owns SQL parsing, join ordering, page I/O, selectivity, index size,
+and write-amplification math. The chat receives only the engine's compact
+`PlanSummary`; it must not compute, estimate, or show formulas. If the visitor
+asks for a number that is not in that summary, the answer is to press
+**Compute Plan** (or **Run Agentic Reasoning**) and let the Wasm worker produce
+it. A query with 10–12 joins or thousands of catalog tables therefore does not
+grow the chat prompt: the prompt stays bounded while the engine does the work.
+
+The assistant also never mutates state. Proposed SQL is only text in a fenced
+block; **Load into SQL Editor** replaces the editor contents for review, and
+DDL/apply still passes through the normal effect classification and explicit
+confirmation flow.
 
 ## Keys and telemetry
 
@@ -69,8 +92,10 @@ statements still pass through the normal effect classification and guards.
   by the proxy). BYOK calls send no `max_tokens` and use the provider's default.
 - **Both are bounded by the 115 s turn limit** (`MAX_TURN_MS`), with the panel's
   45 s first-byte and 15 s idle timeouts. **Stop** aborts the active turn.
-- The catalog block is a character budget, not a token count; a very large
-  catalog is truncated, not summarised.
+- The catalog, SQL, and `PlanSummary` blocks are character budgets, not token
+  counts; a very large catalog is truncated, not summarised.
+- Off-topic refusal is prompt guidance, not a runtime content filter. The chat
+  has no tools and no ability to execute or apply SQL.
 
 ## Where it lives
 
