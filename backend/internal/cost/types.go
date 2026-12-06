@@ -59,11 +59,13 @@ type Plan struct {
 }
 
 // JoinSpec is one lowered join: the table, the key column used to reach it, and
-// the fraction of pairs that survive the ON clause.
+// the fraction of pairs that survive the ON clause. Kind is set only for the
+// joins the cost model cannot express with a key column (CROSS, FULL).
 type JoinSpec struct {
 	Table       string  `json:"table"`
 	Column      string  `json:"column,omitempty"`
 	Selectivity float64 `json:"selectivity,omitempty"`
+	Kind        string  `json:"kind,omitempty"`
 }
 
 // PlanSpec is what lowering produces and what the cost model consumes. It holds

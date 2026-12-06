@@ -179,6 +179,22 @@ func lowerJoin(sc *scope, stmt *SelectStmt, join JoinClause) (cost.JoinSpec, err
 		return cost.JoinSpec{}, fmt.Errorf("%s: table %q is not in the catalog", join.Table.Pos, join.Table.Name)
 	}
 
+	// CROSS has no join key by definition; FULL may fall back to a cross product
+	// when the ON clause contains no equality between two tables.
+	switch join.Type {
+	case "CROSS":
+		return cost.JoinSpec{Table: joined.Name, Kind: "CROSS", Selectivity: 1}, nil
+	case "FULL":
+		column, selectivity, ok, err := joinKey(sc, joined, join.On)
+		if err != nil {
+			return cost.JoinSpec{}, err
+		}
+		if !ok {
+			return cost.JoinSpec{Table: joined.Name, Kind: "FULL", Selectivity: 1}, nil
+		}
+		return cost.JoinSpec{Table: joined.Name, Column: column, Kind: "FULL", Selectivity: selectivity}, nil
+	}
+
 	column, selectivity, ok, err := joinKey(sc, joined, join.On)
 	if err != nil {
 		return cost.JoinSpec{}, err

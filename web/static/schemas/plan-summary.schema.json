@@ -42,6 +42,10 @@
       "type": "number",
       "minimum": 0
     },
+    "row_delta": {
+      "type": "number",
+      "minimum": 0
+    },
     "bottleneck": {
       "type": "string",
       "maxLength": 64

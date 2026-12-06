@@ -168,16 +168,41 @@ func BestScanColumns(t catalog.Table, column string, sel float64, referenced int
 // with the caller's join selectivity. The fixed build penalty is what makes the
 // nested loop win on small inputs.
 func Join(left, right Node, joinSelectivity float64) Node {
+	return JoinDialect(left, right, joinSelectivity, "")
+}
+
+// JoinEstimate is the chosen join operator, total cost and output rows without
+// materializing a Node. The planner's subset DP scores millions of candidates
+// with it and only builds the winning tree.
+func JoinEstimate(left, right Node, joinSelectivity float64, dialect string) (op string, total, rows float64) {
 	sel := selectivity(joinSelectivity)
 	buildSide := math.Min(left.Rows, right.Rows)
 	hash := left.Cost + right.Cost + HashBuildPenalty + (left.Rows+right.Rows+buildSide)*CPUPerRow
 	nested := left.Cost + right.Cost + left.Rows*right.Rows*CPUPerRow
 
-	op, total := "HashJoin", hash
+	op, total = "HashJoin", hash
 	if nested < hash {
 		op, total = "NestedLoop", nested
 	}
-	rows := math.Max(left.Rows, right.Rows) * sel
+	if dialect == DialectDuckDB && op == "HashJoin" {
+		// DuckDB's vectorized hash join spills when the build side exceeds the
+		// vector budget; a nested loop already streams its inner side.
+		buildBytes := buildSide * DuckDBBuildRowBytes
+		if buildBytes > DuckDBVectorBudgetBytes {
+			self := total - left.Cost - right.Cost
+			if self < 0 {
+				self = 0
+			}
+			total = left.Cost + right.Cost + self*DuckDBSpillPenalty
+		}
+	}
+	rows = math.Max(left.Rows, right.Rows) * sel
+	return op, total, rows
+}
+
+// JoinDialect is Join under one dialect's physical model.
+func JoinDialect(left, right Node, joinSelectivity float64, dialect string) Node {
+	op, total, rows := JoinEstimate(left, right, joinSelectivity, dialect)
 	return Node{
 		Op:            op,
 		Relation:      left.Relation + " ⋈ " + right.Relation,
@@ -188,28 +213,6 @@ func Join(left, right Node, joinSelectivity float64) Node {
 		Cost:          total,
 		Children:      []Node{left, right},
 	}
-}
-
-// Compute folds the scans and joins left-deep: FROM first, then each join.
-
-// JoinDialect is Join with DuckDB's vectorized hash-join memory model: when the
-// build side exceeds the vector budget the join spills and pays a penalty. It
-// only changes a HashJoin; a nested loop already streams its inner side.
-func JoinDialect(left, right Node, joinSelectivity float64, dialect string) Node {
-	node := Join(left, right, joinSelectivity)
-	if dialect != DialectDuckDB || node.Op != "HashJoin" {
-		return node
-	}
-	buildBytes := math.Min(left.Rows, right.Rows) * DuckDBBuildRowBytes
-	if buildBytes <= DuckDBVectorBudgetBytes {
-		return node
-	}
-	self := node.Cost - left.Cost - right.Cost
-	if self < 0 {
-		self = 0
-	}
-	node.Cost = left.Cost + right.Cost + self*DuckDBSpillPenalty
-	return node
 }
 
 func cloneNode(n Node) Node {

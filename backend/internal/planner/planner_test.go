@@ -2,8 +2,10 @@ package planner
 
 import (
 	"fmt"
+	"math"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/fariswirakusuma/Dalangs-QueryPlan-Agentic/internal/catalog"
 	"github.com/fariswirakusuma/Dalangs-QueryPlan-Agentic/internal/cost"
@@ -31,8 +33,11 @@ func relationSet(n int) []relation {
 func TestOrderLeftDeepIsDeterministic(t *testing.T) {
 	for _, count := range []int{8, 12} {
 		rels := relationSet(count)
-		orderA, nodeA := orderLeftDeep(rels)
-		orderB, nodeB := orderLeftDeep(rels)
+		orderA, nodeA, bushyA := orderLeftDeep(rels)
+		orderB, nodeB, bushyB := orderLeftDeep(rels)
+		if bushyA != bushyB {
+			t.Fatalf("%d relations: bushy flag drifted between runs", count)
+		}
 		if nodeA.Cost != nodeB.Cost || !sameOrder(orderA, orderB) {
 			t.Fatalf("%d relations: order drifted between runs", count)
 		}
@@ -46,6 +51,139 @@ func TestOrderLeftDeepIsDeterministic(t *testing.T) {
 			}
 			seen[idx] = true
 		}
+	}
+}
+
+// bushyRelations is a four-relation shape where pairing the two large tables
+// with the two small ones (each small join is selective) beats every left-deep
+// order. The DP must return the paired tree, not a chain.
+func bushyRelations() []relation {
+	rows := []int{10, 10, 1_000_000, 1_000_000}
+	sels := []float64{0.001, 0.001, 1, 1}
+	out := make([]relation, len(rows))
+	for i := range rows {
+		name := fmt.Sprintf("b%d", i)
+		tbl := catalog.Table{
+			Name: name, Rows: rows[i], PageSize: 8192,
+			Columns: []catalog.Column{{Name: "k", Distinct: 1000}},
+		}
+		out[i] = relation{
+			ref: name, catName: name, table: tbl, keyCol: "k", keySel: sels[i],
+			filterSel: 1,
+			whenFirst: cost.BestScan(tbl, "", 1), whenJoined: cost.BestScan(tbl, "k", sels[i]),
+		}
+	}
+	return out
+}
+
+// bruteLeftDeep enumerates every left-deep order to give the bushy test a real
+// baseline instead of a hard-coded number.
+func bruteLeftDeep(rels []relation) float64 {
+	n := len(rels)
+	perm := make([]int, n)
+	for i := range perm {
+		perm[i] = i
+	}
+	best := math.Inf(1)
+	var walk func(k int)
+	walk = func(k int) {
+		if k == n {
+			node := rels[perm[0]].whenFirst
+			for _, idx := range perm[1:] {
+				node = labeledJoin(node, rels[idx], "")
+			}
+			if node.Cost < best {
+				best = node.Cost
+			}
+			return
+		}
+		for i := k; i < n; i++ {
+			perm[k], perm[i] = perm[i], perm[k]
+			walk(k + 1)
+			perm[k], perm[i] = perm[i], perm[k]
+		}
+	}
+	walk(0)
+	return best
+}
+
+func TestOrderDPFindsBushyPlan(t *testing.T) {
+	rels := bushyRelations()
+	_, node, bushy := orderLeftDeep(rels)
+	if !bushy {
+		t.Fatalf("a paired plan should be bushy, got left-deep cost %.4f", node.Cost)
+	}
+	if len(node.Children) != 2 {
+		t.Fatalf("bushy root should have two children, got %d", len(node.Children))
+	}
+	for i, child := range node.Children {
+		if len(child.Children) != 2 {
+			t.Fatalf("child %d of a bushy plan is not an internal join: %s", i, child.Op)
+		}
+	}
+	left := bruteLeftDeep(rels)
+	if !(node.Cost < left) {
+		t.Fatalf("bushy cost %.4f is not below the best left-deep %.4f", node.Cost, left)
+	}
+
+	// Determinism: the same relations must produce the same tree, not just a
+	// same-cost plan with a different shape.
+	_, again, _ := orderLeftDeep(rels)
+	if !sameTree(node, again) {
+		t.Fatalf("bushy plan tree drifted between runs:\n%v\n%v", node, again)
+	}
+}
+
+func sameTree(a, b cost.Node) bool {
+	if a.Op != b.Op || a.Cost != b.Cost || a.Rows != b.Rows || len(a.Children) != len(b.Children) {
+		return false
+	}
+	for i := range a.Children {
+		if !sameTree(a.Children[i], b.Children[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+func TestOrderDPTwelveRelations(t *testing.T) {
+	rels := relationSet(12)
+	started := time.Now()
+	order, node, _ := orderLeftDeep(rels)
+	elapsed := time.Since(started)
+	t.Logf("12-relation bushy DP: %s", elapsed)
+	if len(order) != 12 {
+		t.Fatalf("want 12 relations in the order, got %d", len(order))
+	}
+	if node.Op == "" || node.Cost <= 0 {
+		t.Fatalf("12-relation plan is empty: %+v", node)
+	}
+	if elapsed > 2*time.Second {
+		t.Fatalf("12-relation DP took %s, not practical in Wasm", elapsed)
+	}
+}
+
+// TestAnalyzeBushyPlanIsNotProjectable drives the same choice through Analyze:
+// a bushy tree cannot be replayed by the left-deep PlanSpec projector.
+func TestAnalyzeBushyPlanIsNotProjectable(t *testing.T) {
+	tables := []catalog.Table{
+		{Name: "d.public.t0", Rows: 10, PageSize: 8192, Columns: []catalog.Column{{Name: "k", Distinct: 1}, {Name: "j", Distinct: 1}}},
+		{Name: "d.public.t1", Rows: 10, PageSize: 8192, Columns: []catalog.Column{{Name: "k", Distinct: 1}, {Name: "j", Distinct: 1000}}},
+		{Name: "d.public.t2", Rows: 10, PageSize: 8192, Columns: []catalog.Column{{Name: "k", Distinct: 1}, {Name: "j", Distinct: 1}}},
+		{Name: "d.public.t3", Rows: 10, PageSize: 8192, Columns: []catalog.Column{{Name: "k", Distinct: 1}, {Name: "j", Distinct: 1000}}},
+	}
+	res, err := Analyze(`SELECT t0.k FROM d.public.t0 t0
+		JOIN d.public.t1 t1 ON t1.k = t0.k
+		JOIN d.public.t2 t2 ON t2.j = t0.j
+		JOIN d.public.t3 t3 ON t3.j = t2.j`, catalog.Catalog{Tables: tables}, DefaultOptions())
+	if err != nil {
+		t.Fatalf("analyze: %v", err)
+	}
+	if len(res.Root.Children) != 2 || len(res.Root.Children[1].Children) == 0 {
+		t.Fatalf("expected a bushy plan, got %+v", res.Root)
+	}
+	if res.Projectable {
+		t.Fatal("a bushy plan must not be projectable")
 	}
 }
 
@@ -365,5 +503,126 @@ func TestAnalyzeDialectAggregatesAndWindows(t *testing.T) {
 		if res.Total <= 0 {
 			t.Fatalf("%q has no cost: %+v", sql, res)
 		}
+	}
+}
+
+func joinCatalog() catalog.Catalog {
+	return catalog.Catalog{Tables: []catalog.Table{
+		{Name: "orders", Rows: 100_000, PageSize: 8192, Columns: []catalog.Column{
+			{Name: "id", Distinct: 100_000, Indexed: true},
+			{Name: "customer_id", Distinct: 25_000},
+		}},
+		{Name: "customers", Rows: 50_000, PageSize: 8192, Columns: []catalog.Column{
+			{Name: "id", Distinct: 50_000, Indexed: true},
+			{Name: "country", Distinct: 40},
+		}},
+	}}
+}
+
+func TestAnalyzeCrossJoin(t *testing.T) {
+	res, err := Analyze(`SELECT * FROM orders o CROSS JOIN customers c`, joinCatalog(), DefaultOptions())
+	if err != nil {
+		t.Fatalf("analyze: %v", err)
+	}
+	if res.Total <= 0 {
+		t.Fatalf("CROSS plan has no cost: %+v", res)
+	}
+	if res.Root.Op != "CrossJoin" {
+		t.Fatalf("CROSS join node label = %q, want CrossJoin", res.Root.Op)
+	}
+	if len(res.Spec.Joins) != 1 || res.Spec.Joins[0].Kind != "CROSS" || res.Spec.Joins[0].Column != "" {
+		t.Fatalf("CROSS spec: %+v", res.Spec.Joins)
+	}
+
+	// A selective filter can make the optimizer start from the CROSS side; the
+	// single join must still be labelled.
+	res, err = Analyze(`SELECT * FROM orders o CROSS JOIN customers c WHERE o.customer_id = 5`, joinCatalog(), DefaultOptions())
+	if err != nil {
+		t.Fatalf("filtered CROSS join must analyze: %v", err)
+	}
+	if res.Root.Op != "CrossJoin" {
+		t.Fatalf("filtered CROSS join node label = %q, want CrossJoin", res.Root.Op)
+	}
+}
+
+func TestAnalyzeFullJoin(t *testing.T) {
+	res, err := Analyze(`SELECT * FROM orders o
+		FULL OUTER JOIN customers c ON o.customer_id = c.id`, joinCatalog(), DefaultOptions())
+	if err != nil {
+		t.Fatalf("analyze: %v", err)
+	}
+	if res.Total <= 0 {
+		t.Fatalf("FULL plan has no cost: %+v", res)
+	}
+	if res.Root.Op != "FullJoin" {
+		t.Fatalf("FULL join node label = %q, want FullJoin", res.Root.Op)
+	}
+	if len(res.Spec.Joins) != 1 || res.Spec.Joins[0].Kind != "FULL" || res.Spec.Joins[0].Column != "id" {
+		t.Fatalf("FULL spec: %+v", res.Spec.Joins)
+	}
+
+	res, err = Analyze(`SELECT * FROM orders o FULL JOIN customers c ON o.id > c.id`, joinCatalog(), DefaultOptions())
+	if err != nil {
+		t.Fatalf("non-equality FULL join must analyze: %v", err)
+	}
+	if res.Root.Op != "FullJoin" || res.Total <= 0 {
+		t.Fatalf("non-equality FULL plan: op=%q total=%v", res.Root.Op, res.Total)
+	}
+	if len(res.Spec.Joins) != 1 || res.Spec.Joins[0].Kind != "FULL" || res.Spec.Joins[0].Column != "" {
+		t.Fatalf("non-equality FULL spec: %+v", res.Spec.Joins)
+	}
+}
+
+func TestAnalyzeSetOpPrecedence(t *testing.T) {
+	// A UNION (B INTERSECT C): INTERSECT is the right child of UNION.
+	res, err := Analyze(`SELECT 1 UNION SELECT 2 INTERSECT SELECT 3`, catalog.Catalog{}, DefaultOptions())
+	if err != nil {
+		t.Fatalf("analyze: %v", err)
+	}
+	if res.Root.Op != "UnionDistinct" || len(res.Root.Children) != 2 {
+		t.Fatalf("root set op: %+v", res.Root)
+	}
+	if res.Root.Children[1].Op != "IntersectDistinct" {
+		t.Fatalf("INTERSECT must bind to the UNION right operand: %+v", res.Root.Children)
+	}
+
+	// (A INTERSECT B) UNION C: INTERSECT stays the left child.
+	res, err = Analyze(`SELECT 1 INTERSECT SELECT 2 UNION SELECT 3`, catalog.Catalog{}, DefaultOptions())
+	if err != nil {
+		t.Fatalf("analyze: %v", err)
+	}
+	if res.Root.Op != "UnionDistinct" || len(res.Root.Children) != 2 {
+		t.Fatalf("root set op: %+v", res.Root)
+	}
+	if res.Root.Children[0].Op != "IntersectDistinct" {
+		t.Fatalf("INTERSECT must stay left of UNION: %+v", res.Root.Children)
+	}
+}
+
+func TestAnalyzeCorrelatedJoinOnExists(t *testing.T) {
+	res, err := Analyze(`SELECT o.id FROM orders o
+		JOIN customers c ON o.customer_id = c.id
+			AND EXISTS (SELECT 1 FROM orders x WHERE x.customer_id = c.id)`,
+		joinCatalog(), DefaultOptions())
+	if err != nil {
+		t.Fatalf("correlated JOIN ... ON EXISTS must analyze: %v", err)
+	}
+	if res.Total <= 0 || len(res.Tables) != 2 {
+		t.Fatalf("plan incomplete: total=%v tables=%v", res.Total, res.Tables)
+	}
+}
+
+func TestAnalyzeOrderByLimitOffsetFeatures(t *testing.T) {
+	res, err := Analyze(`SELECT id FROM orders ORDER BY id DESC LIMIT 10 OFFSET 5`, testCatalog(), DefaultOptions())
+	if err != nil {
+		t.Fatalf("analyze: %v", err)
+	}
+	for _, feature := range []string{"order_by", "limit", "offset"} {
+		if !hasFeature(res.Features, feature) {
+			t.Fatalf("%q feature missing: %v", feature, res.Features)
+		}
+	}
+	if res.Total <= 0 {
+		t.Fatalf("plan has no cost: %+v", res)
 	}
 }

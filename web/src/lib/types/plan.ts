@@ -151,6 +151,8 @@ export interface BatchStatementResult {
 	cost_before?: number;
 	cost_after?: number;
 	affected_objects?: string[];
+	/** Estimated rows the DML changes; absent for SELECT and DDL. */
+	row_delta?: number;
 	bottleneck?: string;
 	error?: string;
 }
@@ -188,6 +190,8 @@ export interface PlanSummary {
 	recommended_ddl?: string[];
 	/** Present only for a destructive statement (drop/truncate/unbounded DML). */
 	risk?: string;
+	/** Estimated rows a DML statement changes; absent for SELECT and DDL. */
+	row_delta?: number;
 	note?: string;
 }
 

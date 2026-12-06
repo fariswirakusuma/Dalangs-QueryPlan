@@ -404,3 +404,20 @@ WHERE o.status = 'PAID';
 SELECT v.order_id, v.email, v.items
 FROM v_multi_active v
 WHERE v.items > (SELECT AVG(items) FROM v_multi_active);
+
+-- 6.4 CROSS JOIN is accepted and costed as a Cartesian product.
+SELECT o.order_id, w.warehouse_id
+FROM orders o CROSS JOIN warehouses w
+WHERE o.order_id = 4815162342;
+
+-- 6.5 FULL JOIN is accepted; null extension is approximated in the cost.
+SELECT o.order_id, s.shipment_id
+FROM orders o FULL JOIN shipments s ON s.order_id = o.order_id
+WHERE o.order_id = 4815162342;
+
+-- 6.6 correlated predicate inside JOIN ... ON.
+SELECT o.order_id
+FROM orders o
+JOIN shipments s ON s.order_id = o.order_id
+  AND EXISTS (SELECT 1 FROM order_items oi WHERE oi.order_id = o.order_id)
+WHERE o.status = 'PAID';
