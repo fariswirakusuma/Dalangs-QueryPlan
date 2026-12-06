@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import network from '../../../static/dalangs_network.json';
 import { PRESET_QUERIES, exampleQuery } from './examples';
 
 describe('example queries', () => {
@@ -15,6 +16,18 @@ describe('example queries', () => {
 			'tsql_orders_year',
 			'warehouse'
 		]);
+	});
+
+	it('accepts every curated preset in the front-agent input schema', () => {
+		const front = network.tools.find((tool) => tool.name === network.front_agent) as
+			| { input_schema?: { properties?: { catalog_preset?: { enum?: string[] } } } }
+			| undefined;
+		const allowed = new Set(front?.input_schema?.properties?.catalog_preset?.enum ?? []);
+
+		expect(allowed.size).toBeGreaterThan(0);
+		for (const preset of Object.keys(PRESET_QUERIES)) {
+			expect(allowed.has(preset), `${preset} is missing from catalog_preset`).toBe(true);
+		}
 	});
 
 	it('returns the preset query for a known preset', () => {
