@@ -58,10 +58,12 @@ asks for a number that is not in that summary, the answer is to press
 it. A query with 10–12 joins or thousands of catalog tables therefore does not
 grow the chat prompt: the prompt stays bounded while the engine does the work.
 
-The assistant also never mutates state. Proposed SQL is only text in a fenced
-block; **Load into SQL Editor** replaces the editor contents for review, and
-DDL/apply still passes through the normal effect classification and explicit
-confirmation flow.
+The assistant also never mutates state. It has no tools, so it cannot run the
+engine itself; it may ask the visitor to press **Compute Plan** (or **Run
+Agentic Reasoning**) and then reason over the returned `PlanSummary`. Proposed
+SQL is only text in a fenced block; **Load into SQL Editor** replaces the editor
+contents for review, and DDL/apply still passes through the normal effect
+classification and explicit confirmation flow.
 
 ## Keys and telemetry
 
