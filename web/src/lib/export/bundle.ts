@@ -17,7 +17,6 @@ export interface AcceptedIndex {
 	table?: string;
 	columns: string[];
 	unique?: boolean;
-	ddl?: string;
 }
 
 export interface ExportBundleInput {
@@ -56,9 +55,16 @@ function pickNumber(value: unknown): number | undefined {
 	return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
 }
 
+function hasUnsupportedPredicate(index: object): boolean {
+	return ['predicate', 'where', 'filter'].some((key) => Object.hasOwn(index, key));
+}
+
 function fromEvaluated(raw: unknown): AcceptedIndex | null {
 	if (!isRecord(raw)) return null;
 	const index = isRecord(raw.index) ? raw.index : raw;
+	// Partial/expression indexes need dialect-specific predicate rendering. Do
+	// not silently turn one into a broader index or emit its raw SQL.
+	if (hasUnsupportedPredicate(index)) return null;
 	const name = pickString(index.name);
 	const columns = Array.isArray(index.columns)
 		? index.columns.map((column) => pickString(column)).filter((column): column is string => Boolean(column))
@@ -68,8 +74,7 @@ function fromEvaluated(raw: unknown): AcceptedIndex | null {
 		name,
 		columns,
 		...(pickString(index.table) ? { table: pickString(index.table) } : {}),
-		...(typeof index.unique === 'boolean' ? { unique: index.unique } : {}),
-		...(pickString(raw.ddl) ? { ddl: pickString(raw.ddl) } : {})
+		...(typeof index.unique === 'boolean' ? { unique: index.unique } : {})
 	};
 }
 
@@ -90,7 +95,7 @@ function acceptedIndexes(input: ExportBundleInput): AcceptedIndex[] {
 
 	// No verifier detail: the engine only recommends a winner that lowers cost.
 	if ((input.plan?.deltaPercent ?? 0) <= 0) return [];
-	const recommended = input.plan?.recommended ?? [];
+	const recommended = (input.plan?.recommended ?? []).filter((index) => !hasUnsupportedPredicate(index));
 	return recommended.map((index) => ({
 		name: index.name,
 		columns: [...index.columns],
@@ -100,9 +105,6 @@ function acceptedIndexes(input: ExportBundleInput): AcceptedIndex[] {
 }
 
 function upStatement(index: AcceptedIndex, dialect: string): string {
-	if (index.ddl && index.ddl.trim() !== '') {
-		return index.ddl.trim().replace(/;+$/, '');
-	}
 	const name = quoteIdentifier(index.name, dialect);
 	const columns = index.columns.map((column) => quoteIdentifier(column, dialect)).join(', ');
 	const table = index.table ? quoteIdentifier(index.table, dialect) : '<table>';

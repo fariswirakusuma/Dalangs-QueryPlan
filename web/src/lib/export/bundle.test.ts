@@ -51,6 +51,50 @@ describe('buildExportBundle', () => {
 		expect(bundle['migration_down.sql']).toContain('DROP INDEX IF EXISTS idx_orders_customer;');
 	});
 
+	it('renders accepted indexes from quoted fields, never from untrusted DDL or predicates', () => {
+		const bundle = buildExportBundle({
+			plan,
+			projection: {
+				candidates_evaluated: [
+					{
+						ddl: 'CREATE INDEX injected ON orders (id); DROP TABLE ddl_payload; --',
+						status: 'Accepted',
+						costReductionPct: 20,
+						index: {
+							name: 'idx"; DROP TABLE identifier_payload; --',
+							table: 'orders',
+							columns: ['customer_id"); DROP TABLE column_payload; --']
+						}
+					},
+					{
+						ddl: 'CREATE INDEX injected ON orders (id); DROP TABLE predicate_ddl_payload; --',
+						status: 'Accepted',
+						costReductionPct: 20,
+						index: {
+							name: 'idx_partial',
+							table: 'orders',
+							columns: ['customer_id'],
+							predicate: 'id > 0); DROP TABLE predicate_payload; --'
+						}
+					}
+				]
+			},
+			dialect: 'postgres',
+			generatedAt: '2026-01-01T00:00:00.000Z'
+		});
+		const migration = bundle['migration_up.sql'];
+
+		expect(migration).toContain(
+			'CREATE INDEX "idx""; DROP TABLE identifier_payload; --" ON orders ("customer_id""); DROP TABLE column_payload; --");'
+		);
+		expect(migration).toContain('1 accepted candidate(s)');
+		expect(migration.match(/CREATE INDEX/g)).toHaveLength(1);
+		expect(migration).not.toContain('DROP TABLE ddl_payload');
+		expect(migration).not.toContain('DROP TABLE predicate_ddl_payload');
+		expect(migration).not.toContain('DROP TABLE predicate_payload');
+		expect(migration).not.toMatch(/^\s*DROP TABLE/m);
+	});
+
 	it('never emits a 0% or negative-gain index into the migration', () => {
 		const bundle = buildExportBundle({
 			plan: { ...plan, deltaPercent: 0, recommended: [] },
