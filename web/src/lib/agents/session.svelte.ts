@@ -24,7 +24,7 @@ import type { MetricDefinition, MetricValue } from '#lib/types/telemetry';
 import { CatalogStore } from '#lib/state/catalogStore.svelte';
 import { QueryTabsStore } from '#lib/state/queryTabsStore.svelte';
 import { InferenceStore, type InferenceTarget } from '#lib/state/inferenceStore.svelte';
-import { WasmBridge } from '#lib/wasm/workerClient';
+import { WasmBridge, shouldRecycleWorker } from '#lib/wasm/workerClient';
 import { recordBatchMetrics } from '#lib/telemetry/batch';
 import { ConsentGate, type ConsentDecision, type ConsentKind, type ConsentRequest } from './consentGuard';
 import { streamChat, type ChatMessage, type InferenceConfig, type InferenceSettings } from './inference';
@@ -1041,7 +1041,17 @@ export class PlaygroundSession {
 				),
 				signal
 			);
-			if (client.lastMeta) recordBatchMetrics(this.#telemetry!, client.lastMeta);
+			if (client.lastMeta) {
+				recordBatchMetrics(this.#telemetry!, client.lastMeta);
+				if (shouldRecycleWorker(client.lastMeta.wasm_linear_memory_pages)) {
+					// A jumbo batch can leave a high-water heap behind. Drop the
+					// worker now; #getBridge respawns it lazily on the next call.
+					this.#bridge?.terminate();
+					this.#bridge = undefined;
+					this.#bridgeReady = undefined;
+					this.workerReady = false;
+				}
+			}
 			this.discoveredDatabases = this.batch.discovered_databases ?? [];
 		} catch (error) {
 			// A cancelled plan already reports itself; do not add a batch note.
