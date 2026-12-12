@@ -60,9 +60,13 @@ test('surfaces all four PostgreSQL antipattern rewrites with a visible verdict',
 		await expect(cost.getByRole('heading', { name: `BOTTLENECK · ${verdict}` })).toBeVisible();
 		await expect(cost).not.toContainText(/already optimal/i);
 
-		// Compute Plan also renders the deterministic SQL, with no agent turn.
-		await expect(cost).toContainText('Rewritten query');
+		// Compute Plan renders both deterministic drafts, with no agent turn.
+		await expect(cost.getByRole('heading', { name: 'Rewrite options' })).toBeVisible();
+		await expect(cost.locator('.rewrite-option.safe')).toContainText('SAFE');
+		await expect(cost.locator('.rewrite-option.advanced')).toContainText('ADVANCED');
 		await expect(cost).toContainText(REWRITTEN[index]);
+		await expect(cost).toContainText('safe:');
+		await expect(cost).toContainText('advanced:');
 
 		if (index < VERDICTS.length - 1) {
 			// Every SELECT has a cheaper projected plan, not just a note.

@@ -109,6 +109,13 @@ export interface PlanTreeResult {
 	projected: PlanNode;
 }
 
+export interface RewriteOption {
+	kind: 'safe' | 'advanced' | string;
+	title: string;
+	sql?: string;
+	note?: string;
+}
+
 export interface PlanResult {
 	before: PlanTree;
 	after: PlanTree;
@@ -117,6 +124,8 @@ export interface PlanResult {
 	exportSql: string;
 	/** Deterministic antipattern rewrite, absent when the shape is not renderable. */
 	rewrite_sql?: string;
+	/** SAFE / ADVANCED advisory drafts rendered only in the local plan panel. */
+	rewrite_options?: RewriteOption[];
 	spec: PlanSpec;
 	planTree?: PlanTreeResult;
 	candidates?: PlanCandidate[];

@@ -52,8 +52,10 @@
 	);
 
 	const rewriteSql = $derived(result?.plan.rewrite_sql?.trim() ?? '');
+	const rewriteOptions = $derived(result?.plan.rewrite_options ?? []);
 	let copied = $state(false);
 	let copiedRewrite = $state(false);
+	let copiedOption = $state(-1);
 	async function copyDdl() {
 		const sql = result?.summary.export_sql?.trim();
 		if (!sql) return;
@@ -71,6 +73,16 @@
 			await navigator.clipboard.writeText(rewriteSql);
 			copiedRewrite = true;
 			setTimeout(() => (copiedRewrite = false), 1500);
+		} catch {
+			// The SQL stays selectable below when the clipboard is denied.
+		}
+	}
+	async function copyOption(sql: string | undefined, index: number) {
+		if (!sql) return;
+		try {
+			await navigator.clipboard.writeText(sql);
+			copiedOption = index;
+			setTimeout(() => (copiedOption = -1), 1500);
 		} catch {
 			// The SQL stays selectable below when the clipboard is denied.
 		}
@@ -161,7 +173,26 @@
 		</ul>
 	{/if}
 
-	{#if rewriteSql}
+	{#if rewriteOptions.length > 0}
+		<h3>Rewrite options</h3>
+		<div class="rewrite-options">
+			{#each rewriteOptions as option, index}
+				<section class="rewrite-option {option.kind}">
+					<header class="rewrite-head">
+						<span class="tag">{option.kind === 'safe' ? 'SAFE' : 'ADVANCED'}</span>
+						<strong>{option.title}</strong>
+						{#if option.sql}
+							<button type="button" class="copy" onclick={() => copyOption(option.sql, index)}>
+								{copiedOption === index ? 'Copied!' : 'Copy SQL'}
+							</button>
+						{/if}
+					</header>
+					{#if option.note}<p class="muted rewrite-note">{option.note}</p>{/if}
+					{#if option.sql}<pre>{option.sql}</pre>{/if}
+				</section>
+			{/each}
+		</div>
+	{:else if rewriteSql}
 		<div class="ddl-head">
 			<h3>Rewritten query</h3>
 			<button type="button" class="copy" onclick={copyRewrite}>{copiedRewrite ? 'Copied!' : 'Copy SQL'}</button>
@@ -237,6 +268,43 @@
 	.rewrite-note {
 		margin: 0 0 0.35rem;
 		font-size: 11.5px;
+	}
+	.rewrite-options {
+		display: grid;
+		gap: 0.55rem;
+		grid-template-columns: repeat(auto-fit, minmax(22rem, 1fr));
+		margin-bottom: 0.75rem;
+	}
+	.rewrite-option {
+		border: 1px solid var(--border-crisp);
+		border-left: 3px solid #0f766e;
+		border-radius: 6px;
+		background: var(--bg-subtle);
+		padding: 0.55rem 0.65rem;
+		min-width: 0;
+	}
+	.rewrite-option.advanced {
+		border-left-color: #b45309;
+	}
+	.rewrite-head {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: baseline;
+		gap: 0.4rem;
+		margin-bottom: 0.2rem;
+	}
+	.rewrite-head strong {
+		font-size: 12px;
+		flex: 1;
+		min-width: 10rem;
+	}
+	.rewrite-option .copy {
+		margin-left: auto;
+	}
+	.rewrite-option pre {
+		margin-top: 0.35rem;
+		max-height: 18rem;
+		overflow: auto;
 	}
 	h3 {
 		margin: 0.9rem 0 0.3rem;

@@ -151,6 +151,16 @@ type Warning struct {
 	DDL     string `json:"ddl,omitempty"`
 }
 
+// RewriteOption is one deterministic advisory SQL draft. Kind is "safe" (no
+// semantic/cardinality change) or "advanced" (requires verified constraints).
+// It is part of the local plan result, never of the compact PlanSummary.
+type RewriteOption struct {
+	Kind  string `json:"kind"`
+	Title string `json:"title"`
+	SQL   string `json:"sql,omitempty"`
+	Note  string `json:"note,omitempty"`
+}
+
 // PlanTreeResult holds structured operator trees for baseline and projected plans.
 type PlanTreeResult struct {
 	Baseline  Node `json:"baseline"`
@@ -178,5 +188,6 @@ type Result struct {
 	BottleneckDetail  string   `json:"bottleneck_detail,omitempty"`
 	WriteRatePerSec   int      `json:"write_rate_per_sec,omitempty"`
 	// RewriteSQL is the deterministic antipattern rewrite shown beside the plan.
-	RewriteSQL string `json:"rewrite_sql,omitempty"`
+	RewriteSQL     string          `json:"rewrite_sql,omitempty"`
+	RewriteOptions []RewriteOption `json:"rewrite_options,omitempty"`
 }

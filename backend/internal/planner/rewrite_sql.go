@@ -277,7 +277,7 @@ func decorrelateScalar(sql string, stmt *sqlparse.SelectStmt) string {
 // semi-join. A correlated IN is left to the scalar rewrite path.
 func semiJoinIN(sql string, stmt *sqlparse.SelectStmt) string {
 	in := findInSubquery(stmt.Where)
-	if in == nil || in.Subquery == nil || len(in.Subquery.Select) == 0 {
+	if in == nil || in.Not || in.Subquery == nil || len(in.Subquery.Select) == 0 {
 		return ""
 	}
 	outer := in.Column
