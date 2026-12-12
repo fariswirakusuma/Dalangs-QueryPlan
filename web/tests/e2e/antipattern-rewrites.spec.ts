@@ -9,6 +9,14 @@ const VERDICTS = [
 	'UNGUARDED UPSERT'
 ];
 
+/** The deterministic SQL rewrite each statement must show. */
+const REWRITTEN = [
+	'LEFT JOIN (SELECT',
+	'JOIN order_items',
+	'AS MATERIALIZED',
+	'IS DISTINCT FROM EXCLUDED'
+];
+
 test('surfaces all four PostgreSQL antipattern rewrites with a visible verdict', async ({ page }) => {
 	await page.goto('/');
 	await expect(page.getByText('network validated')).toBeVisible();
@@ -51,6 +59,10 @@ test('surfaces all four PostgreSQL antipattern rewrites with a visible verdict',
 		// "already optimal" would mean the classifier missed it.
 		await expect(cost.getByRole('heading', { name: `BOTTLENECK · ${verdict}` })).toBeVisible();
 		await expect(cost).not.toContainText(/already optimal/i);
+
+		// Compute Plan also renders the deterministic SQL, with no agent turn.
+		await expect(cost).toContainText('Rewritten query');
+		await expect(cost).toContainText(REWRITTEN[index]);
 
 		if (index < VERDICTS.length - 1) {
 			// Every SELECT has a cheaper projected plan, not just a note.

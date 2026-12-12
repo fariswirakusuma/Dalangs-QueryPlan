@@ -48,6 +48,9 @@ type Result struct {
 	Dialect     DialectInfo
 	ParseMS     float64
 	PlanMS      float64
+	// RewriteSQL is the deterministic antipattern rewrite shown next to the
+	// plan. Empty when the shape cannot be rendered safely.
+	RewriteSQL string
 }
 
 var (
@@ -77,7 +80,11 @@ func Analyze(sql string, cat catalog.Catalog, opts Options) (Result, error) {
 	parseMS := float64(time.Since(parseStart).Nanoseconds()) / 1e6
 
 	planStart := time.Now()
-	e := &env{cat: cat, opts: opts, rewrite: opts.Rewrite, ctes: map[string]*cteState{}, features: map[string]bool{}}
+	e := &env{
+		cat: cat, opts: opts, rewrite: opts.Rewrite,
+		ctes: map[string]*cteState{}, features: map[string]bool{},
+		prunableRefs: map[string]bool{},
+	}
 	root, err := e.evalQuery(stmt, 0, nil)
 	if err != nil {
 		return Result{}, err
@@ -104,6 +111,7 @@ func Analyze(sql string, cat catalog.Catalog, opts Options) (Result, error) {
 			}
 		}
 	}
+	features := e.featureList()
 	return Result{
 		Root:        root.node,
 		Total:       root.node.Cost,
@@ -111,8 +119,9 @@ func Analyze(sql string, cat catalog.Catalog, opts Options) (Result, error) {
 		Spec:        root.spec,
 		Projectable: root.projectable,
 		Tables:      tables,
-		Features:    e.featureList(),
+		Features:    features,
 		Dialect:     dialect,
+		RewriteSQL:  renderRewrite(sql, stmt, features, e.prunableRefs),
 		ParseMS:     parseMS,
 		PlanMS:      planMS,
 	}, nil
@@ -147,12 +156,13 @@ type cteState struct {
 }
 
 type env struct {
-	cat      catalog.Catalog
-	opts     Options
-	ctes     map[string]*cteState
-	features map[string]bool
-	pruned   bool
-	rewrite  bool
+	cat          catalog.Catalog
+	opts         Options
+	ctes         map[string]*cteState
+	features     map[string]bool
+	pruned       bool
+	rewrite      bool
+	prunableRefs map[string]bool
 }
 
 type block struct {
@@ -1271,6 +1281,7 @@ func (e *env) detectRedundantJoins(stmt *sqlparse.SelectStmt, kept map[string]bo
 		e.addFeature("redundant_join:" + ref)
 		if !e.referencedInOtherJoins(stmt, i, ref, tbl) {
 			prunable[ref] = true
+			e.prunableRefs[ref] = true
 		}
 	}
 	return flagged, prunable

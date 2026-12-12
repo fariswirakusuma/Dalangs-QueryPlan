@@ -51,7 +51,9 @@
 			: []
 	);
 
+	const rewriteSql = $derived(result?.plan.rewrite_sql?.trim() ?? '');
 	let copied = $state(false);
+	let copiedRewrite = $state(false);
 	async function copyDdl() {
 		const sql = result?.summary.export_sql?.trim();
 		if (!sql) return;
@@ -61,6 +63,16 @@
 			setTimeout(() => (copied = false), 1500);
 		} catch {
 			// Clipboard permission can be denied; the SQL stays selectable below.
+		}
+	}
+	async function copyRewrite() {
+		if (!rewriteSql) return;
+		try {
+			await navigator.clipboard.writeText(rewriteSql);
+			copiedRewrite = true;
+			setTimeout(() => (copiedRewrite = false), 1500);
+		} catch {
+			// The SQL stays selectable below when the clipboard is denied.
 		}
 	}
 </script>
@@ -149,6 +161,15 @@
 		</ul>
 	{/if}
 
+	{#if rewriteSql}
+		<div class="ddl-head">
+			<h3>Rewritten query</h3>
+			<button type="button" class="copy" onclick={copyRewrite}>{copiedRewrite ? 'Copied!' : 'Copy SQL'}</button>
+		</div>
+		<p class="muted rewrite-note">Deterministic rewrite from the parsed statement. Review it before running.</p>
+		<pre>{rewriteSql}</pre>
+	{/if}
+
 	{#if result.summary.export_sql}
 		<div class="ddl-head">
 			<h3>Exported DDL</h3>
@@ -212,6 +233,10 @@
 	.detail {
 		margin: 0.3rem 0 0;
 		font-size: 12px;
+	}
+	.rewrite-note {
+		margin: 0 0 0.35rem;
+		font-size: 11.5px;
 	}
 	h3 {
 		margin: 0.9rem 0 0.3rem;

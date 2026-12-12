@@ -2,6 +2,7 @@ package rpc
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 )
 
@@ -27,6 +28,7 @@ func TestComputePlanProjectsCorrelatedSubqueryRewrite(t *testing.T) {
 		} `json:"after"`
 		DeltaPercent   float64 `json:"deltaPercent"`
 		BottleneckKind string  `json:"bottleneck_kind"`
+		RewriteSQL     string  `json:"rewrite_sql"`
 	}
 	if err := json.Unmarshal(b, &out); err != nil {
 		t.Fatalf("result shape: %v", err)
@@ -37,6 +39,9 @@ func TestComputePlanProjectsCorrelatedSubqueryRewrite(t *testing.T) {
 	if !(out.After.Total < out.Before.Total) || out.DeltaPercent <= 0 {
 		t.Fatalf("rewrite projection missing: before=%.2f after=%.2f delta=%.4f",
 			out.Before.Total, out.After.Total, out.DeltaPercent)
+	}
+	if !strings.Contains(out.RewriteSQL, "LEFT JOIN") || !strings.Contains(out.RewriteSQL, "GROUP BY") {
+		t.Fatalf("deterministic rewrite missing:\n%s", out.RewriteSQL)
 	}
 	t.Logf("before=%.2f after=%.2f delta=%.2f%%", out.Before.Total, out.After.Total, out.DeltaPercent)
 }
