@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"testing"
@@ -197,5 +198,48 @@ func TestVercelCORSMatchesPublishedDocuments(t *testing.T) {
 		if got := corsCovers(cfg, document); got != want {
 			t.Errorf("corsCovers(%q) = %v, want %v", document, got, want)
 		}
+	}
+}
+
+// The container image serves the same documents, so deploy/nginx.conf must carry
+// its own Access-Control-Allow-Origin for every one of them.
+func TestNginxCORSMatchesPublishedDocuments(t *testing.T) {
+	if problems := checkNginxCORS(repoRoot(t)); len(problems) > 0 {
+		t.Fatalf("deploy/nginx.conf CORS gaps:\n  %s", strings.Join(problems, "\n  "))
+	}
+}
+
+// Deleting one location block is exactly the regression the container stack
+// cannot observe: the app is same-origin, so only a foreign fetch breaks.
+func TestCheckCatchesMissingNginxCORS(t *testing.T) {
+	root := t.TempDir()
+	manifest, err := os.ReadFile(filepath.Join(repoRoot(t), "web", "static", "agent-manifest.json"))
+	if err != nil {
+		t.Fatalf("read manifest: %v", err)
+	}
+	conf, err := os.ReadFile(filepath.Join(repoRoot(t), "deploy", "nginx.conf"))
+	if err != nil {
+		t.Fatalf("read nginx.conf: %v", err)
+	}
+	stripped := regexp.MustCompile(`(?s)\n\tlocation \^~ /peers/ \{.*?\n\t\}\n`).ReplaceAllString(string(conf), "\n")
+	if stripped == string(conf) {
+		t.Fatal("deploy/nginx.conf has no peer location block to remove")
+	}
+	for name, body := range map[string][]byte{
+		filepath.Join("web", "static", "agent-manifest.json"): manifest,
+		filepath.Join("deploy", "nginx.conf"):                 []byte(stripped),
+	} {
+		path := filepath.Join(root, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatalf("mkdir: %v", err)
+		}
+		if err := os.WriteFile(path, body, 0o644); err != nil {
+			t.Fatalf("write %s: %v", name, err)
+		}
+	}
+
+	problems := strings.Join(checkNginxCORS(root), "\n")
+	if !strings.Contains(problems, "/peers/dba-policy/agent-manifest.json") {
+		t.Fatalf("want a finding for the unstyled peer document, got:\n%s", problems)
 	}
 }

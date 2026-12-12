@@ -410,7 +410,10 @@
       "methods": [
         "parseCatalog",
         "compileSql",
-        "computePlan"
+        "computePlan",
+        "analyzeBatch",
+        "detectDialect",
+        "classifyScript"
       ],
       "input_schema": {
         "type": "object",
@@ -419,6 +422,7 @@
           "method",
           "params"
         ],
+        "additionalProperties": false,
         "properties": {
           "id": {
             "type": "string"
@@ -428,18 +432,23 @@
             "enum": [
               "parseCatalog",
               "compileSql",
-              "computePlan"
+              "computePlan",
+              "analyzeBatch",
+              "detectDialect",
+              "classifyScript"
             ]
           },
           "params": {
-            "type": "object"
+            "type": "object",
+            "description": "Open per method: the fields differ per method (see /schemas/local-site-action.schema.json $defs), so the envelope does not constrain them."
           }
         }
       },
       "output_schema": {
         "type": "object",
         "required": [
-          "id"
+          "id",
+          "meta"
         ],
         "properties": {
           "id": {
@@ -454,6 +463,12 @@
           "meta": {
             "type": "object",
             "description": "Metrics static/telemetry.json declares as emitted_by wasm_worker",
+            "required": [
+              "wasm_exec_duration_ms",
+              "wasm_linear_memory_pages",
+              "wasm_heap_alloc_bytes",
+              "wasm_gc_pause_ms"
+            ],
             "properties": {
               "wasm_exec_duration_ms": {
                 "type": "number"

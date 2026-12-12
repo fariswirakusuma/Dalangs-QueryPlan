@@ -11,7 +11,7 @@ import type { MetricsSink } from '#lib/types/telemetry';
 import type { ConsentGate } from './consentGuard';
 import { SlyData, stripInboundSlyData } from './slydataGuard';
 import { executePeerFrontAgent } from './peerExecutor';
-import type { InferenceConfig } from './inference';
+import { endpointOrigin, type InferenceConfig } from './inference';
 import {
 	destinationIdentity,
 	parsePeerReference,
@@ -22,7 +22,7 @@ import {
 } from './peerUrl';
 import { selectPeerNetwork } from './peerManifest';
 import { PeerTransport } from './peerTransport';
-import { validatePeerNetwork } from './validator';
+import { clampLimits, validatePeerNetwork } from './validator';
 
 export interface PeerClientOptions {
 	network: NetworkDefinition;
@@ -33,6 +33,8 @@ export interface PeerClientOptions {
 	/** Demo fallback served from the same origin when the peer host is absent. */
 	fallback?: string;
 	timeoutMs?: number;
+	/** Fired just before the peer manifest is fetched. */
+	onContact?: (origin: string, purpose: string) => void;
 }
 
 export class PeerClient {
@@ -43,7 +45,7 @@ export class PeerClient {
 	#agentInference: Record<string, InferenceConfig>;
 	#fallback?: string;
 	#transport: PeerTransport;
-	#remoteCalls = 0;
+	#onContact?: (origin: string, purpose: string) => void;
 
 	constructor(options: PeerClientOptions) {
 		this.#network = options.network;
@@ -52,6 +54,7 @@ export class PeerClient {
 		this.#inference = options.inference;
 		this.#agentInference = options.agentInference;
 		this.#fallback = options.fallback;
+		this.#onContact = options.onContact;
 		this.#transport = new PeerTransport({ metrics: options.metrics, timeoutMs: options.timeoutMs });
 	}
 
@@ -69,7 +72,11 @@ export class PeerClient {
 		preset?: string;
 		peerUrl?: string;
 		catalogStats?: unknown;
-	}): Promise<PeerResult> {
+	}, spend?: () => boolean): Promise<PeerResult> {
+		// One counter per run: the orchestrator supplies it so every peer fetch
+		// and every MCP call share the same budget. A standalone call gets its
+		// own bounded counter, never a lifetime one.
+		const budget = spend ?? this.#localSpend();
 		const customPeer = input.peerUrl?.trim();
 		if (customPeer) {
 			const ref = parsePeerReference(customPeer);
@@ -91,7 +98,7 @@ export class PeerClient {
 
 			// The destination identity is not known until the manifest loads, so
 			// the allow-list is resolved there. An undeclared peer gets nothing.
-			return this.#loadAndExecutePeer(ref, input);
+			return this.#loadAndExecutePeer(ref, input, budget);
 		}
 
 		const peer = this.#network.peers[0];
@@ -115,7 +122,7 @@ export class PeerClient {
 
 		// The destination identity is resolved from the loaded manifest; the
 		// peer manifest may narrow the allow-list further but never widen it.
-		const direct = await this.#loadAndExecutePeer(ref, input);
+		const direct = await this.#loadAndExecutePeer(ref, input, budget);
 		// Falling back is only safe when the connection never opened: a request
 		// that was dispatched and then timed out reports unknown_outcome and is
 		// never retried, because a retry could repeat a write.
@@ -187,8 +194,13 @@ export class PeerClient {
 		}
 	}
 
-	/** Exact destination identity only: a near-miss URL gets no fields. */
-	#destinationAllowList(destination: string): readonly string[] {
+	/**
+	 * Both directions of the published private-context rule, keyed by the exact
+	 * destination identity. `sly_data_in` is what this network may send to the
+	 * peer; `sly_data_out` is what it accepts back. An undeclared destination,
+	 * or a peer without a rule, gets nothing in either direction.
+	 */
+	#destinationPolicy(destination: string): { inbound: readonly string[]; outbound: readonly string[] } {
 		for (const peer of this.#network.peers) {
 			let ref: PeerReference;
 			try {
@@ -198,10 +210,17 @@ export class PeerClient {
 			}
 			if (!ref.networkName) continue;
 			if (destinationIdentity(ref.manifestUrl, ref.networkName) === destination) {
-				return peer.sly_data_in;
+				return { inbound: peer.sly_data_in, outbound: peer.sly_data_out ?? [] };
 			}
 		}
-		return [];
+		return { inbound: [], outbound: [] };
+	}
+
+	/** Standalone calls (no run) still get a bounded counter for this call only. */
+	#localSpend(): () => boolean {
+		const ceiling = clampLimits(this.#network.limits).max_remote_calls;
+		let used = 0;
+		return () => used++ < ceiling;
 	}
 
 	#preparePeerSlyData(
@@ -222,13 +241,7 @@ export class PeerClient {
 		return data;
 	}
 
-	/** Hard ceiling on outbound calls, from the network definition. */
-	#spendRemoteCall(): boolean {
-		if (this.#remoteCalls >= this.#network.limits.max_remote_calls) return false;
-		this.#remoteCalls++;
-		return true;
-	}
-
+	/** Hard ceiling on outbound calls, from the run context or this call. */
 	#remoteCallsExceeded(source: string): PeerResult {
 		return { outcome: 'refused', source, detail: 'max_remote_calls reached', keySent: false };
 	}
@@ -238,12 +251,13 @@ export class PeerClient {
 	 * the visitor is asked before that origin is contacted. Same-origin hops are
 	 * handled by the transport.
 	 */
-	async #fetchWithConsent(url: string): Promise<
-		{ data: unknown } | { result: PeerResult }
-	> {
+	async #fetchWithConsent(
+		url: string,
+		spend: () => boolean
+	): Promise<{ data: unknown } | { result: PeerResult }> {
 		let current = url;
 		for (let hop = 0; hop < 4; hop++) {
-			if (!this.#spendRemoteCall()) return { result: this.#remoteCallsExceeded('peer') };
+			if (!spend()) return { result: this.#remoteCallsExceeded('peer') };
 			const fetched = await this.#transport.fetchJson(current);
 			if (!('redirect' in fetched)) return fetched;
 			const decision = await this.#consent.request({
@@ -268,12 +282,14 @@ export class PeerClient {
 
 	async #loadAndExecutePeer(
 		ref: PeerReference,
-		input: { query: string; planSummary: string; catalogStats?: unknown }
+		input: { query: string; planSummary: string; catalogStats?: unknown },
+		spend: () => boolean
 	): Promise<PeerResult> {
 		// No fallback URL: the manifest is the exact one the visitor consented
 		// to. A miss is a failure, never a retry against a different document.
 		const manifestUrl = ref.manifestUrl;
-		const manifestFetch = await this.#fetchWithConsent(manifestUrl);
+		this.#onContact?.(endpointOrigin(manifestUrl), 'peer network');
+		const manifestFetch = await this.#fetchWithConsent(manifestUrl, spend);
 		if ('result' in manifestFetch) return { ...manifestFetch.result, keySent: false };
 		const manifestData: unknown = manifestFetch.data;
 
@@ -285,12 +301,12 @@ export class PeerClient {
 		}
 		const { definitionRef, declaredFront, peerId } = selected;
 
-		// Destination-scoped: the allow-list is keyed by the loaded network's
-		// exact identity, never inherited from the caller's peer entry or the
-		// first hop. Undeclared identity means no private field travels.
+		// Destination-scoped: the policy is keyed by the loaded network's exact
+		// identity, never inherited from the caller's peer entry or the first
+		// hop. An undeclared identity means no private field travels either way.
 		const destination = destinationIdentity(manifestUrl, selected.networkName);
-		const allowed = this.#destinationAllowList(destination);
-		const exported = this.#preparePeerSlyData(input, allowed);
+		const policy = this.#destinationPolicy(destination);
+		const exported = this.#preparePeerSlyData(input, policy.inbound);
 
 		const peerSly =
 			isRecord(manifest.sly_data) && Array.isArray(manifest.sly_data.accepts)
@@ -331,7 +347,7 @@ export class PeerClient {
 
 		let definition: unknown = manifest;
 		if (definitionUrl !== manifestUrl) {
-			const defFetch = await this.#fetchWithConsent(definitionUrl);
+			const defFetch = await this.#fetchWithConsent(definitionUrl, spend);
 			if ('result' in defFetch) return { ...defFetch.result, keySent: false };
 			definition = defFetch.data;
 		}
@@ -358,10 +374,10 @@ export class PeerClient {
 			metrics: this.#metrics,
 			timeoutMs: this.#transport.timeoutMs
 		});
-		// Inbound is filtered by the same destination policy: a peer cannot hand
-		// back a private field this network never allowed across the boundary.
+		// Inbound is filtered by the published upstream rule: a peer cannot hand
+		// back a private field this network did not allow in `sly_data_out`.
 		const declared = this.#network.sly_data.fields.map((field) => field.name);
-		return { ...result, body: stripInboundSlyData(result.body, allowed, declared), keySent: false };
+		return { ...result, body: stripInboundSlyData(result.body, policy.outbound, declared), keySent: false };
 	}
 }
 

@@ -70,7 +70,9 @@ sam deploy --guided --region ap-southeast-3   # AllowedOrigins=..., UpstreamKey=
 # 3. Static contracts are readable cross-origin: web/vercel.json sends
 #    Access-Control-Allow-Origin: * for /agent-manifest.json, /dalangs_network.json,
 #    /links.json, /telemetry.json, /presets/:file, /peers/:path* and /schemas/:file.
-#    go test ./internal/contracts fails when a published document has no such rule.
+#    deploy/nginx.conf carries the same rules for the container stack.
+#    go test ./internal/contracts fails when a published document has no such rule
+#    in either config.
 
 # 4. Caps and statelessness: the function is MemorySize 256 with a read-only,
 #    no-database design; docker compose applies the same limits locally, so

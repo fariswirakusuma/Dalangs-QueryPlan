@@ -7,7 +7,7 @@
     "description": "Read-only policy opinion for an execution plan. Published as a same-origin demo bundle and deployable unchanged to any HTTPS second origin.",
     "front_agent": "dba_policy_peer",
     "origin": "https://fariswirakusuma.github.io/dalangs-dba-policy",
-    "manifest_url": "/peers/dba-policy/agent-manifest.json",
+    "manifest_url": "https://fariswirakusuma.github.io/dalangs-dba-policy/agent-manifest.json",
     "network_definition": "network.json",
     "name": "dba_policy",
     "hocon": "network.json"

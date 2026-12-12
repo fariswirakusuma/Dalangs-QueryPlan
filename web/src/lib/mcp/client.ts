@@ -35,6 +35,8 @@ export interface McpCallResult {
 	text?: string;
 	isError?: boolean;
 	detail?: string;
+	/** JSON-RPC id of the dispatched request, when one was sent. */
+	requestId?: number;
 }
 
 export const MCP_ALLOWED_TOOLS = ['introspect_catalog', 'explain_plan'] as const;
@@ -62,7 +64,9 @@ export class McpMetadataError extends Error {
 		message: string,
 		readonly code: McpErrorCode,
 		readonly outcome: 'failed' | 'unknown_outcome' | 'refused' = 'failed',
-		readonly status = 0
+		readonly status = 0,
+		/** The JSON-RPC id that was dispatched, when the request left the browser. */
+		readonly requestId?: number
 	) {
 		super(message);
 		this.name = 'McpMetadataError';
@@ -93,6 +97,8 @@ export interface ExplainOutcome {
 interface RpcReply {
 	result?: unknown;
 	sessionId?: string;
+	/** The JSON-RPC id of the request that produced this reply. */
+	id?: number;
 }
 
 interface RpcMessage {
@@ -189,14 +195,16 @@ export class MetadataMcpClient {
 			return {
 				outcome: 'answered',
 				text: renderContent(result),
-				isError: result.isError === true
+				isError: result.isError === true,
+				requestId: reply.id
 			};
 		} catch (error) {
 			const detail = error instanceof Error ? error.message : String(error);
+			const requestId = error instanceof McpMetadataError ? error.requestId : undefined;
 			if (error instanceof McpMetadataError && error.outcome === 'unknown_outcome') {
-				return { outcome: 'unknown_outcome', detail };
+				return { outcome: 'unknown_outcome', detail, requestId };
 			}
-			return { outcome: 'refused', detail };
+			return { outcome: 'refused', detail, requestId };
 		}
 	}
 
@@ -292,35 +300,42 @@ export class MetadataMcpClient {
 					`MCP ${method} requires authorization (HTTP ${response.status}); no retry`,
 					'auth',
 					'refused',
-					response.status
+					response.status,
+					id
 				);
 			}
 			if (!response.ok) {
-				throw new McpMetadataError(`MCP ${method} answered HTTP ${response.status}`, 'http', 'failed', response.status);
+				throw new McpMetadataError(`MCP ${method} answered HTTP ${response.status}`, 'http', 'failed', response.status, id);
 			}
 			if (!withId || id === undefined) return { sessionId: nextSession };
 			const text = await response.text();
 			if (text.length > MAX_RESPONSE_BYTES) {
-				throw new McpMetadataError(`MCP ${method} response exceeded the size cap`, 'too_large');
+				throw new McpMetadataError(`MCP ${method} response exceeded the size cap`, 'too_large', 'failed', 0, id);
 			}
 			const message = parseResponse(text, response.headers.get('content-type') ?? '', id);
-			if (!message) throw new McpMetadataError(`MCP ${method} returned no JSON-RPC response`, 'protocol');
+			if (!message) throw new McpMetadataError(`MCP ${method} returned no JSON-RPC response`, 'protocol', 'failed', 0, id);
 			if (message.error !== undefined) {
 				const detail = isRecord(message.error) ? message.error.message : message.error;
 				throw new McpMetadataError(
 					`MCP ${method} rejected the request: ${String(detail ?? 'unknown error')}`,
-					'protocol'
+					'protocol',
+					'failed',
+					0,
+					id
 				);
 			}
-			return { result: message.result, sessionId: nextSession };
+			return { result: message.result, sessionId: nextSession, id };
 		} catch (error) {
 			if (controller.signal.aborted) {
-				throw new McpMetadataError(`MCP ${method} timed out; outcome unknown`, 'timeout', 'unknown_outcome');
+				throw new McpMetadataError(`MCP ${method} timed out; outcome unknown`, 'timeout', 'unknown_outcome', 0, id);
 			}
 			if (error instanceof McpMetadataError) throw error;
 			throw new McpMetadataError(
 				`MCP ${method} unreachable (${error instanceof Error ? error.message : String(error)})`,
-				'network'
+				'network',
+				'failed',
+				0,
+				id
 			);
 		} finally {
 			clearTimeout(timer);

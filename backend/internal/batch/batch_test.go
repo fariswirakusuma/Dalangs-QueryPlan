@@ -828,10 +828,11 @@ DROP TABLE shop.public.orders;
 			got.Read, got.Write, got.Destructive, got.Ignored, got.Statements)
 	}
 	want := []ScriptStatement{
-		{Kind: "ddl", Effect: "write"},
-		{Kind: "insert", Effect: "write"},
-		{Kind: "select", Effect: "read"},
-		{Kind: "ddl", Effect: "destructive"},
+		{Index: 0, Kind: "ddl", Effect: "write", Classification: "write"},
+		{Index: 1, Kind: "insert", Effect: "write", Classification: "write"},
+		{Index: 2, Kind: "select", Effect: "read", Classification: "read"},
+		{Index: 3, Kind: "ddl", Effect: "destructive", Classification: "destructive",
+			Risk: "destructive: full table lock + downstream dependency breakage"},
 	}
 	if len(got.Statements) != len(want) {
 		t.Fatalf("want %d statement rows, got %+v", len(want), got.Statements)

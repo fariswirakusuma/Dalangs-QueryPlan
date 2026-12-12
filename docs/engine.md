@@ -52,6 +52,7 @@ positive `wasm_heap_alloc_bytes` on the first call.
 | `computePlan` | `catalog`, `query` (a `PlanSpec` or SQL string) or `sql`, optional `candidates`, optional `dialect` | Before/after plans, delta, recommended index, DDL export, plan trees, candidates, plus `detected_dialect` / `dialect_confidence` / `dialect_cues` / `bottleneck` / `bottleneck_detail`; non-SELECT DML/DDL is simulated (cost/op only, never executed) | The editor and `run_cost_model` |
 | `detectDialect` | optional `sql`, `ddl`, `dialect`, `catalog` | `{dialect, confidence, cues}` | A dialect probe; `dialect` is an explicit override and `""`/`auto` detects |
 | `analyzeBatch` | A batch request (see below) | Per-statement results plus top-k summaries | The **Run Stateful Batch (N statements)** control via `web/src/lib/agents/batchClient.ts`; the ABI is published by `web/static/schemas/batch-request.schema.json` |
+| `classifyScript` | `sql` | Per-statement `statement_index` / `kind` / `effect_classification` / `classification` / `risk` (destructive rows only) plus whole-script read/write/destructive/ignored counters | The importer's pre-scan, one call per `.sql` file, before any DDL is imported; destructive statements are reported, never executed |
 
 Every method except `analyzeBatch` and `computePlan` shares the default
 `512 KiB` envelope cap. `computePlan` and `analyzeBatch` are allowed up to
@@ -69,7 +70,11 @@ truncating it.
 Every callable agent in `web/static/dalangs_network.json` carries an
 `input_schema` and an `output_schema`; the `run_cost_model` action carries its
 own input/output schemas plus `web/static/schemas/local-site-action.schema.json`.
-The runtime validates tool arguments and agent delegations against those schemas
+That envelope pins the six methods (`parseCatalog`, `compileSql`, `computePlan`,
+`analyzeBatch`, `detectDialect`, `classifyScript`) and sets
+`additionalProperties: false`; `backend/internal/contracts` fails the build when
+the schema, `run_cost_model.methods`, and the `rpc` constants disagree. The
+runtime validates tool arguments and agent delegations against those schemas
 before dispatch.
 
 ## Session catalog
@@ -266,7 +271,12 @@ omitted when nothing was discovered.
 Every supported statement result carries `effect_classification`, computed in
 Go Wasm from the statement text (`classifyEffect`). Nothing is executed on a
 real database; the classification describes the statement, and every DDL/DML
-statement is simulated on the ephemeral catalog.
+statement is simulated on the ephemeral catalog. `classifyScript` is the single
+classifier for imported scripts: it returns the same `effect_classification`,
+mirrored as `classification`, plus a `risk` note for destructive rows, so the
+importer reads Go's verdict instead of re-detecting statement kinds in
+TypeScript. An unknown or unsupported statement is reported as `unsupported`,
+never guessed into `read`.
 
 | Class | Rules |
 | --- | --- |
@@ -373,8 +383,12 @@ The receipt is the same `audit_receipt.json` documented in
 [`conformance.md`](conformance.md#safe-migration--audit-export-bundle):
 `bundle_version`, `profile`, `generated_at`, `dialect`, `plan_summary`, the
 before/after plan costs, accepted and rejected candidates, the migration
-filenames, the model/router metadata, the redacted `audit_trail`, and
-`credentials_included: false`.
+filenames, `actions` (one `{request_id, args_digest, target, classification,
+outcome}` per reviewed MCP proposal), the model/router metadata, the redacted
+`audit_trail`, and `credentials_included: false`. `request_id` is the proposal
+UUID and `args_digest` is the FNV-1a 64 hex over the reviewed `{ddl,
+classification, origin, server}`, so the receipt cannot claim one proposal and
+describe another.
 
 ## Planner coverage
 

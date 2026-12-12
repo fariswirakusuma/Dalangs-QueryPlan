@@ -57,7 +57,7 @@ test('runs the 10-table multi-query preset as a batch with zero main-thread bloc
 	// The preset has exactly 12 statements in its PRESET_QUERIES batch.
 	await expect(page.getByText(/Batch:\s*12 statement\(s\)/)).toBeVisible();
 
-	await page.getByRole('tab', { name: 'Telemetry & Audit' }).click();
+	await page.getByRole('tab', { name: 'WASM & BATCH TELEMETRY' }).click();
 	const telemetry = panel(page, 'Wasm & Batch telemetry');
 	await expect(telemetry.getByRole('heading', { name: /batch analysis/i })).toBeVisible();
 	const statements = telemetry.locator('dl.facts > div').filter({ hasText: 'Statements' });
@@ -95,7 +95,7 @@ test('runs the 20-DB / 800-table DuckDB mesh as a cross-database batch', async (
 	await expect(page.getByRole('alert')).toHaveCount(0);
 	await expect(page.getByText(/Batch:\s*12 statement\(s\)/)).toBeVisible();
 
-	await page.getByRole('tab', { name: 'Telemetry & Audit' }).click();
+	await page.getByRole('tab', { name: 'WASM & BATCH TELEMETRY' }).click();
 	const telemetry = panel(page, 'Wasm & Batch telemetry');
 	await expect(telemetry.getByRole('heading', { name: /batch analysis/i })).toBeVisible();
 	const statements = telemetry.locator('dl.facts > div').filter({ hasText: 'Statements' });

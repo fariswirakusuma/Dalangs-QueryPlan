@@ -320,6 +320,73 @@ describe('MCP tool loop', () => {
 		expect(result.metrics.toolCalls).toBeGreaterThanOrEqual(2);
 		expect(metrics.values.get('operation_outcome_status')).toBe('success');
 	});
+
+	it('spends the run remote-call budget and fails closed when it is exhausted', async () => {
+		const turnBodies: string[] = [];
+		let turn = 0;
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+				if (typeof init?.body === 'string') turnBodies.push(init.body);
+				turn++;
+				const frame =
+					turn === 1
+						? {
+								choices: [
+									{
+										delta: {
+											tool_calls: [
+												{ index: 0, id: 'a', function: { name: 'mcp_demo_echo', arguments: '{}' } },
+												{ index: 1, id: 'b', function: { name: 'mcp_demo_echo', arguments: '{}' } }
+											]
+										}
+									}
+								]
+							}
+						: {
+								choices: [
+									{
+										delta: {
+											content: JSON.stringify({
+												plan_summary: 'MCP-assisted plan',
+												recommendations: [],
+												executive_diagnosis: 'grounded',
+												tradeoffs: [],
+												verification_steps: []
+											})
+										}
+									}
+								]
+							};
+				return new Response(`data: ${JSON.stringify(frame)}\n\ndata: [DONE]\n\n`, {
+					status: 200,
+					headers: { 'Content-Type': 'text/event-stream' }
+				});
+			})
+		);
+		const network = networkWithPeer();
+		network.limits.max_remote_calls = 1;
+		const callMcp = vi.fn(async () => ({ outcome: 'answered' as const, text: 'mcp ok' }));
+		const { runtime } = harness({
+			network,
+			agentInference: { query_orchestrator: { mode: 'router', endpoint: '/api/chat' } },
+			mcpTools: [
+				{
+					functionName: 'mcp_demo_echo',
+					server: 'https://mcp.test/mcp',
+					tool: 'echo',
+					inputSchema: { type: 'object' }
+				}
+			],
+			callMcp
+		});
+
+		await runtime.run(input);
+
+		// One dispatched call; the second is refused, reported, and never retried.
+		expect(callMcp).toHaveBeenCalledTimes(1);
+		expect(turnBodies[1]).toContain('max_remote_calls reached');
+	});
 });
 
 describe('peer boundary', () => {

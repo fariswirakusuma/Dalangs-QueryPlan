@@ -118,8 +118,12 @@ func TestComputePlanPayloadCapAllowsLargeCatalog(t *testing.T) {
 		"id": "big-plan", "method": MethodComputePlan,
 		"params": map[string]any{
 			"catalog": shopCatalog(),
-			"query":   map[string]any{"table": "orders", "filterColumn": "customer_id", "selectivity": 0.001},
-			"pad":     strings.Repeat("a", 600*1024),
+			// The padding rides inside the plan spec: params are decoded with
+			// DisallowUnknownFields, so an unknown top-level key is rejected.
+			"query": map[string]any{
+				"table": "orders", "filterColumn": "customer_id", "selectivity": 0.001,
+				"pad": strings.Repeat("a", 600*1024),
+			},
 		},
 	})
 	if resp.Error != "" {
@@ -460,6 +464,113 @@ func TestClassifyScriptReturnsSummary(t *testing.T) {
 	}
 	if len(out.Statements) != 4 || out.Statements[3].Kind != "ddl" || out.Statements[3].Effect != "destructive" {
 		t.Fatalf("unexpected statements: %+v", out.Statements)
+	}
+}
+
+func TestClassifyScriptPerStatementFields(t *testing.T) {
+	cases := []struct {
+		name string
+		sql  string
+		want string
+		risk string
+	}{
+		{"insert on conflict", "INSERT INTO t (id) VALUES (1) ON CONFLICT (id) DO UPDATE SET id = 1", "write", ""},
+		{"drop table", "DROP TABLE x", "destructive", "destructive: full table lock"},
+		{"delete without where", "DELETE FROM t", "destructive", "destructive: full table lock"},
+		{"select", "SELECT 1", "read", ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			resp := call(t, map[string]any{
+				"id":     "classify-fields",
+				"method": MethodClassifyScript,
+				"params": map[string]any{"sql": tc.sql},
+			})
+			if resp.Error != "" {
+				t.Fatalf("unexpected error: %s", resp.Error)
+			}
+			b, _ := json.Marshal(resp.Result)
+			var out struct {
+				Statements []struct {
+					Index          int    `json:"statement_index"`
+					Kind           string `json:"kind"`
+					Effect         string `json:"effect_classification"`
+					Classification string `json:"classification"`
+					Risk           string `json:"risk"`
+				} `json:"statements"`
+			}
+			if err := json.Unmarshal(b, &out); err != nil {
+				t.Fatalf("result shape: %v", err)
+			}
+			if len(out.Statements) != 1 {
+				t.Fatalf("want one statement row, got %+v", out.Statements)
+			}
+			stmt := out.Statements[0]
+			if stmt.Index != 0 || stmt.Classification != tc.want || stmt.Effect != tc.want {
+				t.Fatalf("index=%d classification=%q effect=%q, want index 0 and %q",
+					stmt.Index, stmt.Classification, stmt.Effect, tc.want)
+			}
+			if !strings.Contains(stmt.Risk, tc.risk) {
+				t.Fatalf("risk %q, want it to contain %q", stmt.Risk, tc.risk)
+			}
+		})
+	}
+}
+
+// TestUnknownParamsAreRejectedPerMethod is the trust-boundary guard from audit
+// SA-2: an unknown key must fail closed instead of being silently dropped, and
+// a valid payload of the same method must still run.
+func TestUnknownParamsAreRejectedPerMethod(t *testing.T) {
+	valid := map[string]map[string]any{
+		MethodParseCatalog: {"format": "csv", "table": "t", "content": "a\n1\n2\n"},
+		MethodCompileSQL: {
+			"sql": "SELECT id FROM orders WHERE customer_id = 7",
+			"catalog": map[string]any{"tables": []any{map[string]any{
+				"name": "orders", "rows": 100,
+				"columns": []any{map[string]any{"name": "id", "distinct": 100},
+					map[string]any{"name": "customer_id", "distinct": 50}},
+			}}},
+		},
+		MethodComputePlan: {
+			"catalog": shopCatalog(),
+			"query":   map[string]any{"table": "orders", "filterColumn": "customer_id", "selectivity": 0.001},
+		},
+		MethodAnalyzeBatch: {
+			"databases": []any{map[string]any{
+				"name": "shop", "dialect": "postgres",
+				"schemas": []any{map[string]any{
+					"name": "public",
+					"tables": []any{map[string]any{
+						"name": "orders", "rows": 1_000_000,
+						"columns": []any{map[string]any{"name": "customer_id", "distinct": 250_000}},
+					}},
+				}},
+			}},
+			"statements": []any{map[string]any{"sql": "SELECT customer_id FROM shop.public.orders WHERE customer_id = 7"}},
+		},
+		MethodDetectDialect:  {"sql": "SELECT `id` FROM `orders`"},
+		MethodClassifyScript: {"sql": "SELECT 1; DROP TABLE t;"},
+	}
+	for method, params := range valid {
+		t.Run(method, func(t *testing.T) {
+			ok := call(t, map[string]any{"id": "valid", "method": method, "params": params})
+			if ok.Error != "" || ok.Result == nil {
+				t.Fatalf("valid payload rejected: %s", ok.Error)
+			}
+
+			bad := map[string]any{"unexpected_field": true}
+			for k, v := range params {
+				bad[k] = v
+			}
+			resp := call(t, map[string]any{"id": "bad", "method": method, "params": bad})
+			if !strings.Contains(resp.Error, "invalid params") ||
+				!strings.Contains(resp.Error, `unknown field "unexpected_field"`) {
+				t.Fatalf("unknown param not named: %q", resp.Error)
+			}
+			if resp.Result != nil {
+				t.Fatal("a rejected payload must not execute")
+			}
+		})
 	}
 }
 

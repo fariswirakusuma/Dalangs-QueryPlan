@@ -2,8 +2,8 @@
 
 `web/static/telemetry.json` is the metric vocabulary. The Wasm module emits the
 `wasm_worker` subset in its response `meta`; the runtime and UI emit the rest.
-The **WASM & BATCH TELEMETRY** panel renders the declared rows and flags any
-metric that was emitted without a declaration.
+The **WASM & BATCH TELEMETRY** tab renders the declared rows and flags any metric
+that was emitted without a declaration.
 
 ## Rules
 
@@ -45,7 +45,7 @@ deterministic path makes no LLM call, so `llm_ttft_ms` and
 1. Open the app and pick the **E-Commerce Scale** preset.
 2. Press **Compute Plan** (or Ctrl+Enter). This runs the local Wasm path with no
    inference request.
-3. Open the **WASM & BATCH TELEMETRY** panel (the *Telemetry & Audit* tab in the current build).
+3. Open the **WASM & BATCH TELEMETRY** tab.
 4. Read **Execution Latency Breakdown**: *Wasm Compute* is
    `wasm_exec_duration_ms`, *JS-Wasm Bridge* is `js_wasm_bridge_overhead_ms`.
    Their sum is the local execution figure.

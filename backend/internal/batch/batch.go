@@ -119,10 +119,16 @@ type StatementResult struct {
 }
 
 // ScriptStatement is one classification row of an imported script. It carries
-// only the kind and effect, never the SQL text.
+// only the kind and effect, never the SQL text. Classification mirrors
+// Effect so the browser confirm gate can read one field name without the
+// importer re-classifying SQL in TypeScript; Risk is set for destructive rows
+// only. The extra names are additive: existing readers keep effect_classification.
 type ScriptStatement struct {
-	Kind   string `json:"kind"`
-	Effect string `json:"effect_classification"`
+	Index          int    `json:"statement_index"`
+	Kind           string `json:"kind"`
+	Effect         string `json:"effect_classification"`
+	Classification string `json:"classification"`
+	Risk           string `json:"risk,omitempty"`
 }
 
 // ScriptSummary is what the catalog importer reads instead of re-detecting
@@ -445,18 +451,23 @@ func Analyze(req Request) (Response, Trace, error) {
 }
 
 // ClassifyScript classifies every statement of an imported script without
-// running it. Kind and effect come from the same classify/classifyEffect pair
-// the batch uses, so the importer and the engine cannot disagree; Ignored
-// counts statements the DDL-only importer will not mount.
+// running it. It is the single statement classifier: Kind and effect come from
+// the same classify/classifyEffect pair the batch uses, so the importer, the
+// confirm gate and the engine cannot disagree. Ignored counts statements the
+// DDL-only importer will not mount.
 func ClassifyScript(sql string) ScriptSummary {
 	summary := ScriptSummary{Statements: make([]ScriptStatement, 0)}
-	for _, stmt := range catalog.SplitStatements(sql) {
+	for i, stmt := range catalog.SplitStatements(sql) {
 		kind, err := classify(stmt)
-		entry := ScriptStatement{Kind: kind}
+		entry := ScriptStatement{Index: i, Kind: kind}
 		if err != nil {
 			entry.Kind = "unsupported"
 		} else {
 			entry.Effect = classifyEffect(kind, stmt)
+			entry.Classification = entry.Effect
+			if entry.Effect == "destructive" {
+				entry.Risk = destructiveRisk(destructiveOp(stmt))
+			}
 			switch entry.Effect {
 			case "read":
 				summary.Read++

@@ -25,6 +25,7 @@
 			text?: string;
 			isError?: boolean;
 			detail?: string;
+			requestId?: number;
 		} | null;
 		busy?: boolean;
 		canApply?: boolean;
@@ -236,7 +237,7 @@
 			{#if result}
 				<div class="result">
 					<p class="label">
-						Last result: {result.tool} · {result.outcome}{result.isError ? ' · tool error' : ''}
+						Last result: {result.tool} · {result.outcome}{result.isError ? ' · tool error' : ''}{result.requestId !== undefined ? ` · JSON-RPC ${result.requestId}` : ''}
 					</p>
 					{#if result.text}<pre>{result.text}</pre>{/if}
 					{#if result.detail}<p class="status error">{result.detail}</p>{/if}

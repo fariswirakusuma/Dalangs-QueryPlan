@@ -37,7 +37,7 @@
 	const tabs: { id: Tab; label: string }[] = [
 		{ id: 'overview', label: 'Overview' },
 		{ id: 'optimization', label: 'Query & Batch Workbench' },
-		{ id: 'telemetry', label: 'Telemetry & Audit' }
+		{ id: 'telemetry', label: 'WASM & BATCH TELEMETRY' }
 	];
 
 	function launchPreset(name: string) {
@@ -164,9 +164,9 @@
 				mcpBusy = false;
 			}
 		}}
-		onApply={() => {
+		onApply={async () => {
 			mcpOpen = false;
-			session.requestMcpApply();
+			await session.requestMcpApply();
 		}}
 		onClose={() => (mcpOpen = false)}
 	/>

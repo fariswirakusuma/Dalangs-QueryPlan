@@ -104,7 +104,9 @@
       "/presets/pg_antipattern_rewrites.json",
       "/schemas/local-site-action.schema.json",
       "/schemas/batch-request.schema.json",
-      "/schemas/plan-summary.schema.json"
+      "/schemas/plan-summary.schema.json",
+      "/peers/dba-policy/agent-manifest.json",
+      "/peers/dba-policy/network.json"
     ]
   },
   "mcp": {

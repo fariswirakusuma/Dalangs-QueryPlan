@@ -90,7 +90,7 @@ test('computes the plan in the worker and projects a missing index', async ({ pa
 	await expect(page.getByRole('heading', { name: 'Architectural Rationale & Trade-Offs', exact: true })).toHaveCount(0);
 
 	// The panel is contract-driven: a wasm_worker metric with a real value.
-	await openTab(page, 'Telemetry & Audit');
+	await openTab(page, 'WASM & BATCH TELEMETRY');
 	const execRow = panel(page, 'Wasm & Batch telemetry').getByRole('row', { name: /wasm_exec_duration_ms/ });
 	await expect(execRow).toBeVisible();
 	await expect(execRow).not.toContainText('—');
@@ -324,7 +324,7 @@ test('refuses the cross-site peer call when consent is denied', async ({ page })
 	await expect(dialog).toHaveCount(0);
 	await expect(panel(page, 'Query')).toContainText('peer · refused');
 
-	await openTab(page, 'Telemetry & Audit');
+	await openTab(page, 'WASM & BATCH TELEMETRY');
 	const consentRow = panel(page, 'Wasm & Batch telemetry').getByRole('row', { name: /consent_decision/ });
 	await expect(consentRow).toContainText('denied');
 });
