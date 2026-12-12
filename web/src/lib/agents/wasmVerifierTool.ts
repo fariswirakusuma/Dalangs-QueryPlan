@@ -225,20 +225,30 @@ export function composeSummary(
 	// the same cost-reduction sentence.
 	const recommendations: string[] = [];
 	const rewriteFix = REWRITE_RECOMMENDATIONS[kind];
-	// A rewrite verdict is fixed in the SQL; an index candidate can coexist with
-	// it, so emit the rewrite first and the index lines after it.
-	if (rewriteFix) recommendations.push(`${kind}: ${rewriteFix}`);
+	const rewriteOptions = plan.rewrite_options ?? [];
+	// The engine's SAFE / ADVANCED drafts are the actionable pair. Their SQL is
+	// rendered in the local plan panel; these lines stay short for the summary.
+	if (rewriteOptions.length > 0) {
+		for (const option of rewriteOptions) {
+			recommendations.push(
+				`${option.kind}: ${option.title}${option.note ? ` — ${option.note}` : ''}`
+			);
+		}
+	} else if (rewriteFix) {
+		recommendations.push(`${kind}: ${rewriteFix}`);
+	}
+	const hasRewriteAdvice = rewriteOptions.length > 0 || Boolean(rewriteFix);
 	if (accepted.length > 0) {
 		accepted.forEach((c, index) => {
-			const label = !rewriteFix && index === 0 ? `${kind}: ` : '';
+			const label = !hasRewriteAdvice && index === 0 ? `${kind}: ` : '';
 			recommendations.push(
 				`${label}add ${nameOf(c)} (${Number(c.costReductionPct).toFixed(1)}% cheaper, ${fmtKb(Number(c.estimatedSizeKb))}, +${Number(c.writeOverheadPct).toFixed(1)}% writes)`
 			);
 		});
 	} else if (evaluated.length === 0 && (projected.recommended_indexes?.length ?? 0) > 0) {
 		const names = projected.recommended_indexes!.map((idx) => String(idx.name ?? 'index'));
-		recommendations.push(`${rewriteFix ? '' : `${kind}: `}apply ${names.join(', ')}.`);
-	} else if (kind === 'missing_index') {
+		recommendations.push(`${hasRewriteAdvice ? '' : `${kind}: `}apply ${names.join(', ')}.`);
+	} else if (kind === 'missing_index' && !hasRewriteAdvice) {
 		recommendations.push(
 			'add a supporting index on the filtered/joined column, or on DuckDB add a sorted/zone-map key and project only the needed columns.'
 		);
@@ -257,7 +267,7 @@ export function composeSummary(
 		recommendations.push(
 			`${kind}: no index recommended; best candidate ${nameOf(best)} buys ${Number(best.costReductionPct).toFixed(1)}% for +${Number(best.writeOverheadPct).toFixed(1)}% writes.`
 		);
-	} else if (!rewriteFix) {
+	} else if (!hasRewriteAdvice) {
 		recommendations.push('no index recommended; the current path is retained.');
 	}
 

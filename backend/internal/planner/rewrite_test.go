@@ -17,6 +17,7 @@ func rewriteCatalog() catalog.Catalog {
 			{Name: "id", Distinct: 100_000, Indexed: true, Type: "integer"},
 			{Name: "customer_id", Distinct: 25_000, Type: "integer"},
 			{Name: "status", Distinct: 5, Type: "text"},
+			{Name: "order_date", Distinct: 400, Type: "date"},
 		}, Indexes: []catalog.Index{{Name: "pk_orders", Columns: []string{"id"}, Unique: true}},
 			ForeignKeys: []catalog.ForeignKey{{Columns: []string{"customer_id"}, RefTable: "customers", RefColumns: []string{"id"}}}},
 		{Name: "customers", Rows: 50_000, PageSize: 8192, Columns: []catalog.Column{

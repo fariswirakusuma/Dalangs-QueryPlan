@@ -51,6 +51,8 @@ type Result struct {
 	// RewriteSQL is the deterministic antipattern rewrite shown next to the
 	// plan. Empty when the shape cannot be rendered safely.
 	RewriteSQL string
+	// RewriteOptions are the SAFE / ADVANCED advisory drafts the UI renders.
+	RewriteOptions []cost.RewriteOption
 }
 
 var (
@@ -112,16 +114,18 @@ func Analyze(sql string, cat catalog.Catalog, opts Options) (Result, error) {
 		}
 	}
 	features := e.featureList()
+	rewriteSQL := renderRewrite(sql, stmt, features, e.prunableRefs)
 	return Result{
-		Root:        root.node,
-		Total:       root.node.Cost,
-		Rows:        root.rows,
-		Spec:        root.spec,
-		Projectable: root.projectable,
-		Tables:      tables,
-		Features:    features,
-		Dialect:     dialect,
-		RewriteSQL:  renderRewrite(sql, stmt, features, e.prunableRefs),
+		Root:           root.node,
+		Total:          root.node.Cost,
+		Rows:           root.rows,
+		Spec:           root.spec,
+		Projectable:    root.projectable,
+		Tables:         tables,
+		Features:       features,
+		Dialect:        dialect,
+		RewriteSQL:     rewriteSQL,
+		RewriteOptions: renderRewriteOptions(sql, stmt, features, e.prunableRefs, e.cat, dialect.Name, root.spec),
 		ParseMS:     parseMS,
 		PlanMS:      planMS,
 	}, nil

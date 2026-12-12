@@ -29,6 +29,11 @@ func TestComputePlanProjectsCorrelatedSubqueryRewrite(t *testing.T) {
 		DeltaPercent   float64 `json:"deltaPercent"`
 		BottleneckKind string  `json:"bottleneck_kind"`
 		RewriteSQL     string  `json:"rewrite_sql"`
+		RewriteOptions []struct {
+			Kind  string `json:"kind"`
+			Title string `json:"title"`
+			SQL   string `json:"sql"`
+		} `json:"rewrite_options"`
 	}
 	if err := json.Unmarshal(b, &out); err != nil {
 		t.Fatalf("result shape: %v", err)
@@ -42,6 +47,9 @@ func TestComputePlanProjectsCorrelatedSubqueryRewrite(t *testing.T) {
 	}
 	if !strings.Contains(out.RewriteSQL, "LEFT JOIN") || !strings.Contains(out.RewriteSQL, "GROUP BY") {
 		t.Fatalf("deterministic rewrite missing:\n%s", out.RewriteSQL)
+	}
+	if len(out.RewriteOptions) != 2 || out.RewriteOptions[0].Kind != "safe" || out.RewriteOptions[1].Kind != "advanced" {
+		t.Fatalf("safe/advanced options missing: %+v", out.RewriteOptions)
 	}
 	t.Logf("before=%.2f after=%.2f delta=%.2f%%", out.Before.Total, out.After.Total, out.DeltaPercent)
 }
@@ -61,11 +69,18 @@ func TestComputePlanClassifiesUnguardedUpsert(t *testing.T) {
 	b, _ := json.Marshal(resp.Result)
 	var out struct {
 		BottleneckKind string `json:"bottleneck_kind"`
+		RewriteOptions []struct {
+			Kind string `json:"kind"`
+			SQL  string `json:"sql"`
+		} `json:"rewrite_options"`
 	}
 	if err := json.Unmarshal(b, &out); err != nil {
 		t.Fatalf("result shape: %v", err)
 	}
 	if out.BottleneckKind != "UNGUARDED_UPSERT" {
 		t.Fatalf("bottleneck = %q, want UNGUARDED_UPSERT", out.BottleneckKind)
+	}
+	if len(out.RewriteOptions) != 2 || !strings.Contains(out.RewriteOptions[0].SQL, "IS DISTINCT FROM EXCLUDED") {
+		t.Fatalf("upsert rewrite options missing: %+v", out.RewriteOptions)
 	}
 }

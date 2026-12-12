@@ -245,6 +245,7 @@ func dispatch(req Request, timing *dispatchTiming) (json.RawMessage, error) {
 		}
 		spec := cost.PlanSpec{}
 		var features []string
+		var rewriteOptions []cost.RewriteOption
 		dialectInfo := planner.DetectDialect("", "", p.Dialect)
 		var result *cost.Result
 		trimmedQuery := bytes.TrimSpace(p.Query)
@@ -296,6 +297,7 @@ func dispatch(req Request, timing *dispatchTiming) (json.RawMessage, error) {
 			}
 			usePlanner := func() {
 				features = analysis.Features
+				rewriteOptions = analysis.RewriteOptions
 				dialectInfo = analysis.Dialect
 				timing.costSolveMS = analysis.PlanMS
 				root := analysis.Root
@@ -306,11 +308,12 @@ func dispatch(req Request, timing *dispatchTiming) (json.RawMessage, error) {
 					afterTotal = rewrite.Total
 				}
 				result = &cost.Result{
-					Before:     cost.Plan{Root: root, Total: analysis.Total},
-					After:      cost.Plan{Root: after, Total: afterTotal},
-					Spec:       analysis.Spec,
-					PlanTree:   &cost.PlanTreeResult{Baseline: root, Projected: after},
-					RewriteSQL: analysis.RewriteSQL,
+					Before:         cost.Plan{Root: root, Total: analysis.Total},
+					After:          cost.Plan{Root: after, Total: afterTotal},
+					Spec:           analysis.Spec,
+					PlanTree:       &cost.PlanTreeResult{Baseline: root, Projected: after},
+					RewriteSQL:     analysis.RewriteSQL,
+					RewriteOptions: analysis.RewriteOptions,
 				}
 				// A rewrite-able query can still have a cheaper index. Keep the
 				// rewrite as the projected plan but publish the candidates so the
@@ -354,6 +357,7 @@ func dispatch(req Request, timing *dispatchTiming) (json.RawMessage, error) {
 				spec = lowered
 				if aerr == nil {
 					features = analysis.Features
+					rewriteOptions = analysis.RewriteOptions
 					dialectInfo = analysis.Dialect
 				}
 			}
@@ -369,6 +373,9 @@ func dispatch(req Request, timing *dispatchTiming) (json.RawMessage, error) {
 				return nil, err
 			}
 			result = &projected
+		}
+		if len(result.RewriteOptions) == 0 {
+			result.RewriteOptions = rewriteOptions
 		}
 		result.DetectedDialect = dialectInfo.Name
 		result.DialectConfidence = dialectInfo.Confidence
