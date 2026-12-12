@@ -285,6 +285,43 @@ func TestProjectableSpecReproducesTheOrderedPlan(t *testing.T) {
 	}
 }
 
+func TestProjectSpecCarriesPredicatesGroupByAndProjection(t *testing.T) {
+	cat := catalog.Catalog{Tables: []catalog.Table{{
+		Name: "users", Rows: 10_000, PageSize: 8192,
+		Columns: []catalog.Column{
+			{Name: "id", Distinct: 10_000},
+			{Name: "email", Distinct: 9_000},
+			{Name: "status", Distinct: 5},
+		},
+	}}}
+	res, err := Analyze(`SELECT status, COUNT(*) FROM users
+		WHERE LOWER(email) = 'a@b' AND status = 'ok'
+		GROUP BY status ORDER BY status`, cat, DefaultOptions())
+	if err != nil {
+		t.Fatalf("analyze: %v", err)
+	}
+	if len(res.Spec.Predicates) != 2 {
+		t.Fatalf("predicates not carried into the replay spec: %+v", res.Spec.Predicates)
+	}
+	for _, pred := range res.Spec.Predicates {
+		if pred.Table != "users" {
+			t.Fatalf("predicate table not remapped to the catalog name: %+v", pred)
+		}
+	}
+	if len(res.Spec.GroupBy) != 1 || !strings.EqualFold(res.Spec.GroupBy[0].Column, "status") {
+		t.Fatalf("GROUP BY not carried into the replay spec: %+v", res.Spec.GroupBy)
+	}
+	var projected []string
+	for _, p := range res.Spec.Projection {
+		if p.Table == "users" {
+			projected = p.Columns
+		}
+	}
+	if len(projected) < 2 {
+		t.Fatalf("projection not carried into the replay spec: %+v", res.Spec.Projection)
+	}
+}
+
 func TestAnalyzeAcceptsThirtyTwoRelations(t *testing.T) {
 	tables := make([]catalog.Table, 0, 32)
 	for i := 0; i < 32; i++ {
@@ -624,5 +661,174 @@ func TestAnalyzeOrderByLimitOffsetFeatures(t *testing.T) {
 	}
 	if res.Total <= 0 {
 		t.Fatalf("plan has no cost: %+v", res)
+	}
+}
+
+func subqueryCatalog() catalog.Catalog {
+	return catalog.Catalog{Tables: []catalog.Table{
+		{Name: "orders", Rows: 100_000, PageSize: 8192, Columns: []catalog.Column{
+			{Name: "id", Distinct: 100_000, Indexed: true, Type: "integer"},
+			{Name: "customer_id", Distinct: 25_000, Type: "integer"},
+		}},
+		{Name: "items", Rows: 50_000, PageSize: 8192, Columns: []catalog.Column{
+			{Name: "order_id", Distinct: 40_000, Type: "integer"},
+			{Name: "qty", Distinct: 100, Type: "integer"},
+		}},
+	}}
+}
+
+func TestAnalyzeSemiAndAntiJoinLabels(t *testing.T) {
+	cases := []struct {
+		name    string
+		sql     string
+		op      string
+		feature string
+	}{
+		{"in", `SELECT o.id FROM orders o WHERE o.id IN (SELECT i.order_id FROM items i)`, "HashSemiJoin", "semi_join"},
+		{"exists", `SELECT o.id FROM orders o WHERE EXISTS (SELECT 1 FROM items i WHERE i.order_id = o.id)`, "HashSemiJoin", "semi_join"},
+		{"not in", `SELECT o.id FROM orders o WHERE o.id NOT IN (SELECT i.order_id FROM items i)`, "HashAntiJoin", "anti_join"},
+		{"not exists", `SELECT o.id FROM orders o WHERE NOT EXISTS (SELECT 1 FROM items i WHERE i.order_id = o.id)`, "HashAntiJoin", "anti_join"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			res, err := Analyze(tc.sql, subqueryCatalog(), DefaultOptions())
+			if err != nil {
+				t.Fatalf("analyze: %v", err)
+			}
+			if res.Root.Op != tc.op {
+				t.Fatalf("root op = %q, want %q (%+v)", res.Root.Op, tc.op, res.Root)
+			}
+			if !hasFeature(res.Features, tc.feature) {
+				t.Fatalf("%q feature missing: %v", tc.feature, res.Features)
+			}
+			if res.Rows <= 0 || res.Rows >= 100_000 {
+				t.Fatalf("semi/anti row estimate did not shrink: %v", res.Rows)
+			}
+		})
+	}
+}
+
+func TestAnalyzePushedPredicatesAndSargability(t *testing.T) {
+	cat := catalog.Catalog{Tables: []catalog.Table{{
+		Name: "orders", Rows: 100_000, PageSize: 8192,
+		Columns: []catalog.Column{
+			{Name: "id", Distinct: 100_000, Indexed: true, Type: "integer"},
+			{Name: "status", Distinct: 5, Type: "text"},
+			{Name: "created_at", Distinct: 365, Type: "date"},
+		},
+	}}}
+	res, err := Analyze(`SELECT id FROM orders WHERE status = 'paid' AND created_at > '2026-01-01'`, cat, DefaultOptions())
+	if err != nil {
+		t.Fatalf("analyze: %v", err)
+	}
+	for _, feature := range []string{
+		"predicate_pushdown:orders", "sargability:SARGABLE_EQ", "sargability:SARGABLE_RANGE",
+	} {
+		if !hasFeature(res.Features, feature) {
+			t.Fatalf("%q missing: %v", feature, res.Features)
+		}
+	}
+
+	res, err = Analyze(`SELECT id FROM orders WHERE LOWER(status) = 'paid'`, cat, DefaultOptions())
+	if err != nil {
+		t.Fatalf("analyze non-sargable: %v", err)
+	}
+	for _, feature := range []string{"predicate_pushdown:orders", "sargability:NON_SARGABLE_FUNC"} {
+		if !hasFeature(res.Features, feature) {
+			t.Fatalf("%q missing: %v", feature, res.Features)
+		}
+	}
+}
+
+func TestAnalyzeProjectionPruningBytes(t *testing.T) {
+	cat := catalog.Catalog{Tables: []catalog.Table{{
+		Name: "wide", Rows: 100_000, PageSize: 8192,
+		Columns: []catalog.Column{
+			{Name: "a", Distinct: 10},
+			{Name: "b", Distinct: 10},
+			{Name: "c", Distinct: 10},
+			{Name: "d", Distinct: 10},
+			{Name: "e", Distinct: 10},
+			{Name: "f", Distinct: 10},
+		},
+	}}}
+	res, err := Analyze(`SELECT a, b, c FROM wide`, cat, DefaultOptions())
+	if err != nil {
+		t.Fatalf("analyze: %v", err)
+	}
+	scan := findScan(res.Root)
+	if scan == nil {
+		t.Fatalf("no scan node in %+v", res.Root)
+	}
+	if scan.RowBytes <= 0 || scan.ProjectedBytes <= 0 || scan.ProjectedBytes >= scan.RowBytes {
+		t.Fatalf("projection bytes = %d of %d, want strictly narrower", scan.ProjectedBytes, scan.RowBytes)
+	}
+	if !hasFeature(res.Features, "projection_pruned:wide") {
+		t.Fatalf("projection_pruned feature missing: %v", res.Features)
+	}
+}
+
+func findScan(node cost.Node) *cost.Node {
+	switch node.Op {
+	case "SeqScan", "IndexScan", "IndexOnlyScan":
+		return &node
+	}
+	for i := range node.Children {
+		if found := findScan(node.Children[i]); found != nil {
+			return found
+		}
+	}
+	return nil
+}
+
+func joinEliminationCatalog() catalog.Catalog {
+	return catalog.Catalog{Tables: []catalog.Table{
+		{Name: "orders", Rows: 100_000, PageSize: 8192, Columns: []catalog.Column{
+			{Name: "id", Distinct: 100_000, Indexed: true, Type: "integer"},
+			{Name: "customer_id", Distinct: 25_000, Type: "integer"},
+		}},
+		{Name: "customers", Rows: 50_000, PageSize: 8192, Columns: []catalog.Column{
+			{Name: "id", Distinct: 50_000, Indexed: true, Type: "integer"},
+			{Name: "country", Distinct: 40, Type: "text"},
+		}, Indexes: []catalog.Index{{Name: "pk_customers", Columns: []string{"id"}, Unique: true}}},
+	}}
+}
+
+func TestAnalyzeEliminatesUnreferencedLeftJoin(t *testing.T) {
+	res, err := Analyze(`SELECT o.id FROM orders o
+		LEFT JOIN customers c ON c.id = o.customer_id`, joinEliminationCatalog(), DefaultOptions())
+	if err != nil {
+		t.Fatalf("analyze: %v", err)
+	}
+	if !hasFeature(res.Features, "join_eliminated:c") {
+		t.Fatalf("join_eliminated feature missing: %v", res.Features)
+	}
+	if len(res.Tables) != 1 || res.Tables[0] != "orders" {
+		t.Fatalf("eliminated relation still in the plan: %v", res.Tables)
+	}
+}
+
+func TestAnalyzeKeepsUnreferencedInnerJoin(t *testing.T) {
+	res, err := Analyze(`SELECT o.id FROM orders o
+		JOIN customers c ON c.id = o.customer_id`, joinEliminationCatalog(), DefaultOptions())
+	if err != nil {
+		t.Fatalf("analyze: %v", err)
+	}
+	if featureHasPrefix(res.Features, "join_eliminated:") {
+		t.Fatalf("INNER join must not be eliminated: %v", res.Features)
+	}
+	if len(res.Tables) != 2 {
+		t.Fatalf("INNER join relation missing: %v", res.Tables)
+	}
+}
+
+func TestAnalyzeKeepsStarLeftJoin(t *testing.T) {
+	res, err := Analyze(`SELECT * FROM orders o
+		LEFT JOIN customers c ON c.id = o.customer_id`, joinEliminationCatalog(), DefaultOptions())
+	if err != nil {
+		t.Fatalf("analyze: %v", err)
+	}
+	if featureHasPrefix(res.Features, "join_eliminated:") || len(res.Tables) != 2 {
+		t.Fatalf("SELECT * projects the joined relation: %v %v", res.Features, res.Tables)
 	}
 }

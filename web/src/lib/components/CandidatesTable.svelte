@@ -61,7 +61,10 @@
 			<tbody>
 				{#each candidates as c}
 					<tr>
-						<td class="ddl-cell" data-label="DDL"><code>{c.ddl}</code></td>
+						<td class="ddl-cell" data-label="DDL">
+							{#if c.kind}<span class="kind">{c.kind}</span>{/if}<code>{c.ddl}</code>
+							{#if c.note}<span class="note">{c.note}</span>{/if}
+						</td>
 						<td class="num font-mono tabular-nums" data-label="Cost reduction">{c.costReductionPct.toFixed(1)}%</td>
 						<td class="num font-mono tabular-nums" data-label="Index size">{fmtSize(c.estimatedSizeKb)}</td>
 						<td class="num font-mono tabular-nums" data-label="Write penalty">+{c.writeOverheadPct.toFixed(1)}%</td>
@@ -136,6 +139,27 @@
 	}
 	.ddl-cell {
 		max-width: 320px;
+	}
+	.kind {
+		display: inline-block;
+		margin-right: 0.35rem;
+		border: 1px solid var(--border-crisp);
+		border-radius: 4px;
+		background: var(--bg-subtle);
+		padding: 0 0.25rem;
+		color: var(--text-muted);
+		font-size: 9.5px;
+		font-weight: 700;
+		letter-spacing: 0.04em;
+		text-transform: uppercase;
+		vertical-align: 1px;
+	}
+	.note {
+		display: block;
+		margin-top: 0.2rem;
+		color: var(--text-muted);
+		font-size: 11px;
+		line-height: 1.4;
 	}
 	.apply-btn {
 		border: 1px solid #0d9488;

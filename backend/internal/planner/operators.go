@@ -52,19 +52,21 @@ func combineSet(left, right *block, op sqlparse.SetOp) *block {
 	}
 }
 
-func sortCost(rows float64) float64 {
-	if rows < 2 {
-		rows = 2
-	}
-	return rows * math.Log2(rows) * cost.CPUPerRow
-}
+func sortCost(rows float64) float64 { return cost.SortCost(rows) }
 
-func aggregateNode(child cost.Node, groups float64, hash bool) cost.Node {
+// aggregateNode prices GROUP BY. when preordered, the input already arrives in
+// group-key order, so a sort aggregate skips the sort entirely.
+func aggregateNode(child cost.Node, groups float64, hash, preordered bool, keys []string) cost.Node {
 	op := "HashAggregate"
 	total := child.Cost + child.Rows*cost.CPUPerRow + groups*cost.CPUPerRow
-	if !hash {
+	var order []string
+	if preordered {
+		op = "SortAggregate"
+		order = append([]string{}, keys...)
+	} else if !hash {
 		op = "SortAggregate"
 		total = child.Cost + sortCost(child.Rows) + child.Rows*cost.CPUPerRow
+		order = append([]string{}, keys...)
 	}
 	return cost.Node{
 		Op:            op,
@@ -74,6 +76,21 @@ func aggregateNode(child cost.Node, groups float64, hash bool) cost.Node {
 		Pages:         child.Pages,
 		Cost:          total,
 		Children:      []cost.Node{child},
+		Order:         order,
+	}
+}
+
+// sortNode wraps a child that does not already produce the required order.
+func sortNode(child cost.Node, keys []string) cost.Node {
+	return cost.Node{
+		Op:            "Sort",
+		Relation:      child.Relation,
+		Rows:          child.Rows,
+		EstimatedRows: child.Rows,
+		Pages:         child.Pages,
+		Cost:          child.Cost + sortCost(child.Rows),
+		Children:      []cost.Node{child},
+		Order:         append([]string{}, keys...),
 	}
 }
 
@@ -87,6 +104,7 @@ func filterNode(child cost.Node, op string, sel float64) cost.Node {
 		Pages:         child.Pages,
 		Cost:          child.Cost + child.Rows*cost.CPUPerRow,
 		Children:      []cost.Node{child},
+		Order:         child.Order, // filtering does not reorder
 	}
 }
 

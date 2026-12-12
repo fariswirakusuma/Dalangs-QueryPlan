@@ -299,7 +299,7 @@ rejected before it allocates inside the tab.
 | Tables per schema | 8,192 | `E_LIMIT_TABLES`; the request-size cap still bounds memory |
 | Relations per query block | 32 | `E_LIMIT_JOINS` |
 | Summaries returned | 5 | Truncated to the five most expensive |
-| Bytes per summary | 2,500 | Field trimming (note, DDL, tables, plan) |
+| Bytes per summary | 800 | Field trimming (note, DDL, tables, plan) |
 | Total summary payload | 12,288 bytes (12 KiB) | DDL/note dropped, then the item is skipped |
 | `analyzeBatch` envelope | 8 MiB | `payload exceeds 8 MiB` |
 | Other envelopes | 512 KiB | `payload exceeds 512 KiB` |
@@ -338,7 +338,7 @@ Pruning is deterministic:
 1. Sort summaries by descending `cost` and keep at most five.
 2. For each item, drop the note, then the DDL lines from the end, then tables
    beyond the first two, then halve the plan text until the item is at most
-   2,500 bytes.
+   800 bytes.
 3. If the running total would exceed 12 KiB, drop the note and DDL; if it still
    would, skip that item.
 
@@ -401,23 +401,30 @@ boundary. `analyzeBatch` uses the multi-block planner. `compileSql` /
   left-deep greedy + beam search with width 16 for `13..32`; deterministic
   tie-break. A 12-relation plan is covered by a timing test.
 - Operators: `HashAggregate`/`SortAggregate`, `Having`, `WindowAgg`,
-  `HashDistinct`/`SortDistinct`, set-operation nodes, `SemiJoin`, `Subquery`,
-  and `CTEScan`.
+  `HashDistinct`/`SortDistinct`, set-operation nodes, `HashSemiJoin`/
+  `HashAntiJoin`, `Subquery`, `Sort`, and `CTEScan`.
 - Detection surfaced on the summary note: hash vs sort aggregate, window,
   distinct, non-sargable predicates (`LOWER(col) = ?`, `col + 1 = ?`), implicit
   cast when a column `type` is declared, and partition pruning when a table
   declares `partitions`.
-- Access paths: `SeqScan` versus `IndexScan` (leading column only); `HashJoin`
-  versus tuple `NestedLoop`, with the fixed hash build penalty.
+- Access paths: `SeqScan`, `IndexScan`, `IndexOnlyScan`, and
+  `BitmapIndexScan`; `HashJoin`, `MergeJoin`, `IndexNestedLoopJoin`,
+  `NestedLoop`, `HashSemiJoin`, and `HashAntiJoin`. `MergeJoin` uses an
+  interesting order already produced by an index scan; a satisfied `ORDER BY`
+  or `GROUP BY` is reported as `sort_eliminated` and skips the `Sort` node.
+  FULL joins are costed as inner/cross with null extension unmodeled.
 
-Index *candidates* include single-column, composite, and covering shapes, with a
-deterministic size estimate and write-overhead heuristic. The cost model values a
-candidate only through its leading column, so a composite index is proposed and
-scored but not fully costed. What-if projection (`cost_after`,
-`recommended_ddl`) runs only for a single-block, all-base-table query without
-CTEs, subqueries, set operations, aggregation, window, distinct, or partition
-pruning. Other blocks report `cost_after == cost_before` instead of an
-unverified projection.
+Index *candidates* include single-column, composite, covering, partial, and
+expression shapes. Composite keys follow equality (highest cardinality first) →
+one range → ORDER/GROUP keys, with `INCLUDE` columns where the dialect supports
+them. The cost model values the leading key/range and uses covering/INCLUDE to
+price `IndexOnlyScan`; partial/expression candidates are scored with the
+leading-column formula (an approximation). Redundant/subsumed existing indexes
+emit a `REDUNDANT_INDEX` warning with `DROP INDEX`. What-if projection
+(`cost_after`, `recommended_ddl`) runs only for a single-block, all-base-table
+query without CTEs, subqueries, set operations, aggregation, window, distinct,
+partition pruning, bushy plan, or external sort; other blocks report
+`cost_after == cost_before` instead of an unverified projection.
 
 ### Special forms and estimates
 

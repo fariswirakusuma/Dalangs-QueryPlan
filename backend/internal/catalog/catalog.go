@@ -29,6 +29,12 @@ type Index struct {
 	// (a composite SQLite index, for example) so no table lookup remains.
 	Covering bool `json:"covering,omitempty"`
 	Unique   bool `json:"unique"`
+	// Where makes the index partial: only rows matching this predicate are
+	// stored. It is rendered verbatim after the key list.
+	Where string `json:"where,omitempty"`
+	// Expression marks Columns entries as expressions, not column names; DDL
+	// renders each one parenthesized and EnsureIndex must not flag a column.
+	Expression bool `json:"expression,omitempty"`
 }
 
 type Table struct {
@@ -93,7 +99,7 @@ func (t Table) EnsureIndex(idx Index) Table {
 	}
 	out := t
 	out.Indexes = append(append([]Index{}, t.Indexes...), idx)
-	if len(idx.Columns) > 0 {
+	if len(idx.Columns) > 0 && !idx.Expression {
 		cols := append([]Column{}, t.Columns...)
 		for i := range cols {
 			if cols[i].Name == idx.Columns[0] {

@@ -25,7 +25,8 @@ func ComputeProfile(cat catalog.Catalog, spec PlanSpec, dialect string) (Plan, e
 	if !ok {
 		return Plan{}, fmt.Errorf("%w: %s", ErrUnknownTable, spec.Table)
 	}
-	root := BestScanProfile(tbl, spec.FilterColumn, selectivity(spec.Selectivity), dialect)
+	p := ProfileFor(dialect)
+	root := bestScanForSpec(tbl, spec, p, projectedWidth(spec, spec.Table))
 
 	for _, join := range spec.Joins {
 		jt, ok := cat.Table(join.Table)
@@ -33,11 +34,18 @@ func ComputeProfile(cat catalog.Catalog, spec PlanSpec, dialect string) (Plan, e
 			return Plan{}, fmt.Errorf("%w: %s", ErrUnknownTable, join.Table)
 		}
 		joinSel := selectivity(join.Selectivity)
-		root = Join(root, BestScanProfile(jt, join.Column, joinSel, dialect), joinSel)
+		choice := JoinChoice{
+			Left: root, Right: BestScanProfileWidth(jt, join.Column, joinSel, dialect, projectedWidth(spec, join.Table)),
+			JoinSelectivity: joinSel, Dialect: dialect,
+		}
+		if join.Kind == "" && join.Column != "" {
+			// CROSS/FULL keep the generic cost: a full outer join cannot run
+			// as an index loop or a one-sided merge.
+			choice.Key = join.Column
+			choice.InnerIndexes = jt.Indexes
+			choice.InnerPages = jt.Pages()
+		}
+		root = JoinNode(choice)
 	}
 	return Plan{Root: root, Total: root.Cost}, nil
 }
-
-// SuggestIndexes proposes single-column indexes on the filter column and on each
-// join key. Composite indexes are deliberately out of scope: they would add
-// planning complexity without improving the demo.

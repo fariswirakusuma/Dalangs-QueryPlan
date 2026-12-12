@@ -68,6 +68,8 @@ export interface PlanNode {
 	table?: string;
 	indexName?: string;
 	estimatedRows?: number;
+	/** Leading order the node already produces (index columns, merge key). */
+	order?: string[];
 }
 
 export interface PlanTree {
@@ -84,11 +86,22 @@ export interface PlanSpec {
 
 export interface PlanCandidate {
 	ddl: string;
+	/** Synthesis shape: single, composite, covering, partial, expression. */
+	kind?: string;
+	note?: string;
 	projectedCost: number;
 	costReductionPct: number;
 	estimatedSizeKb: number;
 	writeOverheadPct: number;
 	index: CatalogIndex;
+}
+
+/** One deterministic catalog observation the engine attaches to a result. */
+export interface PlanWarning {
+	kind: string;
+	table?: string;
+	message: string;
+	ddl?: string;
 }
 
 export interface PlanTreeResult {
@@ -105,6 +118,7 @@ export interface PlanResult {
 	spec: PlanSpec;
 	planTree?: PlanTreeResult;
 	candidates?: PlanCandidate[];
+	warnings?: PlanWarning[];
 	/** Detection and classification come from the module; never re-derived here. */
 	detected_dialect?: string;
 	dialect_confidence?: number;

@@ -61,7 +61,7 @@ All motion is CSS/SVG only (no animation library) and collapses under `prefers-r
 | Go (proxy + tests) | **Go 1.26**, `CGO_ENABLED=0`; `go test ./...` still exercises every engine package on the host |
 | Wasm engine | **TinyGo 0.45** `-target=wasm -opt=2 -no-debug` → `dalangs_cost.wasm` (**1.6 MiB** raw, **581 KiB** gzip) with TinyGo's matching `wasm_exec.js`, executed in a module Web Worker. The artifact test starts at **12 linear-memory pages (768 KiB)** |
 | Wasm migration | The standard Go build produced a 5.1 MiB module / 1.37 MiB gzip and 2.7 MB linear memory; TinyGo cuts the module by ~67%, the gzipped download by ~57%, and the initial Wasm memory by ~72% without changing the JSON-RPC contract or the planner |
-| Plan engine | Deterministic `Database → Schema → Table` session catalog. `compileSql` + `computePlan` serve the single-statement Compute Plan path; `analyzeBatch` runs ordered DDL/DML over the session catalog and returns only the top-5 `PlanSummary` items (≤ 2.5 KB each, ≤ 12 KB total). Hard limits are in [`docs/engine.md`](docs/engine.md#hard-limits) |
+| Plan engine | Deterministic cost-based `Database → Schema → Table` session catalog: bushy join DP, physical Hash/Merge/IndexNestedLoop/Semi/Anti joins, composite/partial/expression index candidates, SARGability, projection pruning, and LEFT-join elimination. `compileSql` + `computePlan` serve the single-statement path; `analyzeBatch` runs ordered DDL/DML and returns only the top-5 `PlanSummary` items (≤ 800 bytes each, ≤ 12 KB total). Hard limits are in [`docs/engine.md`](docs/engine.md#hard-limits) |
 | Goroutines | Go scheduler inside the single-threaded module Web Worker; cooperative goroutines, no OS threads. `go_goroutines` is exported in telemetry |
 | Browser JavaScript | SvelteKit **3.4**, Svelte **5.59**, Vite **8.4**, ES modules + module Web Worker |
 | Node (image build) | **Node 24** (`deploy/Dockerfile.frontend`) |
@@ -221,7 +221,7 @@ The wasm module is the only place cost math runs. Its request envelope is `{id, 
 - **Effect classification.** Every supported statement result carries `effect_classification` (`read`, `write`, or `destructive`). `DROP`, `TRUNCATE`, `UPDATE`/`DELETE` without `WHERE`, and `ALTER TABLE ... DROP COLUMN` are simulated on the ephemeral catalog, never executed, and carry a `risk` note in their `PlanSummary`.
 - **Cross-database joins.** A query block that touches more than one database is multiplied by `1.5` per extra database and flagged `cross_database` with a note in its `PlanSummary`; a DuckDB block adds the `ATTACH` factor.
 - **Row estimate floor.** A `PlanSummary` never reports `rows: 0` for a non-empty table: an estimate that rounds below one is presented as `1`, while a genuinely empty table or a statement that returns nothing stays `0`. The floor is presentation of the existing estimate; the cost math is unchanged.
-- **Hard limits.** 5 MiB of SQL, 500 statements, nesting depth 16, 16 databases in the request, 32 schemas per database, 250 tables per schema, 32 relations per query block, and a 512-byte `ATTACH` target. Limits are checked before the bounded work and reported with `E_LIMIT_*` codes. Only the top-5 `PlanSummary` items leave the module, at most 2.5 KB each and 12 KB in total.
+- **Hard limits.** 5 MiB of SQL, 500 statements, nesting depth 16, 256 databases in the request, 32 schemas per database, 8,192 tables per schema, 32 relations per query block, and a 512-byte `ATTACH` target. Limits are checked before the bounded work and reported with `E_LIMIT_*` codes. Only the top-5 `PlanSummary` items leave the module, at most 800 bytes each and 12 KB in total.
 
 #### Dialect detection and physical cost rules
 
@@ -250,7 +250,7 @@ The wasm module is the only place cost math runs. Its request envelope is `{id, 
 
 The preset bar covers all five `bottleneck` outcomes: `MISSING_INDEX` (`pg_enrollment_oltp`, `mysql_inventory_innodb`), `FULL_SCAN_OPTIMAL` (`duckdb_event_warehouse`), `WRITE_AMPLIFICATION_REJECT` (`sqlite_sensor_log`), `NON_SARGABLE_PREDICATE` (`tsql_orders_year`), and `NONE` (`pg_point_lookup`).
 
-The **Compute Plan** control accepts SELECT plus DML/DDL statements (UPDATE, DELETE, INSERT, MERGE, REPLACE, UPSERT, CREATE VIEW/MATERIALIZED VIEW, DROP, TRUNCATE, ALTER); write and destructive statements are simulated on the ephemeral catalog and never executed. It uses `compileSql` + `computePlan` for one statement; the **Run Stateful Batch (N statements)** control runs `analyzeBatch` through `web/src/lib/agents/batchClient.ts`, which resolves the published schemas, validates the request, and rejects a sixth summary or a payload over 12 KiB instead of truncating it. [`docs/engine.md`](docs/engine.md) lists the SQL subset that is actually shipped, the join-ordering strategy, and the remaining limits (left-deep DP, no `ORDER BY`/`LIMIT`, what-if only for simple blocks).
+The **Compute Plan** control accepts SELECT plus DML/DDL statements (UPDATE, DELETE, INSERT, MERGE, REPLACE, UPSERT, CREATE VIEW/MATERIALIZED VIEW, DROP, TRUNCATE, ALTER); write and destructive statements are simulated on the ephemeral catalog and never executed. It uses `compileSql` + `computePlan` for one statement; the **Run Stateful Batch (N statements)** control runs `analyzeBatch` through `web/src/lib/agents/batchClient.ts`, which resolves the published schemas, validates the request, and rejects a sixth summary or a payload over 12 KiB instead of truncating it. [`docs/engine.md`](docs/engine.md) lists the SQL subset, bushy join-ordering/physical-operator strategy, composite/partial/expression index rules, and the remaining limits (what-if replay only for simple blocks).
 
 ### Workbench visual language
 
@@ -413,17 +413,18 @@ Shipped in `analyzeBatch` (`backend/internal/sqlparse` + `backend/internal/plann
 - `SELECT` with a column list or `*`; `FROM` tables, aliases, and derived tables; `INNER`/`LEFT`/`RIGHT` joins with `ON`; `WHERE` with `AND`/`OR`/parentheses; comparisons, `LIKE`/`NOT LIKE`, `IN` lists, `IN (SELECT ...)`, `EXISTS`, and scalar subqueries in predicates and the select list.
 - `WITH` and `WITH RECURSIVE`, including nested CTEs, evaluated bottom-up as a query-block DAG with memoisation when a CTE is referenced more than once.
 - `UNION`, `UNION ALL`, `INTERSECT`, `EXCEPT`, `GROUP BY`, `HAVING`, `DISTINCT`, and window functions (`OVER (PARTITION BY ... ORDER BY ...)`).
-- Join ordering: left-deep subset DP for up to 10 relations, greedy + beam search (width 16) for 11–32 relations, deterministic tie-break.
-- Operator detection: hash vs sort aggregate, window, distinct, non-sargable predicates (`LOWER(col) = ?`, `col + 1 = ?`), implicit casts when a column type is declared, and partition pruning when table partitions are declared.
-- Access paths: sequential scan versus leading-column index scan; hash join versus tuple nested loop.
+- Join ordering: bushy subset DP for up to 12 relations, left-deep greedy + beam search (width 16) for 13–32 relations, deterministic tie-break.
+- Operator detection: hash/sort aggregate, window, distinct, non-sargable predicates (`LOWER(col) = ?`, `col + 1 = ?`), implicit casts when a column type is declared, and partition pruning when table partitions are declared.
+- Access paths: `SeqScan`, `IndexScan`, `IndexOnlyScan`, and `BitmapIndexScan`; `HashJoin`, `MergeJoin`, `IndexNestedLoopJoin`, `NestedLoop`, `HashSemiJoin`, and `HashAntiJoin`; interesting-order sort elimination.
+- Index synthesis: composite equality→range→sort keys, INCLUDE/covering columns, partial indexes, expression indexes, redundant/subsumed index warnings, and write-amplification penalties.
 
 The simple editor path (`compileSql` + `computePlan`) stays single-block. What-if index projection and `cost_after` run only for simple base-table blocks without CTEs, subqueries, set operations, aggregation, window, distinct, or partition pruning; a complex block reports `cost_after == cost_before` rather than a projection it cannot verify.
 
-Not implemented, rejected with a named error: `ORDER BY`, `LIMIT`/`OFFSET`, `CROSS`/`FULL JOIN`, and correlated predicates in `JOIN ... ON`. Join DP is left-deep rather than bushy, set operations are left-associative, and `UPDATE`/`DELETE` report the target object without a row delta.
+Conservative edges: INNER-join elimination waits for foreign-key/nullability metadata (LEFT joins are eliminated when unused); FULL outer null extension and what-if replay for bushy/sort plans are approximate; recursive CTE anchors need an explicit column list. `ORDER BY`/`LIMIT`/`OFFSET`, `CROSS`/`FULL` joins, correlated `JOIN ... ON`, set-operation precedence, and UPDATE/DELETE `row_delta` are implemented.
 
 ### Other limits
 
-- Index *candidates* include single-column, composite, and covering shapes, but the deterministic cost model only values an index by its leading column. A composite candidate is not fully costed.
+- Index candidates include single-column, composite, covering, partial, and expression shapes. The cost model values the leading key/range and uses INCLUDE/covering to price `IndexOnlyScan`; a partial/expression candidate is scored with the existing leading-column formula (documented approximation).
 - The default cross-origin peer is published on GitHub Pages. The same-origin `/peers/dba-policy/` bundle remains a demo fallback; a custom URL (or the local `peer_site.cjs`) can override the default in **Peer Network URL**.
 - MCP is a metadata-only bridge: `initialize`/`tools/list` discovery and `introspect_catalog`/`explain_plan` calls, each behind explicit consent. The bridge exposes no write tool, so a confirmed write is blocked and counted; OAuth-protected servers fail closed. A discovered tool becomes available to the agent loop, but consent still gates every call.
 - The inference path is verified against a stub router and against a provider error response. No successful call to a commercial provider is part of the test suite.

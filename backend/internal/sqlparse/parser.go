@@ -371,8 +371,8 @@ func (p *parser) parseOrderItem(stmt *SelectStmt) error {
 	start := p.i
 	ref, err := p.parseColumnRef()
 	if err == nil && p.atOrderItemBoundary() {
+		ref.Desc = p.parseOrderModifiers()
 		stmt.OrderBy = append(stmt.OrderBy, ref)
-		p.parseOrderModifiers()
 		return nil
 	}
 	p.i = start
@@ -392,8 +392,8 @@ func (p *parser) parseWindowOrderItem(win *WindowExpr) {
 	start := p.i
 	ref, err := p.parseColumnRef()
 	if err == nil && p.atOrderItemBoundary() {
+		ref.Desc = p.parseOrderModifiers()
 		win.OrderBy = append(win.OrderBy, ref)
-		p.parseOrderModifiers()
 		return
 	}
 	p.i = start
@@ -429,8 +429,11 @@ func (p *parser) atOrderItemBoundary() bool {
 	return false
 }
 
-func (p *parser) parseOrderModifiers() {
+// parseOrderModifiers consumes ASC/DESC and NULLS FIRST/LAST and reports DESC.
+func (p *parser) parseOrderModifiers() bool {
+	desc := false
 	if p.peek().IsKeyword("asc") || p.peek().IsKeyword("desc") {
+		desc = p.peek().IsKeyword("desc")
 		p.next()
 	}
 	if p.peek().IsKeyword("nulls") {
@@ -439,6 +442,7 @@ func (p *parser) parseOrderModifiers() {
 			p.next()
 		}
 	}
+	return desc
 }
 
 // skipOrderExpression consumes one ORDER BY expression (SUM(x), a + b, ...)
@@ -1590,6 +1594,9 @@ func (p *parser) parsePredicate() (Expr, error) {
 func (p *parser) parseFuncPredicate() (Expr, error) {
 	name := p.next()
 	p.next() // (
+	if strings.EqualFold(name.Text, "extract") {
+		return p.parseExtractPredicate(name)
+	}
 	fn := FuncCall{Name: name.Text, Pos: name.Pos}
 	if p.peek().IsKeyword("distinct") {
 		fn.Distinct = true
@@ -1628,18 +1635,73 @@ func (p *parser) parseFuncPredicate() (Expr, error) {
 		return nil, p.errorf(op, "expected a comparison operator after %s(), found %s", fn.Name, op.describe())
 	}
 	p.next()
+	expression := fn.Name + "(" + fn.Column.Name + ")"
 	if next := p.peek(); next.Kind == KindIdent && !isBoolOrNull(next) {
 		other, err := p.parseColumnRef()
 		if err != nil {
 			return nil, err
 		}
-		return &FuncCompareExpr{Function: fn.Name, Column: fn.Column, Op: op.Text, Other: &other, Pos: name.Pos}, nil
+		return &FuncCompareExpr{Function: fn.Name, Expression: expression, Column: fn.Column, Op: op.Text, Other: &other, Pos: name.Pos}, nil
 	}
 	value, err := p.parseLiteral()
 	if err != nil {
 		return nil, err
 	}
-	return &FuncCompareExpr{Function: fn.Name, Column: fn.Column, Op: op.Text, Literal: &value, Pos: name.Pos}, nil
+	return &FuncCompareExpr{Function: fn.Name, Expression: expression, Column: fn.Column, Op: op.Text, Literal: &value, Pos: name.Pos}, nil
+}
+
+// parseExtractPredicate handles `EXTRACT(YEAR FROM order_date) <op> value`
+// separately: the field keyword is not the column, so the generic argument
+// scan would resolve YEAR and lose order_date.
+func (p *parser) parseExtractPredicate(name Token) (Expr, error) {
+	field := p.next()
+	if field.Kind != KindIdent {
+		return nil, p.errorf(field, "expected a date field after EXTRACT(, found %s", field.describe())
+	}
+	if from := p.next(); !from.IsKeyword("from") {
+		return nil, p.errorf(from, "expected FROM after EXTRACT(%s, found %s", field.Text, from.describe())
+	}
+	ref, err := p.parseColumnRef()
+	if err != nil {
+		return nil, err
+	}
+	if close := p.peek(); close.Kind != KindRParen {
+		return nil, p.errorf(close, "expected ) after EXTRACT, found %s", close.describe())
+	}
+	p.next()
+	if err := p.skipFuncSuffixes(); err != nil {
+		return nil, err
+	}
+	if err := p.skipWindowClause(); err != nil {
+		return nil, err
+	}
+	op := p.peek()
+	if op.Kind != KindOperator {
+		return nil, p.errorf(op, "expected a comparison operator after EXTRACT(), found %s", op.describe())
+	}
+	p.next()
+
+	node := FuncCompareExpr{
+		Function:   name.Text,
+		Expression: "EXTRACT(" + strings.ToUpper(field.Text) + " FROM " + ref.Name + ")",
+		Column:     ref,
+		Op:         op.Text,
+		Pos:        name.Pos,
+	}
+	if next := p.peek(); next.Kind == KindIdent && !isBoolOrNull(next) {
+		other, err := p.parseColumnRef()
+		if err != nil {
+			return nil, err
+		}
+		node.Other = &other
+		return &node, nil
+	}
+	value, err := p.parseLiteral()
+	if err != nil {
+		return nil, err
+	}
+	node.Literal = &value
+	return &node, nil
 }
 
 // isBoolOrNull reports the identifiers parseLiteral owns, so they are never

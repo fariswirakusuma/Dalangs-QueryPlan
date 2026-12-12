@@ -56,7 +56,7 @@ func (e *env) buildRelations(sources []*source, spec cost.PlanSpec, body *sqlpar
 		rel.filterSel = 1
 	}
 	rel.keyCol, rel.keySel = rel.filterCol, rel.filterSel
-	rel.whenFirst = e.partitionAwareScan(scanSource(from, rel.filterCol, rel.filterSel, widths[from]), body.Where, sources, from)
+	rel.whenFirst = e.partitionAwareScan(e.scanSource(from, rel.filterCol, rel.filterSel, widths[from]), body.Where, sources, from)
 	rel.whenJoined = rel.whenFirst
 
 	rels := []relation{rel}
@@ -79,8 +79,8 @@ func (e *env) buildRelations(sources []*source, spec cost.PlanSpec, body *sqlpar
 		if joined.keySel <= 0 {
 			joined.keySel = 1
 		}
-		joined.whenFirst = e.partitionAwareScan(scanSource(src, joined.filterCol, joined.filterSel, widths[src]), body.Where, sources, src)
-		joined.whenJoined = e.partitionAwareScan(scanSource(src, joined.keyCol, joined.keySel, widths[src]), body.Where, sources, src)
+		joined.whenFirst = e.partitionAwareScan(e.scanSource(src, joined.filterCol, joined.filterSel, widths[src]), body.Where, sources, src)
+		joined.whenJoined = e.partitionAwareScan(e.scanSource(src, joined.keyCol, joined.keySel, widths[src]), body.Where, sources, src)
 		rels = append(rels, joined)
 	}
 	return rels, nil
@@ -89,18 +89,28 @@ func (e *env) buildRelations(sources []*source, spec cost.PlanSpec, body *sqlpar
 // scanSource wraps a CTE/derived relation's own plan in a scan node so the
 // memoised block's cost and operators stay visible in the parent plan. A
 // columnar base table reads only the block's referenced columns.
-func scanSource(s *source, column string, sel float64, referenced int) cost.Node {
+func (e *env) scanSource(s *source, column string, sel float64, referenced int) cost.Node {
 	var scan cost.Node
 	if s.table.Dialect == cost.DialectDuckDB {
 		scan = cost.BestScanColumns(s.table, column, sel, referenced)
 	} else {
 		scan = cost.BestScan(s.table, column, sel)
 	}
+	scan.RowBytes = s.table.RowBytes()
+	if cols := len(s.table.Columns); cols > 0 && referenced > 0 && referenced < cols {
+		scan.ProjectedBytes = scan.RowBytes * referenced / cols
+		if scan.ProjectedBytes < scan.RowBytes {
+			e.addFeature("projection_pruned:" + s.ref)
+		}
+	} else if cols > 0 {
+		scan.ProjectedBytes = scan.RowBytes
+	}
 	if s.base || s.child == nil {
 		return scan
 	}
 	scan.Op = "CTEScan"
 	scan.Relation = s.ref
+	scan.Order = nil // a CTE materialises; its output order is not guaranteed
 	scan.Cost += s.child.node.Cost
 	scan.Children = []cost.Node{s.child.node}
 	return scan
@@ -383,14 +393,32 @@ func blockDialect(rels []relation) string {
 // model cannot express with a key column. FULL keeps inner/cross cost: null
 // handling is not modelled.
 func labeledJoin(left cost.Node, rel relation, dialect string) cost.Node {
-	node := cost.JoinDialect(left, rel.whenJoined, rel.keySel, dialect)
+	node := cost.JoinNode(joinChoice(left, rel, dialect))
 	switch rel.kind {
 	case "CROSS":
 		node.Op = "CrossJoin"
+		node.Order = nil
 	case "FULL":
 		node.Op = "FullJoin"
+		node.Order = nil
 	}
 	return node
+}
+
+// joinChoice feeds the physical chooser the inner relation's index metadata and
+// join key. A CROSS/FULL or non-equi join has no key, so it keeps the generic
+// cost and never claims an index loop or merge.
+func joinChoice(left cost.Node, rel relation, dialect string) cost.JoinChoice {
+	choice := cost.JoinChoice{
+		Left: left, Right: rel.whenJoined,
+		JoinSelectivity: rel.keySel, Dialect: dialect,
+	}
+	if rel.kind == "" && rel.keyCol != "" {
+		choice.Key = rel.keyCol
+		choice.InnerIndexes = rel.table.Indexes
+		choice.InnerPages = rel.table.Pages()
+	}
+	return choice
 }
 
 // orderLeftDeep returns a deterministic join order: bushy subset DP up to
@@ -492,15 +520,18 @@ func orderDP(rels []relation, dialect string) ([]int, cost.Node, bool) {
 			if ok[mask] && left.node.Cost+right.node.Cost >= best[mask].node.Cost {
 				continue // join adds positive cost, so this split cannot win
 			}
-			sel := partitionSelectivity(rels, other)
-			op, total, rows := cost.JoinEstimate(left.node, right.node, sel, dialect)
+			choice := cost.JoinChoice{
+				Left: left.node, Right: right.node,
+				JoinSelectivity: partitionSelectivity(rels, other),
+				Dialect:         dialect,
+				Key:             partitionKey(rels, other),
+			}
 			cand := planState{
 				mask:  mask,
-				node:  cost.Node{Op: op, Cost: total, Rows: rows},
+				node:  cost.JoinNode(choice),
 				bushy: true, // two multi-relation halves cannot be replayed left-deep
 			}
 			if !ok[mask] || betterCandidate(left.order, right.order, cand, best[mask]) {
-				cand.node = cost.JoinDialect(left.node, right.node, sel, dialect)
 				cand.order = concatOrders(left.order, right.order)
 				best[mask] = cand
 				ok[mask] = true
@@ -528,6 +559,19 @@ func partitionSelectivity(rels []relation, other int) float64 {
 		return 1
 	}
 	return sel
+}
+
+// partitionKey picks the representative join key of a bushy split: the first
+// non-empty key in the right half, the same relation partitionSelectivity uses.
+// It is best effort: a split of two subtrees has no single declared predicate.
+func partitionKey(rels []relation, other int) string {
+	for m := other; m != 0; m &= m - 1 {
+		rel := rels[bits.TrailingZeros(uint(m))]
+		if rel.kind == "" && rel.keyCol != "" {
+			return rel.keyCol
+		}
+	}
+	return ""
 }
 
 func appendOrder(order []int, v int) []int {
@@ -654,8 +698,10 @@ func sortPlans(plans []planState) {
 }
 
 // projectSpec turns the chosen order back into the PlanSpec cost.Project
-// understands. It stays valid only when every relation is a base table.
-func projectSpec(rels []relation, order []int) (cost.PlanSpec, bool) {
+// understands. It stays valid only when every relation is a base table. The
+// lowered spec's predicates/order/projection are expressed against local aliases
+// and are remapped onto catalog names here.
+func projectSpec(rels []relation, order []int, lowered cost.PlanSpec) (cost.PlanSpec, bool) {
 	projectable := true
 	for _, rel := range rels {
 		if rel.catName == "" {
@@ -674,5 +720,58 @@ func projectSpec(rels []relation, order []int) (cost.PlanSpec, bool) {
 			Table: rel.catName, Column: rel.keyCol, Selectivity: rel.keySel, Kind: rel.kind,
 		})
 	}
+	spec.Predicates = remapPredicates(rels, lowered.Predicates)
+	spec.OrderBy = remapOrders(rels, lowered.OrderBy)
+	spec.GroupBy = remapOrders(rels, lowered.GroupBy)
+	spec.Projection = remapProjection(rels, lowered.Projection)
 	return spec, projectable
+}
+
+// catalogName maps an alias used by the lowered block back to the base table
+// name the flat catalog exposes to cost.Project.
+func catalogName(rels []relation, ref string) string {
+	for _, rel := range rels {
+		if rel.ref == ref && rel.catName != "" {
+			return rel.catName
+		}
+	}
+	return ref
+}
+
+func remapPredicates(rels []relation, in []cost.PredicateSpec) []cost.PredicateSpec {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]cost.PredicateSpec, len(in))
+	for i, pred := range in {
+		out[i] = pred
+		out[i].Table = catalogName(rels, pred.Table)
+	}
+	return out
+}
+
+func remapOrders(rels []relation, in []cost.OrderSpec) []cost.OrderSpec {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]cost.OrderSpec, len(in))
+	for i, item := range in {
+		out[i] = item
+		out[i].Table = catalogName(rels, item.Table)
+	}
+	return out
+}
+
+func remapProjection(rels []relation, in []cost.ProjectionSpec) []cost.ProjectionSpec {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]cost.ProjectionSpec, 0, len(in))
+	for _, item := range in {
+		out = append(out, cost.ProjectionSpec{
+			Table:   catalogName(rels, item.Table),
+			Columns: append([]string{}, item.Columns...),
+		})
+	}
+	return out
 }

@@ -373,6 +373,10 @@ func (e *env) evalBlock(stmt *sqlparse.SelectStmt, depth int, outer func(sqlpars
 	body.SetOps = nil
 	body.Joins = nil
 
+	// A row-preserving LEFT JOIN with an unreferenced right relation is dropped
+	// before any source, scan or join order is built.
+	joins := e.eliminateLeftJoins(stmt)
+
 	from, src, err := e.evalSource(stmt.From, depth)
 	if err != nil {
 		return nil, err
@@ -381,7 +385,7 @@ func (e *env) evalBlock(stmt *sqlparse.SelectStmt, depth int, outer func(sqlpars
 	local.Tables = append(local.Tables, from)
 	body.From = relabel(stmt.From)
 
-	for _, join := range stmt.Joins {
+	for _, join := range joins {
 		table, src, err := e.evalSource(join.Table, depth)
 		if err != nil {
 			return nil, err
@@ -422,6 +426,17 @@ func (e *env) evalBlock(stmt *sqlparse.SelectStmt, depth int, outer func(sqlpars
 	if err != nil {
 		return nil, err
 	}
+	// Lowering already resolved each WHERE conjunct to the table it filters;
+	// mark that the scan consumes it and carry its SARGability label.
+	for _, pred := range spec.Predicates {
+		if pred.Table == "" {
+			continue
+		}
+		e.addFeature("predicate_pushdown:" + pred.Table)
+		if pred.Sargability != "" {
+			e.addFeature("sargability:" + pred.Sargability)
+		}
+	}
 
 	rels, err := e.buildRelations(sources, spec, &body)
 	if err != nil {
@@ -431,7 +446,7 @@ func (e *env) evalBlock(stmt *sqlparse.SelectStmt, depth int, outer func(sqlpars
 		return nil, fmt.Errorf("%w: E_LIMIT_JOINS (max %d relations per query block)", ErrRelations, e.opts.MaxRelations)
 	}
 	order, node, bushy := orderLeftDeep(rels)
-	outSpec, projectable := projectSpec(rels, order)
+	outSpec, projectable := projectSpec(rels, order, spec)
 	if bushy {
 		// projectSpec replays left-deep; a bushy tree cannot be reproduced by it.
 		projectable = false
@@ -673,7 +688,12 @@ func (e *env) applySubqueries(b *block, stmt *sqlparse.SelectStmt, sources []*so
 			if err != nil {
 				return err
 			}
-			b.wrapSubquery("SemiJoin", sub, inSubquerySelectivity)
+			op, feature, sel := "HashSemiJoin", "semi_join", inSubquerySelectivity
+			if node.Not {
+				op, feature, sel = "HashAntiJoin", "anti_join", 1-inSubquerySelectivity
+			}
+			b.wrapSubquery(op, sub, sel)
+			e.addFeature(feature)
 			e.addFeature("subquery:in")
 			if sub.correlated {
 				b.correlated = true
@@ -685,7 +705,12 @@ func (e *env) applySubqueries(b *block, stmt *sqlparse.SelectStmt, sources []*so
 			if err != nil {
 				return err
 			}
-			b.wrapSubquery("SemiJoin", sub, existsSelectivity)
+			op, feature, sel := "HashSemiJoin", "semi_join", existsSelectivity
+			if node.Not {
+				op, feature, sel = "HashAntiJoin", "anti_join", 1-existsSelectivity
+			}
+			b.wrapSubquery(op, sub, sel)
+			e.addFeature(feature)
 			e.addFeature("subquery:exists")
 			if sub.correlated {
 				b.correlated = true
@@ -751,13 +776,20 @@ const (
 func (e *env) applyOperators(b *block, stmt *sqlparse.SelectStmt, sources []*source) {
 	if len(stmt.GroupBy) > 0 || len(stmt.Aggregates) > 0 || stmt.GroupByAll || stmt.GroupByOther {
 		groups := estimateGroups(stmt, sources, b.rows)
-		hash := chooseAggregate(b.rows, groups)
-		b.node = aggregateNode(b.node, groups, hash)
+		keys := groupKeys(stmt)
+		preordered := len(keys) > 0 && cost.OrderSatisfies(b.node.Order, keys)
+		hash := chooseAggregate(b.rows, groups) && !preordered
+		b.node = aggregateNode(b.node, groups, hash, preordered, keys)
 		b.rows = groups
-		if hash {
+		switch {
+		case hash:
 			e.addFeature("group_by:hash")
-		} else {
+		case preordered:
 			e.addFeature("group_by:sort")
+			e.addFeature("sort_eliminated")
+		default:
+			e.addFeature("group_by:sort")
+			e.addFeature("sort")
 		}
 		if stmt.Having != nil {
 			b.node = filterNode(b.node, "Having", cost.DefaultSelectivity)
@@ -780,6 +812,48 @@ func (e *env) applyOperators(b *block, stmt *sqlparse.SelectStmt, sources []*sou
 		b.rows *= distinctSelectivity
 		e.addFeature("distinct")
 	}
+	if len(stmt.OrderBy) > 0 || stmt.OrderByAll {
+		keys := orderKeys(stmt)
+		if len(keys) > 0 && cost.OrderSatisfies(b.node.Order, keys) {
+			e.addFeature("sort_eliminated")
+		} else {
+			b.node = sortNode(b.node, keys)
+			// cost.Compute replay does not model a Sort, so the plan is the
+			// authoritative result from here on.
+			b.projectable = false
+			e.addFeature("sort")
+		}
+	}
+}
+
+// groupKeys returns the GROUP BY column names, or nil for a form that names no
+// column (ordinal, ROLLUP, GROUP BY ALL): no prefix order can be proven there.
+func groupKeys(stmt *sqlparse.SelectStmt) []string {
+	if len(stmt.GroupBy) == 0 || stmt.GroupByAll || stmt.GroupByOther {
+		return nil
+	}
+	keys := make([]string, 0, len(stmt.GroupBy))
+	for _, ref := range stmt.GroupBy {
+		keys = append(keys, ref.Name)
+	}
+	return keys
+}
+
+// orderKeys resolves ORDER BY names through SELECT-list aliases so an
+// `ORDER BY alias` matches the column order an index scan already provides.
+func orderKeys(stmt *sqlparse.SelectStmt) []string {
+	keys := make([]string, 0, len(stmt.OrderBy))
+	for _, ref := range stmt.OrderBy {
+		name := ref.Name
+		for _, sel := range stmt.Select {
+			if sel.Alias != "" && strings.EqualFold(sel.Alias, ref.Name) {
+				name = sel.Name
+				break
+			}
+		}
+		keys = append(keys, name)
+	}
+	return keys
 }
 
 func (e *env) detectBlock(stmt *sqlparse.SelectStmt) {
@@ -1068,4 +1142,186 @@ func flipOp(op string) string {
 		return "<="
 	}
 	return op
+}
+
+// --- conservative join elimination ---------------------------------------
+
+// eliminateLeftJoins drops a LEFT JOIN whose right relation is not referenced
+// outside that join's own ON clause, joins on an equality with an earlier
+// relation, and whose join key is unique on the dropped table. The equality
+// matches at most one row, so removing it preserves every left row even when no
+// match exists.
+//
+// shortcut: INNER joins are not eliminated. Without FK/nullability metadata an
+// inner join may multiply rows (one-to-many), so removing it would change the
+// row count; only the row-preserving LEFT case is safe.
+func (e *env) eliminateLeftJoins(stmt *sqlparse.SelectStmt) []sqlparse.JoinClause {
+	if len(stmt.Joins) == 0 {
+		return stmt.Joins
+	}
+	// `SELECT *` projects every joined column, so no relation is unreferenced.
+	if len(stmt.Select) == 0 && len(stmt.Consts) == 0 && len(stmt.Aggregates) == 0 &&
+		len(stmt.Windows) == 0 && len(stmt.Scalars) == 0 && len(stmt.Exprs) == 0 {
+		return stmt.Joins
+	}
+	prior := map[string]bool{}
+	if ref := stmt.From.Ref(); ref != "" {
+		prior[ref] = true
+	}
+	kept := make([]sqlparse.JoinClause, 0, len(stmt.Joins))
+	for i, join := range stmt.Joins {
+		ref := join.Table.Ref()
+		if join.Type == "LEFT" && join.Table.Subquery == nil && !e.isCTE(join.Table.Name) {
+			if tbl, ok := e.cat.Table(join.Table.Name); ok {
+				if key, ok := joinKeyToPrior(join.On, ref, prior); ok &&
+					uniqueColumn(tbl, key) && !e.referencedOutsideJoin(stmt, i, ref, tbl) {
+					e.addFeature("join_eliminated:" + ref)
+					continue
+				}
+			}
+		}
+		kept = append(kept, join)
+		prior[ref] = true
+	}
+	return kept
+}
+
+func (e *env) isCTE(name string) bool {
+	_, ok := e.ctes[strings.ToLower(name)]
+	return ok
+}
+
+// joinKeyToPrior finds `dropped.col = earlier.col` in the ON clause and returns
+// the column on the dropped side. A qualifier that is not an earlier relation is
+// not a join to this block.
+func joinKeyToPrior(on sqlparse.Expr, ref string, prior map[string]bool) (string, bool) {
+	for _, conj := range splitAnd(on) {
+		cmp, ok := conj.(*sqlparse.CompareExpr)
+		if !ok || cmp.Op != "=" || cmp.Other == nil || cmp.Subquery != nil {
+			continue
+		}
+		switch {
+		case cmp.Column.Table == ref && prior[cmp.Other.Table]:
+			return cmp.Column.Name, true
+		case cmp.Other.Table == ref && prior[cmp.Column.Table]:
+			return cmp.Other.Name, true
+		}
+	}
+	return "", false
+}
+
+// uniqueColumn requires a single-column unique index, which is the only shape
+// that guarantees at most one match per left row. A composite unique key does
+// not make its leading column unique on its own.
+func uniqueColumn(tbl catalog.Table, column string) bool {
+	for _, idx := range tbl.Indexes {
+		if idx.Unique && len(idx.Columns) == 1 && strings.EqualFold(idx.Columns[0], column) {
+			return true
+		}
+	}
+	return false
+}
+
+// referencedOutsideJoin reports whether the relation is used anywhere except its
+// own ON clause. An unqualified name that matches one of its columns counts as a
+// reference: it could be that column, so keeping the join stays correct.
+func (e *env) referencedOutsideJoin(stmt *sqlparse.SelectStmt, self int, ref string, tbl catalog.Table) bool {
+	columns := make(map[string]bool, len(tbl.Columns))
+	for _, col := range tbl.Columns {
+		columns[strings.ToLower(col.Name)] = true
+	}
+	found := false
+	check := func(col sqlparse.ColumnRef) {
+		if col.Table == ref || (col.Table == "" && columns[strings.ToLower(col.Name)]) {
+			found = true
+		}
+	}
+	walkStmtRefs(stmt, check, self)
+	return found
+}
+
+func walkStmtRefs(stmt *sqlparse.SelectStmt, add func(sqlparse.ColumnRef), skipJoin int) {
+	if stmt == nil {
+		return
+	}
+	for _, ref := range stmt.Select {
+		add(ref)
+	}
+	for _, ref := range stmt.DistinctOn {
+		add(ref)
+	}
+	for _, ref := range stmt.GroupBy {
+		add(ref)
+	}
+	for _, ref := range stmt.OrderBy {
+		add(ref)
+	}
+	for _, fn := range stmt.Aggregates {
+		if fn.HasArg {
+			add(fn.Column)
+		}
+	}
+	for _, win := range stmt.Windows {
+		if win.HasArg {
+			add(win.Column)
+		}
+		for _, ref := range win.PartitionBy {
+			add(ref)
+		}
+		for _, ref := range win.OrderBy {
+			add(ref)
+		}
+	}
+	for _, expr := range stmt.Exprs {
+		for _, col := range expr.Columns {
+			add(col)
+		}
+	}
+	walkExprRefs(stmt.Where, add)
+	walkExprRefs(stmt.Having, add)
+	walkExprRefs(stmt.Qualify, add)
+	for i, join := range stmt.Joins {
+		if i != skipJoin {
+			walkExprRefs(join.On, add)
+		}
+	}
+	for _, scalar := range stmt.Scalars {
+		walkStmtRefs(scalar.Subquery, add, -1)
+	}
+}
+
+func walkExprRefs(expr sqlparse.Expr, add func(sqlparse.ColumnRef)) {
+	switch node := expr.(type) {
+	case *sqlparse.AndExpr:
+		walkExprRefs(node.Left, add)
+		walkExprRefs(node.Right, add)
+	case *sqlparse.OrExpr:
+		walkExprRefs(node.Left, add)
+		walkExprRefs(node.Right, add)
+	case *sqlparse.CompareExpr:
+		add(node.Column)
+		if node.Other != nil {
+			add(*node.Other)
+		}
+	case *sqlparse.LikeExpr:
+		add(node.Column)
+	case *sqlparse.InExpr:
+		add(node.Column)
+	case *sqlparse.FuncCompareExpr:
+		add(node.Column)
+		if node.Other != nil {
+			add(*node.Other)
+		}
+	case *sqlparse.ArithExpr:
+		add(node.Column)
+	case *sqlparse.BetweenExpr:
+		add(node.Column)
+	case *sqlparse.IsNullExpr:
+		add(node.Column)
+	case *sqlparse.ChainExpr:
+		add(node.Column)
+		if node.Other != nil {
+			add(*node.Other)
+		}
+	}
 }

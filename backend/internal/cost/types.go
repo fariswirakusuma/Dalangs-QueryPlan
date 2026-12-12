@@ -51,6 +51,13 @@ type Node struct {
 	Table         string  `json:"table,omitempty"`
 	IndexName     string  `json:"indexName,omitempty"`
 	EstimatedRows float64 `json:"estimatedRows,omitempty"`
+	// RowBytes is the table's full row width; ProjectedBytes is what a
+	// column-pruning scan actually reads (equal when the whole row is used).
+	RowBytes       int `json:"rowBytes,omitempty"`
+	ProjectedBytes int `json:"projectedBytes,omitempty"`
+	// Order is the leading sort order the node already produces: an index
+	// scan's index columns, or a merge join's key. Nil means no guarantee.
+	Order []string `json:"order,omitempty"`
 }
 
 type Plan struct {
@@ -68,24 +75,80 @@ type JoinSpec struct {
 	Kind        string  `json:"kind,omitempty"`
 }
 
+// Sargability labels a predicate by whether a B-tree seek can start at it. The
+// five values are the published set; the key-prefix builder uses only the
+// SARGABLE ones, while a NON_SARGABLE_FUNC predicate can still drive an
+// expression index.
+const (
+	SargableEQ      = "SARGABLE_EQ"
+	SargableRange   = "SARGABLE_RANGE"
+	SargableIn      = "SARGABLE_IN"
+	NonSargableFunc = "NON_SARGABLE_FUNC"
+	NonSargableLike = "NON_SARGABLE_LIKE_PREFIX"
+)
+
+// PredicateSpec is one resolved WHERE conjunct. Value is the literal rendered
+// as SQL (quotes included) so a partial index can carry the same predicate;
+// Expr is the function expression for a NON_SARGABLE_FUNC predicate.
+type PredicateSpec struct {
+	Table       string  `json:"table,omitempty"`
+	Column      string  `json:"column,omitempty"`
+	Op          string  `json:"op,omitempty"`
+	Value       string  `json:"value,omitempty"`
+	Expr        string  `json:"expr,omitempty"`
+	Selectivity float64 `json:"selectivity,omitempty"`
+	Sargability string  `json:"sargability,omitempty"`
+}
+
+// OrderSpec is one resolved ORDER BY / GROUP BY item.
+type OrderSpec struct {
+	Table  string `json:"table,omitempty"`
+	Column string `json:"column,omitempty"`
+	Desc   bool   `json:"desc,omitempty"`
+}
+
+// ProjectionSpec is the minimal column set one table must read. DuckDB uses it
+// for columnar width; the ranker uses it for a covering index.
+type ProjectionSpec struct {
+	Table   string   `json:"table"`
+	Columns []string `json:"columns"`
+}
+
 // PlanSpec is what lowering produces and what the cost model consumes. It holds
 // no SQL text and no predicate tree: only resolved names and selectivities, so
 // the cost model stays a pure function of numbers.
 type PlanSpec struct {
-	Table        string     `json:"table"`
-	FilterColumn string     `json:"filterColumn,omitempty"`
-	Selectivity  float64    `json:"selectivity,omitempty"`
-	Joins        []JoinSpec `json:"joins,omitempty"`
+	Table        string           `json:"table"`
+	FilterColumn string           `json:"filterColumn,omitempty"`
+	Selectivity  float64          `json:"selectivity,omitempty"`
+	Joins        []JoinSpec       `json:"joins,omitempty"`
+	Predicates   []PredicateSpec  `json:"predicates,omitempty"`
+	OrderBy      []OrderSpec      `json:"orderBy,omitempty"`
+	GroupBy      []OrderSpec      `json:"groupBy,omitempty"`
+	Projection   []ProjectionSpec `json:"projection,omitempty"`
 }
 
-// Candidate is a ranked index recommendation with projected impact.
+// Candidate is a ranked index recommendation with projected impact. Kind names
+// the synthesis shape (single, composite, covering, partial, expression) so the
+// UI can distinguish an expression index from an ordinary one.
 type Candidate struct {
 	DDL              string        `json:"ddl"`
+	Kind             string        `json:"kind,omitempty"`
+	Note             string        `json:"note,omitempty"`
 	ProjectedCost    float64       `json:"projectedCost"`
 	CostReductionPct float64       `json:"costReductionPct"`
 	EstimatedSizeKb  float64       `json:"estimatedSizeKb"`
 	WriteOverheadPct float64       `json:"writeOverheadPct"`
 	Index            catalog.Index `json:"index"`
+}
+
+// Warning is one deterministic catalog observation that is not a candidate:
+// a redundant index or a selectivity at which a scan is the right answer.
+type Warning struct {
+	Kind    string `json:"kind"`
+	Table   string `json:"table,omitempty"`
+	Message string `json:"message,omitempty"`
+	DDL     string `json:"ddl,omitempty"`
 }
 
 // PlanTreeResult holds structured operator trees for baseline and projected plans.
@@ -104,6 +167,7 @@ type Result struct {
 	Spec         PlanSpec        `json:"spec"`
 	PlanTree     *PlanTreeResult `json:"planTree,omitempty"`
 	Candidates   []Candidate     `json:"candidates,omitempty"`
+	Warnings     []Warning       `json:"warnings,omitempty"`
 	// Detection and classification travel with the answer so the UI never has
 	// to re-derive them in TypeScript.
 	DetectedDialect   string   `json:"detected_dialect,omitempty"`
