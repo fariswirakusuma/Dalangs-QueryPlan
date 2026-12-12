@@ -110,3 +110,25 @@ test('runs the 20-DB / 800-table DuckDB mesh as a cross-database batch', async (
 	await expect(blockingCell).toHaveText(/^\d+(\.\d+)?$/);
 	expect(Number(await blockingCell.innerText())).toBeLessThan(250);
 });
+
+test('runs the 20-DB mesh through the agentic path without a catalog error', async ({ page }) => {
+	// Regression: the agentic run used to send the flat catalog while Compute
+	// Plan sent the qualified `db.schema.table` aliases, so every statement
+	// failed inside run_cost_model with "table is not in the catalog".
+	await page.goto('/');
+	await expect(page.getByText('network validated')).toBeVisible();
+	await page
+		.getByRole('button', { name: /DuckDB · 20-DB \/ 800-Table Mesh/ })
+		.click();
+
+	const compute = page.getByRole('button', { name: 'Compute Plan' });
+	await expect(compute).toBeVisible();
+	await page.getByRole('button', { name: 'Run Agentic Reasoning' }).click();
+
+	const orchestration = page.getByRole('listitem').filter({ hasText: 'orchestration' });
+	await expect(orchestration).toHaveAttribute('data-status', 'done', { timeout: 180_000 });
+	await expect(compute).toBeEnabled();
+	await expect(page.getByRole('alert')).toHaveCount(0);
+	await expect(page.getByText(/table .* is not in the catalog/)).toHaveCount(0);
+	await expect(panel(page, 'Plan cost')).toContainText(/Bottleneck/i);
+});

@@ -1129,7 +1129,12 @@ export class PlaygroundSession {
 			this.#stage('orchestration', 'active');
 			const result = await this.#runtime.run({
 				query: this.activeSql,
-				catalog: $state.snapshot(this.catalog),
+				// Same catalog shape the local baseline uses: the flat tables plus
+				// the qualified `db.schema.table` aliases. Sending the flat catalog
+				// here made a federated query fail with "table is not in the
+				// catalog" inside the agent's run_cost_model call, while Compute
+				// Plan — which does send the aliases — succeeded.
+				catalog: $state.snapshot(this.#catalogForWasm()),
 				preset: this.presetName,
 				// A failed batch leaves the run with the query alone.
 				planSummary: this.#batchSummaries()
