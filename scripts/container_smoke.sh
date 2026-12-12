@@ -117,6 +117,20 @@ grep -q 'origin_not_allowed' "$tmp/body" && ok "foreign POST is refused by name"
 [ -z "$(acao)" ] && ok "foreign POST carries no Access-Control-Allow-Origin" ||
 	fail_one "foreign POST leaked Access-Control-Allow-Origin: $(acao)"
 
+# No Origin at all: CORS never constrains curl, so the guard must refuse the
+# mutation itself. The health probe above (a GET) is the only Origin-free pass.
+request -X POST "$base/api/chat" \
+	-H "Content-Type: application/json" \
+	--data '{"messages":[{"role":"user","content":"hi"}]}'
+[ "$(status)" = "403" ] && ok "POST /api/chat without Origin -> 403" || fail_one "no-Origin POST returned $(status)"
+grep -q 'origin_required' "$tmp/body" && ok "no-Origin POST is refused by name" ||
+	fail_one "no-Origin POST body: $(cat "$tmp/body")"
+[ -z "$(acao)" ] && ok "no-Origin POST carries no Access-Control-Allow-Origin" ||
+	fail_one "no-Origin POST leaked Access-Control-Allow-Origin: $(acao)"
+request "$base/healthz"
+[ "$(status)" = "200" ] && ok "GET /healthz without Origin still answers 200" ||
+	fail_one "no-Origin healthz returned $(status)"
+
 # --- 4. SSE piped from a real upstream ------------------------------------
 request -N -X POST "$base/api/chat" \
 	-H "Origin: $ORIGIN" \

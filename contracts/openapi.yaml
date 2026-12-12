@@ -9,8 +9,10 @@ info:
     it is not itself a service.
 
     Every route requires an allowed `Origin` when one is sent: a browser on a
-    foreign origin is refused with 403 before the request reaches the upstream.
-    Requests without an `Origin` header (curl, Lambda readiness probes) pass.
+    foreign origin is refused with 403 `origin_not_allowed` before the request
+    reaches the upstream. Requests without an `Origin` header are accepted only
+    for safe methods (GET/HEAD, the readiness probe); a POST or OPTIONS without
+    it is refused with 403 `origin_required`.
 
     Every response carries `X-Request-Id` (a correlation token the browser may
     quote) plus the static security headers. `/api/chat` is the publisher's
@@ -38,7 +40,7 @@ paths:
                   status: { type: string, const: ok }
                   upstream: { type: string, enum: [configured, unset] }
         "403":
-          description: Origin is outside the allowlist
+          description: Origin is outside the allowlist (a GET may omit it)
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -128,7 +130,10 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
         "403":
-          description: Origin is outside the allowlist
+          description: |
+            Missing or foreign Origin. A mutating request with no `Origin` header
+            is refused with `origin_required`; a present origin outside the
+            allowlist is refused with `origin_not_allowed`.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -245,7 +250,10 @@ paths:
         "202":
           description: Notification (no id) accepted; no body
         "403":
-          description: Origin is outside the allowlist
+          description: |
+            Missing or foreign Origin. A mutating request with no `Origin` header
+            is refused with `origin_required`; a present origin outside the
+            allowlist is refused with `origin_not_allowed`.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }

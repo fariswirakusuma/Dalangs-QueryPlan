@@ -11,8 +11,9 @@ import (
 
 // OriginGuard fails closed. A browser on an origin outside the allowlist gets a
 // 403 before the limiter counts it and before any upstream credential is used.
-// Requests without an Origin header (curl, Lambda readiness probes) are not
-// browser requests and pass through.
+// A request without an Origin header is only accepted for the safe methods a
+// readiness probe or a healthcheck uses (GET/HEAD): CORS never constrains a
+// non-browser client, so anything that mutates must present an Origin.
 func OriginGuard(allowed []string) fiber.Handler {
 	permitted := make(map[string]bool, len(allowed))
 	for _, origin := range allowed {
@@ -22,7 +23,13 @@ func OriginGuard(allowed []string) fiber.Handler {
 	return func(c *fiber.Ctx) error {
 		c.Vary("Origin")
 		origin := c.Get("Origin")
-		if origin == "" || permitted[strings.ToLower(origin)] {
+		if origin == "" {
+			if c.Method() == fiber.MethodGet || c.Method() == fiber.MethodHead {
+				return c.Next()
+			}
+			return c.Status(fiber.StatusForbidden).JSON(fiber.Map{"error": "origin_required"})
+		}
+		if permitted[strings.ToLower(origin)] {
 			return c.Next()
 		}
 		return c.Status(fiber.StatusForbidden).JSON(fiber.Map{
