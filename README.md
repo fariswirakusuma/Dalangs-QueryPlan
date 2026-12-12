@@ -246,9 +246,11 @@ The wasm module is the only place cost math runs. Its request envelope is `{id, 
 | `sqlite_sensor_log` | `WRITE_AMPLIFICATION_REJECT` on a write-heavy table |
 | `tsql_orders_year` | `NON_SARGABLE_PREDICATE` from `YEAR(date_column) = ...` |
 | `pg_point_lookup` | `NONE`, already optimal: a single-row primary-key lookup on `orders` |
+| `pg_antipattern_rewrites` | `CORRELATED_SUBQUERY`, `REDUNDANT_JOIN`, `REPEATED_SUBQUERY_SCAN`, and `UNGUARDED_UPSERT` across four statements |
+| `duckdb_20db_800tables` | `REDUNDANT_JOIN` / `MISSING_INDEX` / `NON_SARGABLE_PREDICATE` across the 12-statement federated batch |
 | `warehouse_mesh` | — |
 
-The preset bar covers the five cost-derived `bottleneck` outcomes: `MISSING_INDEX` (`pg_enrollment_oltp`, `mysql_inventory_innodb`), `FULL_SCAN_OPTIMAL` (`duckdb_event_warehouse`), `WRITE_AMPLIFICATION_REJECT` (`sqlite_sensor_log`), `NON_SARGABLE_PREDICATE` (`tsql_orders_year`), and `NONE` (`pg_point_lookup`). The four logical-antipattern outcomes — `CORRELATED_SUBQUERY`, `REDUNDANT_JOIN`, `REPEATED_SUBQUERY_SCAN`, `UNGUARDED_UPSERT` — have no preset; they are exercised by the multi-query batch path and its tests.
+The preset bar covers the five cost-derived `bottleneck` outcomes: `MISSING_INDEX` (`pg_enrollment_oltp`, `mysql_inventory_innodb`), `FULL_SCAN_OPTIMAL` (`duckdb_event_warehouse`), `WRITE_AMPLIFICATION_REJECT` (`sqlite_sensor_log`), `NON_SARGABLE_PREDICATE` (`tsql_orders_year`), and `NONE` (`pg_point_lookup`). `pg_antipattern_rewrites` is the one-click tour of all four logical-antipattern outcomes, and `duckdb_20db_800tables` exercises pass-through chains and selective lookups across three-part `db.schema.table` names.
 
 The **Compute Plan** control accepts SELECT plus DML/DDL statements (UPDATE, DELETE, INSERT, MERGE, REPLACE, UPSERT, CREATE VIEW/MATERIALIZED VIEW, DROP, TRUNCATE, ALTER); write and destructive statements are simulated on the ephemeral catalog and never executed. It uses `compileSql` + `computePlan` for one statement; the **Run Stateful Batch (N statements)** control runs `analyzeBatch` through `web/src/lib/agents/batchClient.ts`, which resolves the published schemas, validates the request, and rejects a sixth summary or a payload over 12 KiB instead of truncating it. [`docs/engine.md`](docs/engine.md) lists the SQL subset, bushy join-ordering/physical-operator strategy, composite/partial/expression index rules, and the remaining limits (what-if replay only for simple blocks).
 
