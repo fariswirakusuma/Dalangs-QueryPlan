@@ -311,6 +311,48 @@ CREATE OR REPLACE TABLE plain_b (a INT, b DOUBLE);`,
 	}
 }
 
+func TestParseForeignKeysAndUniqueConstraints(t *testing.T) {
+	cat, err := Parse("sql", "", []byte(`
+CREATE TABLE customers (customer_id INT PRIMARY KEY, email TEXT UNIQUE);
+CREATE TABLE orders (
+  order_id INT PRIMARY KEY,
+  customer_id INT REFERENCES customers(customer_id),
+  code TEXT,
+  UNIQUE (code)
+);`))
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	customers, _ := cat.Table("customers")
+	emailUnique := false
+	for _, idx := range customers.Indexes {
+		if idx.Unique && len(idx.Columns) == 1 && idx.Columns[0] == "email" {
+			emailUnique = true
+		}
+	}
+	if !emailUnique {
+		t.Fatalf("inline UNIQUE was not parsed: %+v", customers.Indexes)
+	}
+	orders, _ := cat.Table("orders")
+	if len(orders.ForeignKeys) != 1 {
+		t.Fatalf("foreign keys = %+v, want one", orders.ForeignKeys)
+	}
+	fk := orders.ForeignKeys[0]
+	if len(fk.Columns) != 1 || fk.Columns[0] != "customer_id" ||
+		fk.RefTable != "customers" || len(fk.RefColumns) != 1 || fk.RefColumns[0] != "customer_id" {
+		t.Fatalf("foreign key = %+v", fk)
+	}
+	codeUnique := false
+	for _, idx := range orders.Indexes {
+		if idx.Unique && len(idx.Columns) == 1 && idx.Columns[0] == "code" {
+			codeUnique = true
+		}
+	}
+	if !codeUnique {
+		t.Fatalf("table-level UNIQUE was not parsed: %+v", orders.Indexes)
+	}
+}
+
 func TestParseMySQLPrimaryKeyDoesNotDuplicateColumns(t *testing.T) {
 	raw, err := os.ReadFile(filepath.Join("testdata", "mysql_restaurant_schema.sql"))
 	if err != nil {

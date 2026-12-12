@@ -37,12 +37,21 @@ type Index struct {
 	Expression bool `json:"expression,omitempty"`
 }
 
+// ForeignKey is one declared REFERENCES relationship. The planner uses it to
+// prove that an unused INNER join cannot filter rows before pruning it.
+type ForeignKey struct {
+	Columns    []string `json:"columns"`
+	RefTable   string   `json:"refTable"`
+	RefColumns []string `json:"refColumns,omitempty"`
+}
+
 type Table struct {
-	Name     string   `json:"name"`
-	Rows     int      `json:"rows"`
-	PageSize int      `json:"pageSize"`
-	Columns  []Column `json:"columns"`
-	Indexes  []Index  `json:"indexes"`
+	Name        string       `json:"name"`
+	Rows        int          `json:"rows"`
+	PageSize    int          `json:"pageSize"`
+	Columns     []Column     `json:"columns"`
+	Indexes     []Index      `json:"indexes"`
+	ForeignKeys []ForeignKey `json:"foreignKeys,omitempty"`
 	// Partitions lists the partition-key columns. A predicate on one of them
 	// prunes the scan to the surviving partitions; omitted means unpartitioned.
 	Partitions []string `json:"partitions,omitempty"`

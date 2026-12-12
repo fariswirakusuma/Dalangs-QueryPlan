@@ -38,6 +38,17 @@ interface Pending {
 
 const DEFAULT_TIMEOUT_MS = 10_000;
 
+/**
+ * TinyGo's linear memory never shrinks back to the browser after a jumbo batch.
+ * Recycle the worker once it crosses this high-water mark; the next call boots a
+ * fresh worker lazily. 256 pages = 16 MiB, well above the normal 12-page start.
+ */
+export const WASM_RECYCLE_PAGES = 256;
+
+export function shouldRecycleWorker(pages: number | undefined): boolean {
+	return typeof pages === 'number' && Number.isFinite(pages) && pages > WASM_RECYCLE_PAGES;
+}
+
 /** One request in flight, by contract. */
 export class WasmBridge {
 	#worker: Worker;

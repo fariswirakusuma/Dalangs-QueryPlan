@@ -1258,6 +1258,19 @@ func (e *env) detectRedundantJoins(stmt *sqlparse.SelectStmt, kept map[string]bo
 		len(stmt.Windows) == 0 && len(stmt.Scalars) == 0 && len(stmt.Exprs) == 0 {
 		return flagged, prunable
 	}
+	refTable := map[string]catalog.Table{}
+	if tbl, ok := e.cat.Table(stmt.From.Name); ok {
+		refTable[stmt.From.Ref()] = tbl
+	}
+	for _, join := range stmt.Joins {
+		if tbl, ok := e.cat.Table(join.Table.Name); ok {
+			refTable[join.Table.Ref()] = tbl
+		}
+	}
+	prior := map[string]bool{}
+	if ref := stmt.From.Ref(); ref != "" {
+		prior[ref] = true
+	}
 	for i, join := range stmt.Joins {
 		if join.Type != "INNER" && join.Type != "LEFT" {
 			continue
@@ -1275,16 +1288,80 @@ func (e *env) detectRedundantJoins(stmt *sqlparse.SelectStmt, kept map[string]bo
 		}
 		ref := join.Table.Ref()
 		if e.referencedInOutput(stmt, ref, tbl) {
+			prior[ref] = true
 			continue
 		}
 		flagged[ref] = true
 		e.addFeature("redundant_join:" + ref)
-		if !e.referencedInOtherJoins(stmt, i, ref, tbl) {
+		// Removing an INNER join changes the row set unless the joined key is
+		// unique (no multiplication) and the source column has a FK to it (no
+		// filtering). A LEFT join only needs the unique side.
+		if !e.referencedInOtherJoins(stmt, i, ref, tbl) && e.safeUnusedJoin(join, ref, tbl, prior, refTable) {
 			prunable[ref] = true
 			e.prunableRefs[ref] = true
 		}
+		prior[ref] = true
 	}
 	return flagged, prunable
+}
+
+// safeUnusedJoin proves the unused join is safe to drop from the rewrite.
+func (e *env) safeUnusedJoin(join sqlparse.JoinClause, ref string, tbl catalog.Table, prior map[string]bool, refTable map[string]catalog.Table) bool {
+	joinedKey, priorRef, priorKey, ok := joinEquality(join.On, ref, prior)
+	if !ok {
+		return false
+	}
+	if join.Type == "LEFT" {
+		return uniqueColumn(tbl, joinedKey)
+	}
+	if !uniqueColumn(tbl, joinedKey) {
+		return false
+	}
+	priorTbl, ok := refTable[priorRef]
+	if !ok {
+		return false
+	}
+	return hasForeignKey(priorTbl, priorKey, tbl.Name, joinedKey)
+}
+
+func joinEquality(on sqlparse.Expr, ref string, prior map[string]bool) (joinedKey, priorRef, priorKey string, ok bool) {
+	for _, conj := range splitAnd(on) {
+		cmp, isCmp := conj.(*sqlparse.CompareExpr)
+		if !isCmp || cmp.Op != "=" || cmp.Other == nil || cmp.Subquery != nil {
+			continue
+		}
+		switch {
+		case cmp.Column.Table == ref && prior[cmp.Other.Table]:
+			return cmp.Column.Name, cmp.Other.Table, cmp.Other.Name, true
+		case cmp.Other.Table == ref && prior[cmp.Column.Table]:
+			return cmp.Other.Name, cmp.Column.Table, cmp.Column.Name, true
+		}
+	}
+	return "", "", "", false
+}
+
+func hasForeignKey(tbl catalog.Table, column, refTable, refColumn string) bool {
+	for _, fk := range tbl.ForeignKeys {
+		if !containsFold(fk.Columns, column) {
+			continue
+		}
+		if !strings.EqualFold(shortName(fk.RefTable), shortName(refTable)) {
+			continue
+		}
+		if len(fk.RefColumns) == 0 || containsFold(fk.RefColumns, refColumn) {
+			return true
+		}
+	}
+	return false
+}
+
+func containsFold(list []string, want string) bool {
+	for _, item := range list {
+		if strings.EqualFold(item, want) {
+			return true
+		}
+	}
+	return false
 }
 
 // eliminateLeftJoins drops a LEFT JOIN whose right relation is not referenced

@@ -35,6 +35,10 @@ var (
 	createIndex  = regexp.MustCompile(`(?is)^create\s+(unique\s+)?index\s+(?:if\s+not\s+exists\s+)?(` + identPattern + `)\s+on\s+(` + identPattern + `)\s*\(([^)]*)\)`)
 	constraint   = regexp.MustCompile(`(?is)^(primary|unique|constraint|foreign|check|index|key)\b`)
 	primaryKey   = regexp.MustCompile(`(?is)primary\s+key\s*\(([^)]*)\)`)
+	uniqueKey    = regexp.MustCompile(`(?is)unique(?:\s+key\s+` + identPattern + `)?\s*\(([^)]*)\)`)
+	foreignKey   = regexp.MustCompile(`(?is)foreign\s+key\s*\(([^)]*)\)\s+references\s+(` + identPattern + `)\s*(?:\(([^)]*)\))?`)
+	references   = regexp.MustCompile(`(?is)references\s+(` + identPattern + `)\s*(?:\(([^)]*)\))?`)
+	uniqueWord   = regexp.MustCompile(`(?i)\bunique\b`)
 	// rowDirective is a `-- rows: N` comment annotating the next CREATE TABLE.
 	rowDirective = regexp.MustCompile(`(?i)^--\s*rows\s*:\s*([0-9]+)\s*$`)
 )
@@ -276,13 +280,24 @@ func buildTable(name, body string) Table {
 					t.Indexes = append(t.Indexes, pk)
 				}
 			}
+			if uq := uniqueKey.FindStringSubmatch(part); uq != nil && !strings.Contains(strings.ToLower(part), "primary") {
+				addUniqueColumns(&t, name, columnList(uq[1]))
+			}
+			if fk := foreignKey.FindStringSubmatch(part); fk != nil {
+				t.ForeignKeys = append(t.ForeignKeys, ForeignKey{
+					Columns:    columnList(fk[1]),
+					RefTable:   lastPart(fk[2]),
+					RefColumns: columnList(fk[3]),
+				})
+			}
 			continue
 		}
 		columnName := leadingIdent(part)
 		if columnName == "" {
 			continue
 		}
-		inlinePK := strings.Contains(strings.ToLower(part), "primary key")
+		lower := strings.ToLower(part)
+		inlinePK := strings.Contains(lower, "primary key")
 		t.Columns = append(t.Columns, Column{
 			Name: columnName, Distinct: DefaultRows / 10, Indexed: inlinePK,
 			Type: columnType(part),
@@ -290,8 +305,58 @@ func buildTable(name, body string) Table {
 		if inlinePK {
 			t.Indexes = append(t.Indexes, Index{Name: "pk_" + name, Columns: []string{columnName}, Unique: true})
 		}
+		if uniqueWord.MatchString(lower) && !inlinePK {
+			addUniqueColumns(&t, name, []string{columnName})
+		}
+		if ref := references.FindStringSubmatch(part); ref != nil {
+			t.ForeignKeys = append(t.ForeignKeys, ForeignKey{
+				Columns:    []string{columnName},
+				RefTable:   lastPart(ref[1]),
+				RefColumns: columnList(ref[2]),
+			})
+		}
 	}
 	return t
+}
+
+func columnList(list string) []string {
+	var out []string
+	for _, part := range splitTop(list, ',') {
+		if name := leadingIdent(part); name != "" {
+			out = append(out, name)
+		}
+	}
+	return out
+}
+
+func addUniqueColumns(t *Table, tableName string, columns []string) {
+	idx := Index{Name: "uq_" + tableName, Unique: true, Columns: append([]string{}, columns...)}
+	if len(idx.Columns) == 0 {
+		return
+	}
+	for _, existing := range t.Indexes {
+		if existing.Unique && sameColumns(existing.Columns, idx.Columns) {
+			return
+		}
+	}
+	for _, col := range idx.Columns {
+		if i := columnIndex(t.Columns, col); i >= 0 {
+			t.Columns[i].Indexed = true
+		}
+	}
+	t.Indexes = append(t.Indexes, idx)
+}
+
+func sameColumns(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if !strings.EqualFold(a[i], b[i]) {
+			return false
+		}
+	}
+	return true
 }
 
 // columnIndex finds a declared column by name so a table-level constraint can

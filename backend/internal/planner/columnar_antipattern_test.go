@@ -15,9 +15,22 @@ func chainCatalog() catalog.Catalog {
 		return catalog.Column{Name: name, Distinct: distinct}
 	}
 	return catalog.Catalog{Tables: []catalog.Table{
-		{Name: "a", Rows: 1_000_000, PageSize: 8192, Columns: []catalog.Column{col("id", 1_000_000), col("k", 500_000)}},
-		{Name: "b", Rows: 2_000_000, PageSize: 8192, Columns: []catalog.Column{col("id", 2_000_000), col("k", 100_000)}},
-		{Name: "c", Rows: 3_000_000, PageSize: 8192, Columns: []catalog.Column{col("id", 3_000_000), col("k", 100_000)}},
+		{
+			Name: "a", Rows: 1_000_000, PageSize: 8192,
+			Columns:     []catalog.Column{col("id", 1_000_000), col("k", 500_000)},
+			ForeignKeys: []catalog.ForeignKey{{Columns: []string{"k"}, RefTable: "b", RefColumns: []string{"id"}}},
+		},
+		{
+			Name: "b", Rows: 2_000_000, PageSize: 8192,
+			Columns:     []catalog.Column{col("id", 2_000_000), col("k", 100_000)},
+			Indexes:     []catalog.Index{{Name: "pk_b", Columns: []string{"id"}, Unique: true}},
+			ForeignKeys: []catalog.ForeignKey{{Columns: []string{"k"}, RefTable: "c", RefColumns: []string{"id"}}},
+		},
+		{
+			Name: "c", Rows: 3_000_000, PageSize: 8192,
+			Columns: []catalog.Column{col("id", 3_000_000), col("k", 100_000)},
+			Indexes: []catalog.Index{{Name: "pk_c", Columns: []string{"id"}, Unique: true}},
+		},
 	}}
 }
 

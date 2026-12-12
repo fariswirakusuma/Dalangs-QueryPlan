@@ -17,6 +17,46 @@ export interface PeerResult {
 
 const LOCAL_DEV_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', '::1']);
 
+function bareHost(hostname: string): string {
+	return hostname.replace(/^\[|\]$/g, '').toLowerCase();
+}
+
+function isPrivateIp(host: string): boolean {
+	const v4 = host.split('.');
+	if (v4.length === 4 && v4.every((part) => /^\d{1,3}$/.test(part))) {
+		const [a, b] = v4.map(Number);
+		return (
+			a === 0 ||
+			a === 10 ||
+			a === 127 ||
+			(a === 169 && b === 254) ||
+			(a === 172 && b >= 16 && b <= 31) ||
+			(a === 192 && b === 168)
+		);
+	}
+	if (host === '::1' || host === '::') return true;
+	if (host.startsWith('fe80:') || host.startsWith('fc') || host.startsWith('fd')) return true;
+	if (host.startsWith('::ffff:')) return isPrivateIp(host.slice('::ffff:'.length));
+	return false;
+}
+
+/**
+ * A user-supplied peer/MCP URL must not target a private or link-local address.
+ * This blocks literal-IP SSRF and metadata endpoints; DNS rebinding cannot be
+ * fully defeated in the browser, so a server-side egress proxy is still the
+ * strong isolation boundary. Localhost stays allowed for development.
+ */
+function rejectPrivateHost(url: URL): void {
+	const host = bareHost(url.hostname);
+	if (LOCAL_DEV_HOSTS.has(url.hostname) || LOCAL_DEV_HOSTS.has(host)) return;
+	if (host.endsWith('.local')) {
+		throw new Error('peer/MCP URLs must not target a .local host');
+	}
+	if (isPrivateIp(host)) {
+		throw new Error('peer/MCP URLs must not target a private or link-local address');
+	}
+}
+
 /** Template placeholders and stray whitespace are never a fetchable URL. */
 function rejectUnsafe(raw: string): string {
 	const trimmed = raw.trim();
@@ -47,6 +87,7 @@ export function validateMcpUrl(rawUrl: string): string {
 	if (url.protocol !== 'https:' && !allowedHttp) {
 		throw new Error('MCP endpoint URL must use HTTPS (only localhost may use HTTP)');
 	}
+	rejectPrivateHost(url);
 	return url.toString();
 }
 
@@ -96,6 +137,7 @@ export function parsePeerReference(rawUrl: string): PeerReference {
 	if (url.protocol !== 'https:' && !allowedHttp) {
 		throw new Error('peer URL must use HTTPS (only localhost may use HTTP)');
 	}
+	rejectPrivateHost(url);
 	if (url.pathname.endsWith('.json')) return { manifestUrl: url.toString() };
 	const path = url.pathname.replace(/\/+$/, '');
 	const segments = path.split('/').filter(Boolean);
@@ -137,6 +179,7 @@ export function validatePeerUrl(rawUrl: string): string {
 	if (url.protocol !== 'https:' && !allowedHttp) {
 		throw new Error('peer URL must use HTTPS (only localhost may use HTTP)');
 	}
+	rejectPrivateHost(url);
 	if (!url.pathname.endsWith('.json')) {
 		url.pathname = `${url.pathname.replace(/\/+$/, '')}/agent-manifest.json`;
 	}
@@ -179,5 +222,6 @@ export function resolvePeerDefinitionUrl(rawDefUrl: unknown, manifestUrl: string
 	if (resolved.protocol !== 'https:' && !allowedHttp) {
 		throw new Error('peer network definition URL must use HTTPS (localhost may use HTTP)');
 	}
+	rejectPrivateHost(resolved);
 	return resolved.toString();
 }

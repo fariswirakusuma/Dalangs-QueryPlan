@@ -25,6 +25,14 @@ describe('validateMcpUrl', () => {
 		expect(() => validateMcpUrl('https://tools.test/a b/mcp')).toThrow(/angle brackets|placeholders/);
 		expect(() => parsePeerReference('https://peer.test/<')).toThrow(/angle brackets|placeholders/);
 	});
+
+	it('rejects private, loopback, and link-local IP literals off localhost', () => {
+		for (const host of ['10.0.0.5', '172.20.1.2', '192.168.1.8', '169.254.169.254', '0.0.0.0']) {
+			expect(() => validateMcpUrl(`https://${host}/mcp`)).toThrow(/private|link-local/);
+		}
+		expect(() => parsePeerReference('https://[fe80::1]/agents/peer')).toThrow(/private|link-local/);
+		expect(() => parsePeerReference('https://metadata.local/agents/peer')).toThrow(/\.local/);
+	});
 });
 
 describe('parsePeerReference', () => {
@@ -79,12 +87,15 @@ describe('resolvePeerDefinitionUrl', () => {
 		);
 	});
 
-	it('rejects credentials and protocol-relative URLs', () => {
+	it('rejects credentials, protocol-relative URLs, and private literals', () => {
 		expect(() =>
 			resolvePeerDefinitionUrl('https://user:pass@cdn.example/network.json', 'https://peer.example/agent-manifest.json')
 		).toThrow(/credentials/);
 		expect(() => resolvePeerDefinitionUrl('//cdn.example/network.json', 'https://peer.example/agent-manifest.json')).toThrow(
 			/protocol-relative/
 		);
+		expect(() =>
+			resolvePeerDefinitionUrl('https://10.0.0.5/network.json', 'https://peer.example/agent-manifest.json')
+		).toThrow(/private|link-local/);
 	});
 });

@@ -27,7 +27,8 @@
         { "name": "region", "distinct": 4200, "indexed": false, "type": "text" },
         { "name": "postal_code", "distinct": 9500000, "indexed": false, "type": "text" }
       ],
-      "indexes": [{ "name": "pk_addresses", "columns": ["address_id"], "unique": true }]
+      "indexes": [{ "name": "pk_addresses", "columns": ["address_id"], "unique": true }],
+      "foreignKeys": [{ "columns": ["customer_id"], "refTable": "customers", "refColumns": ["customer_id"] }]
     },
     {
       "name": "merchants",
@@ -79,6 +80,10 @@
       "indexes": [
         { "name": "pk_products", "columns": ["product_id"], "unique": true },
         { "name": "idx_products_category", "columns": ["category_id"], "unique": false }
+      ],
+      "foreignKeys": [
+        { "columns": ["category_id"], "refTable": "categories", "refColumns": ["category_id"] },
+        { "columns": ["merchant_id"], "refTable": "merchants", "refColumns": ["merchant_id"] }
       ]
     },
     {
@@ -93,7 +98,8 @@
         { "name": "starts_at", "distinct": 900000, "indexed": false, "type": "timestamptz" },
         { "name": "ends_at", "distinct": 900000, "indexed": false, "type": "timestamptz" }
       ],
-      "indexes": [{ "name": "pk_promotions", "columns": ["promotion_id"], "unique": true }]
+      "indexes": [{ "name": "pk_promotions", "columns": ["promotion_id"], "unique": true }],
+      "foreignKeys": [{ "columns": ["merchant_id"], "refTable": "merchants", "refColumns": ["merchant_id"] }]
     },
     {
       "name": "orders",
@@ -112,6 +118,11 @@
         { "name": "pk_orders", "columns": ["order_id"], "unique": true },
         { "name": "idx_orders_customer", "columns": ["customer_id"], "unique": false },
         { "name": "idx_orders_merchant", "columns": ["merchant_id"], "unique": false }
+      ],
+      "foreignKeys": [
+        { "columns": ["customer_id"], "refTable": "customers", "refColumns": ["customer_id"] },
+        { "columns": ["merchant_id"], "refTable": "merchants", "refColumns": ["merchant_id"] },
+        { "columns": ["promotion_id"], "refTable": "promotions", "refColumns": ["promotion_id"] }
       ]
     },
     {
@@ -130,6 +141,11 @@
       "indexes": [
         { "name": "pk_order_items", "columns": ["order_item_id"], "unique": true },
         { "name": "idx_order_items_order", "columns": ["order_id"], "unique": false }
+      ],
+      "foreignKeys": [
+        { "columns": ["order_id"], "refTable": "orders", "refColumns": ["order_id"] },
+        { "columns": ["product_id"], "refTable": "products", "refColumns": ["product_id"] },
+        { "columns": ["warehouse_id"], "refTable": "warehouses", "refColumns": ["warehouse_id"] }
       ]
     },
     {
@@ -148,6 +164,10 @@
       "indexes": [
         { "name": "pk_shipments", "columns": ["shipment_id"], "unique": true },
         { "name": "idx_shipments_order", "columns": ["order_id"], "unique": false }
+      ],
+      "foreignKeys": [
+        { "columns": ["order_id"], "refTable": "orders", "refColumns": ["order_id"] },
+        { "columns": ["warehouse_id"], "refTable": "warehouses", "refColumns": ["warehouse_id"] }
       ]
     }
   ]

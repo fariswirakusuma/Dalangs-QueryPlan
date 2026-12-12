@@ -17,11 +17,12 @@ func rewriteCatalog() catalog.Catalog {
 			{Name: "id", Distinct: 100_000, Indexed: true, Type: "integer"},
 			{Name: "customer_id", Distinct: 25_000, Type: "integer"},
 			{Name: "status", Distinct: 5, Type: "text"},
-		}, Indexes: []catalog.Index{{Name: "pk_orders", Columns: []string{"id"}, Unique: true}}},
+		}, Indexes: []catalog.Index{{Name: "pk_orders", Columns: []string{"id"}, Unique: true}},
+			ForeignKeys: []catalog.ForeignKey{{Columns: []string{"customer_id"}, RefTable: "customers", RefColumns: []string{"id"}}}},
 		{Name: "customers", Rows: 50_000, PageSize: 8192, Columns: []catalog.Column{
 			{Name: "id", Distinct: 50_000, Indexed: true, Type: "integer"},
 			{Name: "country", Distinct: 40, Type: "text"},
-		}},
+		}, Indexes: []catalog.Index{{Name: "pk_customers", Columns: []string{"id"}, Unique: true}}},
 		{Name: "items", Rows: 50_000, PageSize: 8192, Columns: []catalog.Column{
 			{Name: "id", Distinct: 50_000, Indexed: true, Type: "integer"},
 			{Name: "order_id", Distinct: 40_000, Type: "integer"},
@@ -90,34 +91,37 @@ func TestAnalyzeUncorrelatedInGetsDecorrelationAdvice(t *testing.T) {
 	}
 }
 
-func TestRewriteUnusedJoins(t *testing.T) {
-	cases := []struct {
-		name string
-		sql  string
-		ref  string
-	}{
-		{"inner", `SELECT o.id FROM orders o JOIN customers c ON c.id = o.customer_id`, "c"},
-		{"left non-unique", `SELECT o.id FROM orders o LEFT JOIN customers c ON c.country = o.status`, "c"},
+func TestRewriteUnusedJoinWithForeignKey(t *testing.T) {
+	normal, rewrite := analyzeBoth(t, `SELECT o.id FROM orders o JOIN customers c ON c.id = o.customer_id`)
+	want := "redundant_join:c"
+	if !hasFeature(normal.Features, want) {
+		t.Fatalf("%q missing: %v", want, normal.Features)
 	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			normal, rewrite := analyzeBoth(t, tc.sql)
-			want := "redundant_join:" + tc.ref
-			if !hasFeature(normal.Features, want) {
-				t.Fatalf("%q missing: %v", want, normal.Features)
-			}
-			if len(normal.Tables) != 2 || len(rewrite.Tables) != 1 {
-				t.Fatalf("normal/rewrite tables = %v/%v", normal.Tables, rewrite.Tables)
-			}
-			kind, detail := bottleneckOf(normal)
-			if kind != BottleneckRedundantJoin || !strings.Contains(detail, tc.ref) {
-				t.Fatalf("bottleneck = %q (%q), want REDUNDANT_JOIN naming %q", kind, detail, tc.ref)
-			}
-			t.Logf("normal=%.2f rewrite=%.2f", normal.Total, rewrite.Total)
-			if !(rewrite.Total < normal.Total) {
-				t.Fatalf("rewrite total %.2f is not below normal %.2f", rewrite.Total, normal.Total)
-			}
-		})
+	if len(normal.Tables) != 2 || len(rewrite.Tables) != 1 {
+		t.Fatalf("normal/rewrite tables = %v/%v", normal.Tables, rewrite.Tables)
+	}
+	kind, detail := bottleneckOf(normal)
+	if kind != BottleneckRedundantJoin || !strings.Contains(detail, "c") {
+		t.Fatalf("bottleneck = %q (%q), want REDUNDANT_JOIN naming c", kind, detail)
+	}
+	if !(rewrite.Total < normal.Total) {
+		t.Fatalf("rewrite total %.2f is not below normal %.2f", rewrite.Total, normal.Total)
+	}
+}
+
+func TestUnusedJoinWithoutForeignKeyIsNotPruned(t *testing.T) {
+	sql := `SELECT o.id FROM orders o JOIN customers c ON c.country = o.status`
+	normal, rewrite := analyzeBoth(t, sql)
+	if !hasFeature(normal.Features, "redundant_join:c") {
+		t.Fatalf("redundant join not reported: %v", normal.Features)
+	}
+	if len(normal.Tables) != 2 || len(rewrite.Tables) != 2 {
+		t.Fatalf("normal/rewrite tables = %v/%v; an unproven INNER join must stay",
+			normal.Tables, rewrite.Tables)
+	}
+	if rewrite.Total != normal.Total {
+		t.Fatalf("unproven join changed the cost: normal=%.2f rewrite=%.2f",
+			normal.Total, rewrite.Total)
 	}
 }
 

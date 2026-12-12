@@ -42,6 +42,15 @@ that boundary and `scripts/verify.sh` keeps both Dockerfiles honest.
   the bundle), so store them as Vercel Config, never as Secrets. `UPSTREAM_KEY`
   never goes in a `VITE_*` variable.
 
+## Edge limits
+
+The in-container rate limiter is per warm Lambda container and resets on cold
+start. `cmd/lambda` overwrites `X-Forwarded-For` with the Function URL
+`sourceIp`, and the proxy trusts that header only over loopback, so a browser
+cannot spoof its key. That is a best-effort backstop, not a global quota: put a
+CloudFront/WAF rate-based rule and a Lambda concurrency cap in front when the
+deployment needs a hard per-IP or global limit.
+
 ## Production pre-flight
 
 The frontend origin has one source of truth: `network.origin` in
