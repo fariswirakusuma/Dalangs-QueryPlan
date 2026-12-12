@@ -27,6 +27,9 @@ func ProjectProfile(cat catalog.Catalog, spec PlanSpec, candidates []catalog.Ind
 		if !ok {
 			continue
 		}
+		if IndexDDLFor(tbl, cand, dialect) == "" {
+			continue
+		}
 		after, err := ComputeProfile(cat.WithTable(tbl.EnsureIndex(cand)), spec, dialect)
 		if err != nil {
 			return Result{}, err
@@ -42,7 +45,9 @@ func ProjectProfile(cat catalog.Catalog, spec PlanSpec, candidates []catalog.Ind
 	}
 	for _, idx := range applied {
 		if tbl, ok := cat.Table(targetTable(idx, spec)); ok {
-			res.ExportSQL += IndexDDLFor(tbl, idx, dialect) + "\n"
+			if ddl := IndexDDLFor(tbl, idx, dialect); ddl != "" {
+				res.ExportSQL += ddl + "\n"
+			}
 		}
 	}
 
