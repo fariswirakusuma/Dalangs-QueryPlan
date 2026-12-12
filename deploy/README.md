@@ -51,6 +51,10 @@ cannot spoof its key. That is a best-effort backstop, not a global quota: put a
 CloudFront/WAF rate-based rule and a Lambda concurrency cap in front when the
 deployment needs a hard per-IP or global limit.
 
+- **Spend cap:** reserved concurrency bounds Lambda execution, not upstream token
+  spend. Set a monthly or daily credit limit on the upstream provider key, and
+  keep the default free-tier model allow-list small while the demo URL is public.
+
 ## Production pre-flight
 
 The frontend origin has one source of truth: `network.origin` in

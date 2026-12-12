@@ -145,6 +145,41 @@ func TestMCPReachesFixtureThroughShim(t *testing.T) {
 	}
 }
 
+// The shim rebuilds headers through proxy.InboundHeaders. If "origin" ever left
+// that allowlist, every browser POST would answer 403 origin_required.
+func TestOriginHeaderIsForwardedToTheProxy(t *testing.T) {
+	headers := proxy.InboundHeaders(map[string]string{
+		"Origin":          testOrigin,
+		"x-amzn-trace-id": "Root=1-abc",
+	})
+	if got := headers.Get("Origin"); got != testOrigin {
+		t.Fatalf("shim dropped Origin: %q", got)
+	}
+
+	s := newTestShim(t, "http://127.0.0.1:1/v1/chat/completions")
+	resp, err := s.Handle(context.Background(), urlEvent(http.MethodPost, "/api/mcp", map[string]string{
+		"origin":       testOrigin,
+		"content-type": "application/json",
+	}, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))
+	if err != nil {
+		t.Fatalf("handle: %v", err)
+	}
+	if status, _, body := readResponse(t, resp); status != http.StatusOK {
+		t.Fatalf("POST with Origin through the shim: %d (%s)", status, body)
+	}
+
+	// And the shim never invents one: the guard still fails closed without it.
+	resp, err = s.Handle(context.Background(), urlEvent(http.MethodPost, "/api/mcp", map[string]string{
+		"content-type": "application/json",
+	}, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))
+	if err != nil {
+		t.Fatalf("handle: %v", err)
+	}
+	if status, _, body := readResponse(t, resp); status != http.StatusForbidden || !strings.Contains(body, "origin_required") {
+		t.Fatalf("POST without Origin through the shim: %d (%s)", status, body)
+	}
+}
+
 func TestPreflightFromAllowedOrigin(t *testing.T) {
 	s := newTestShim(t, "http://127.0.0.1:1/v1/chat/completions")
 	resp, err := s.Handle(context.Background(), urlEvent(http.MethodOptions, "/api/chat", map[string]string{

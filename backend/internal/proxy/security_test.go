@@ -98,6 +98,46 @@ func TestForeignOriginFailsClosed(t *testing.T) {
 	}
 }
 
+// CORS constrains browsers only, so a non-browser client that sends no Origin
+// would otherwise spend the publisher's upstream key. Every mutating method must
+// present an allowlisted Origin; only the safe methods a probe uses stay open.
+func TestMissingOriginFailsClosedOnMutatingRoutes(t *testing.T) {
+	calls := atomic.Int32{}
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+	}))
+	defer provider.Close()
+
+	cfg := testConfig()
+	cfg.UpstreamURL = provider.URL
+	app := New(cfg)
+
+	for name, tc := range map[string]struct{ method, target, body string }{
+		"chat":      {http.MethodPost, "/api/chat", `{"messages":[{"role":"user","content":"hi"}]}`},
+		"mcp":       {http.MethodPost, "/api/mcp", `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`},
+		"preflight": {http.MethodOptions, "/api/chat", ""},
+	} {
+		resp, body := call(t, app, tc.method, tc.target, tc.body, nil)
+		if resp.StatusCode != http.StatusForbidden {
+			t.Errorf("%s: want 403, got %d (%s)", name, resp.StatusCode, body)
+		}
+		if !strings.Contains(body, "origin_required") {
+			t.Errorf("%s: body: %s", name, body)
+		}
+		if resp.Header.Get("Access-Control-Allow-Origin") != "" {
+			t.Errorf("%s: a no-Origin refusal must not receive an allow-origin header", name)
+		}
+	}
+	if calls.Load() != 0 {
+		t.Fatalf("a request without an Origin reached the upstream %d times", calls.Load())
+	}
+
+	// The distroless readiness probe and the compose healthcheck are GETs.
+	if resp, body := call(t, app, http.MethodGet, "/healthz", "", nil); resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /healthz without Origin: %d (%s)", resp.StatusCode, body)
+	}
+}
+
 func TestPreflightFromForeignOriginFailsClosed(t *testing.T) {
 	app := New(testConfig())
 	resp, body := call(t, app, http.MethodOptions, "/api/chat", "",
