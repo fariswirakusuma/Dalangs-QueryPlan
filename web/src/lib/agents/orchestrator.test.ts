@@ -1161,7 +1161,10 @@ describe('observable tool calls', () => {
 		vi.stubGlobal(
 			'fetch',
 			vi.fn((url: string | URL | Request, init?: RequestInit) => {
-				if (String(url).startsWith('https://peer.example')) {
+				const target = url instanceof Request ? url.url : String(url);
+				// Relative app paths resolve against a dummy base so the origin
+				// comparison is a real parse, not a prefix test.
+				if (new URL(target, 'https://app.invalid').origin === 'https://peer.example') {
 					return new Promise<Response>((_resolve, reject) => {
 						init?.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')));
 					});
