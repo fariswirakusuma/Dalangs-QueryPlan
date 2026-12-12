@@ -36,7 +36,7 @@ import {
 } from '#lib/assistant/assistant';
 import { AgentRuntime, type ActionClient, type PeerResult, type RunResult } from './orchestrator';
 import { composeSummary, detectBottleneck, projectIndexes } from './wasmVerifierTool';
-import { toRunError, type RunError } from './errors';
+import { isAbort, toRunError, type RunError } from './errors';
 import { exampleQuery } from './examples';
 import { BatchClient, statementsBatch } from './batchClient';
 import { ModelPolicyError, preflightModel, type ModelSlot } from './modelPolicy';
@@ -1096,9 +1096,12 @@ export class PlaygroundSession {
 			try {
 				this.result = await this.#computeBaseline(controller.signal);
 				this.#finishStage('wasm grounding');
-			} catch {
-				// a bad query is reported by the run itself
+			} catch (error) {
+				// a bad query is reported by the run itself; a visitor cancel must
+				// reach the outer catch so the UI says "Run cancelled" instead of
+				// silently stopping in the Wasm phase.
 				this.#stage('wasm grounding', 'failed');
+				if (controller.signal.aborted || isAbort(error)) throw error;
 			}
 			if (controller.signal.aborted) return;
 

@@ -26,10 +26,20 @@ export interface RunError {
 }
 
 export function isAbort(error: unknown): boolean {
-	return (
-		(error instanceof DOMException && error.name === 'AbortError') ||
-		(error instanceof Error && (error.name === 'AbortError' || error.name === 'SupersededError'))
-	);
+	if (error instanceof DOMException) {
+		return error.name === 'AbortError' || /cancelled by the visitor/i.test(error.message);
+	}
+	if (error instanceof Error) {
+		return (
+			error.name === 'AbortError' ||
+			error.name === 'SupersededError' ||
+			// AbortController.abort('cancelled by the visitor') can surface the
+			// reason string as a plain Error instead of a DOMException.
+			/cancelled by the visitor/i.test(error.message)
+		);
+	}
+	// Some fetch implementations reject with the abort reason itself.
+	return typeof error === 'string' && /cancelled by the visitor/i.test(error);
 }
 
 export function toRunError(error: unknown): RunError {

@@ -11,10 +11,13 @@ test('aborts an inference run mid-stream', async ({ page }) => {
 	await expect(page.getByText('inference · router')).toBeVisible();
 
 	await page.getByRole('button', { name: 'Run Agentic Reasoning' }).click();
-	await expect(page.getByRole('button', { name: 'Stop' })).toBeVisible();
+	await expect(page.getByRole('button', { name: 'Stop Run' })).toBeVisible();
+	// Wait until the hang is inside the model stream, not the Wasm grounding
+	// phase, so this proves the inference transport itself is cancellable.
+	await expect(page.getByText(/Streaming response from router/)).toBeVisible();
 
-	await page.getByRole('button', { name: 'Stop' }).click();
-	await expect(page.getByRole('button', { name: 'Stop' })).toHaveCount(0);
+	await page.getByRole('button', { name: 'Stop Run' }).click();
+	await expect(page.getByRole('button', { name: 'Stop Run' })).toHaveCount(0);
 
 	const alert = page.getByRole('alert');
 	await expect(alert).toBeVisible();
