@@ -100,9 +100,12 @@ type ColumnRef struct {
 }
 
 // FuncCall is an aggregate in the SELECT list (`count(*)`, `sum(total)`).
+// Columns lists every column the argument expression reads, so a join used only
+// inside `SUM(a.x * b.y)` is not mistaken for an unused join.
 type FuncCall struct {
 	Name     string
 	Column   ColumnRef
+	Columns  []ColumnRef
 	HasArg   bool
 	Star     bool
 	Distinct bool // COUNT(DISTINCT col)
@@ -123,6 +126,7 @@ type ExprProjection struct {
 type WindowExpr struct {
 	Name        string
 	Column      ColumnRef
+	Columns     []ColumnRef
 	HasArg      bool
 	Star        bool
 	PartitionBy []ColumnRef

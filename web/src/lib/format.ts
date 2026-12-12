@@ -1,12 +1,24 @@
-// The five kinds the Wasm classifier emits; one shared map so no view invents
-// its own vocabulary.
+// Every kind the Wasm classifier emits; one shared map so no view invents its
+// own vocabulary.
 const BOTTLENECK_LABELS: Record<string, string> = {
 	missing_index: 'MISSING INDEX',
 	full_scan_optimal: 'FULL SCAN OPTIMAL',
 	write_amplification_reject: 'WRITE AMPLIFICATION',
 	non_sargable_predicate: 'NON-SARGABLE FILTER',
+	correlated_subquery: 'CORRELATED SUBQUERY',
+	redundant_join: 'REDUNDANT JOIN',
+	repeated_subquery_scan: 'REPEATED SUBQUERY SCAN',
+	unguarded_upsert: 'UNGUARDED UPSERT',
 	none: 'NONE'
 };
+
+/** Kinds fixed by rewriting the statement, not by adding an index. */
+export const REWRITE_BOTTLENECKS: ReadonlySet<string> = new Set([
+	'correlated_subquery',
+	'redundant_join',
+	'repeated_subquery_scan',
+	'unguarded_upsert'
+]);
 
 export function bottleneckLabel(kind: string): string {
 	return BOTTLENECK_LABELS[kind] ?? (kind ? kind.toUpperCase() : '—');
@@ -14,8 +26,15 @@ export function bottleneckLabel(kind: string): string {
 
 /** Red only for a fixable access-path problem; teal when the scan is optimal. */
 export function bottleneckTone(kind: string): 'bad' | 'warn' | 'ok' | 'neutral' {
-	if (kind === 'missing_index' || kind === 'non_sargable_predicate') return 'bad';
-	if (kind === 'write_amplification_reject') return 'warn';
+	if (
+		kind === 'missing_index' ||
+		kind === 'non_sargable_predicate' ||
+		kind === 'correlated_subquery' ||
+		kind === 'unguarded_upsert'
+	)
+		return 'bad';
+	if (kind === 'write_amplification_reject' || kind === 'redundant_join' || kind === 'repeated_subquery_scan')
+		return 'warn';
 	if (kind === 'full_scan_optimal' || kind === 'none') return 'ok';
 	return 'neutral';
 }

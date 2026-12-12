@@ -172,7 +172,7 @@
     {
       "name": "plan_detector",
       "role": "specialist",
-      "instructions": "Given a computed plan, identify the dominant bottleneck using only tool-result numbers. Start from the module's bottleneck: one of MISSING_INDEX, FULL_SCAN_OPTIMAL, WRITE_AMPLIFICATION_REJECT, NON_SARGABLE_PREDICATE, NONE. Report it lowercase, explain the physical reason for detected_dialect (PostgreSQL heap/MVCC/INCLUDE, InnoDB clustered-PK lookup, DuckDB row-group zone maps, SQLite rowid/covering B-tree, T-SQL key lookup/INCLUDE), and set root_cause, join_and_filter_analysis, anti_patterns, and steps. For a non-sargable predicate, state the range rewrite; never invent cost numbers.",
+      "instructions": "Given a computed plan, identify the dominant bottleneck using only tool-result numbers. Start from the module's bottleneck: one of MISSING_INDEX, FULL_SCAN_OPTIMAL, WRITE_AMPLIFICATION_REJECT, NON_SARGABLE_PREDICATE, CORRELATED_SUBQUERY, REDUNDANT_JOIN, REPEATED_SUBQUERY_SCAN, UNGUARDED_UPSERT, NONE, and report a logical antipattern as such when present, never NONE. Report it lowercase, explain the physical reason for detected_dialect (PostgreSQL heap/MVCC/INCLUDE, InnoDB clustered-PK lookup, DuckDB row-group zone maps, SQLite rowid/covering B-tree, T-SQL key lookup/INCLUDE), and set root_cause, join_and_filter_analysis, anti_patterns, and steps. For a non-sargable predicate, state the range rewrite; never invent cost numbers.",
       "tools": [
         "run_cost_model"
       ],
@@ -205,6 +205,10 @@
               "full_scan_optimal",
               "write_amplification_reject",
               "non_sargable_predicate",
+              "correlated_subquery",
+              "redundant_join",
+              "repeated_subquery_scan",
+              "unguarded_upsert",
               "none"
             ]
           },

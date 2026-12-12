@@ -701,6 +701,9 @@ func (p *parser) parseSelectFunction(stmt *SelectStmt) error {
 	p.next() // function name
 	p.next() // (
 	fn := FuncCall{Name: name.Text, Pos: name.Pos}
+	if close > start+1 && close <= len(p.tokens) {
+		fn.Columns = projectionColumns(p.tokens[start+2 : close])
+	}
 
 	if p.peek().IsKeyword("distinct") {
 		fn.Distinct = true
@@ -898,7 +901,7 @@ func (p *parser) skipArgs() error {
 
 func (p *parser) parseWindow(fn FuncCall) (WindowExpr, error) {
 	p.next() // OVER
-	win := WindowExpr{Name: fn.Name, Column: fn.Column, HasArg: fn.HasArg, Star: fn.Star, Pos: fn.Pos}
+	win := WindowExpr{Name: fn.Name, Column: fn.Column, Columns: fn.Columns, HasArg: fn.HasArg, Star: fn.Star, Pos: fn.Pos}
 	if tok := p.peek(); tok.Kind != KindLParen {
 		return WindowExpr{}, p.errorf(tok, "expected ( after OVER, found %s", tok.describe())
 	}

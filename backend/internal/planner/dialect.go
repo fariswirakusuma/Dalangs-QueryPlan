@@ -26,12 +26,32 @@ type DialectInfo struct {
 // Bottleneck kinds the classifier reports. Uppercase because they cross the
 // Wasm boundary as labels, not prose.
 const (
-	BottleneckMissingIndex       = "MISSING_INDEX"
-	BottleneckFullScanOptimal    = "FULL_SCAN_OPTIMAL"
-	BottleneckWriteAmplification = "WRITE_AMPLIFICATION_REJECT"
-	BottleneckNonSargable        = "NON_SARGABLE_PREDICATE"
-	BottleneckNone               = "NONE"
+	BottleneckMissingIndex         = "MISSING_INDEX"
+	BottleneckFullScanOptimal      = "FULL_SCAN_OPTIMAL"
+	BottleneckWriteAmplification   = "WRITE_AMPLIFICATION_REJECT"
+	BottleneckNonSargable          = "NON_SARGABLE_PREDICATE"
+	BottleneckCorrelatedSubquery   = "CORRELATED_SUBQUERY"
+	BottleneckRedundantJoin        = "REDUNDANT_JOIN"
+	BottleneckRepeatedSubqueryScan = "REPEATED_SUBQUERY_SCAN"
+	BottleneckUnguardedUpsert      = "UNGUARDED_UPSERT"
+	BottleneckNone                 = "NONE"
 )
+
+// HasRewrite reports whether the planner emitted a feature the rewrite (second)
+// analysis can remove. rpc and batch re-run Analyze with Rewrite=true only then,
+// so a query with no rewrite opportunity pays for one analysis.
+func HasRewrite(features []string) bool {
+	for _, f := range features {
+		switch f {
+		case "correlated_subquery", "correlated_exists", "repeated_subquery_scan", "subquery:in":
+			return true
+		}
+		if strings.HasPrefix(f, "redundant_join:") {
+			return true
+		}
+	}
+	return false
+}
 
 type cue struct {
 	pattern string
@@ -246,11 +266,30 @@ type Workload struct {
 	UsesIndex bool
 }
 
-// ClassifyBottleneck maps a scored workload onto the four published outcomes.
-// It is deliberately a pure function of numbers and features.
+// ClassifyBottleneck maps a scored workload onto the published outcomes. It is
+// deliberately a pure function of numbers and features. Antipattern features win
+// over the "already optimal" fallbacks so a rewrite is never reported as NONE.
 func ClassifyBottleneck(w Workload) (string, string) {
+	if featureEquals(w.Features, "unguarded_upsert") {
+		return BottleneckUnguardedUpsert, unguardedUpsertDetail(w)
+	}
 	if featureHasPrefix(w.Features, "non_sargable:") {
 		return BottleneckNonSargable, nonSargableDetail(w)
+	}
+	if featureEquals(w.Features, "correlated_subquery") || featureEquals(w.Features, "correlated_exists") {
+		return BottleneckCorrelatedSubquery, correlatedSubqueryDetail()
+	}
+	if refs := redundantRefs(w.Features); len(refs) > 0 {
+		return BottleneckRedundantJoin, redundantJoinDetail(refs)
+	}
+	if featureEquals(w.Features, "repeated_subquery_scan") {
+		return BottleneckRepeatedSubqueryScan, repeatedSubqueryScanDetail()
+	}
+	if featureEquals(w.Features, "subquery:in") {
+		// An uncorrelated IN still deserves the decorrelation advice: it is a
+		// semi-join, not an access-path question. Checked before the "optimal"
+		// fallbacks so it can never be reported as NONE.
+		return BottleneckCorrelatedSubquery, correlatedSubqueryDetail()
 	}
 	writeHeavy := w.WriteRatePerSec >= 500
 	if writeHeavy && (w.CandidateCount == 0 || w.BestReductionPct < 20) {
@@ -269,6 +308,52 @@ func ClassifyBottleneck(w Workload) (string, string) {
 		return BottleneckFullScanOptimal, fullScanDetail(w)
 	}
 	return BottleneckNone, "the current access path is already the cheapest path scored"
+}
+
+func featureEquals(features []string, want string) bool {
+	for _, f := range features {
+		if f == want {
+			return true
+		}
+	}
+	return false
+}
+
+func redundantRefs(features []string) []string {
+	var out []string
+	for _, f := range features {
+		if !strings.HasPrefix(f, "redundant_join:") {
+			continue
+		}
+		if ref := strings.TrimPrefix(f, "redundant_join:"); ref != "" {
+			out = append(out, ref)
+		}
+	}
+	return out
+}
+
+func correlatedSubqueryDetail() string {
+	return "the scalar/IN subquery re-probes the inner relation once per outer row; " +
+		"decorrelate it into a pre-aggregated LEFT JOIN or HashSemiJoin"
+}
+
+func redundantJoinDetail(refs []string) string {
+	return "join(s) " + strings.Join(refs, ", ") +
+		" are joined but never referenced outside their ON clause; prune them from the FROM clause"
+}
+
+func repeatedSubqueryScanDetail() string {
+	return "a relation is scanned by both the outer query and a scalar/aggregate subquery; " +
+		"materialise it once and reuse the aggregate"
+}
+
+func unguardedUpsertDetail(w Workload) string {
+	prefix := ""
+	if w.Table != "" {
+		prefix = w.Table + ": "
+	}
+	return prefix + "ON CONFLICT DO UPDATE rewrites unchanged rows; " +
+		"add WHERE ... IS DISTINCT FROM EXCLUDED... to skip no-op updates"
 }
 
 func featureHasPrefix(features []string, prefix string) bool {
@@ -369,4 +454,92 @@ func itoa(v int) string { return strconv.Itoa(v) }
 
 func ftoa(v float64) string {
 	return strconv.FormatFloat(round2(v), 'f', -1, 64)
+}
+
+// --- write-side classification -------------------------------------------
+
+// ClassifyWrite reports the write-side antipattern a DML statement carries, or
+// ("", "") when no rule matches. Sharing it between rpc and batch keeps a
+// simulated plan and a batch summary from disagreeing about the same SQL.
+func ClassifyWrite(sql, kind string, cat catalog.Catalog) (string, string) {
+	switch strings.ToLower(strings.TrimSpace(kind)) {
+	case "insert", "upsert":
+		loc := reDoUpdate.FindStringIndex(sql)
+		if loc != nil && reOnConflict.MatchString(sql) &&
+			!reIsDistinctFrom.MatchString(sql[loc[0]:]) {
+			target := writeTarget(sql)
+			detail := "ON CONFLICT DO UPDATE"
+			if target != "" {
+				detail += " on " + target
+			}
+			return BottleneckUnguardedUpsert, detail +
+				" rewrites unchanged rows; add WHERE ... IS DISTINCT FROM EXCLUDED... to skip no-op updates"
+		}
+	case "update", "delete":
+		loc := reInSubquery.FindStringIndex(sql)
+		if loc == nil {
+			return "", ""
+		}
+		m := reSubFrom.FindStringSubmatch(sql[loc[1]:])
+		if m == nil {
+			return "", ""
+		}
+		inner := strings.Trim(strings.TrimSpace(m[1]), "\"'`[]")
+		if inner == "" {
+			return "", ""
+		}
+		tbl, ok := lookupWriteTable(cat, inner)
+		if !ok || !tableIndexed(tbl) {
+			return BottleneckMissingIndex, "the inner subquery scans " + inner +
+				" without a supporting index; the write's inner access path is the problem: " +
+				"index the join column or decorrelate it into a HashSemiJoin"
+		}
+		return BottleneckCorrelatedSubquery, "the inner subquery on " + inner +
+			" is re-probed once per written row; the inner access path is the problem: " +
+			"decorrelate it into a HashSemiJoin so " + inner + " is read once"
+	}
+	return "", ""
+}
+
+var (
+	reOnConflict     = regexp.MustCompile(`(?is)\bon\s+conflict\b`)
+	reDoUpdate       = regexp.MustCompile(`(?is)\bdo\s+update\b`)
+	reIsDistinctFrom = regexp.MustCompile(`(?is)\bis\s+distinct\s+from\b`)
+	reInsertInto     = regexp.MustCompile(`(?is)\binto\s+([^\s(;]+)`)
+	reInSubquery     = regexp.MustCompile(`(?is)\bin\s*\(\s*select\b`)
+	reSubFrom        = regexp.MustCompile(`(?is)\bfrom\s+([^\s(),;]+)`)
+)
+
+func writeTarget(sql string) string {
+	if m := reInsertInto.FindStringSubmatch(sql); m != nil {
+		return strings.Trim(strings.TrimSpace(m[1]), "\"'`[]")
+	}
+	return ""
+}
+
+// lookupWriteTable mirrors the resolver's leniency: an exact name first, then
+// the same short name, so a schema-qualified target still finds its statistics.
+func lookupWriteTable(cat catalog.Catalog, name string) (catalog.Table, bool) {
+	if tbl, ok := cat.Table(name); ok {
+		return tbl, true
+	}
+	short := shortName(name)
+	for _, tbl := range cat.Tables {
+		if shortName(tbl.Name) == short {
+			return tbl, true
+		}
+	}
+	return catalog.Table{}, false
+}
+
+func tableIndexed(tbl catalog.Table) bool {
+	if len(tbl.Indexes) > 0 {
+		return true
+	}
+	for _, col := range tbl.Columns {
+		if col.Indexed {
+			return true
+		}
+	}
+	return false
 }

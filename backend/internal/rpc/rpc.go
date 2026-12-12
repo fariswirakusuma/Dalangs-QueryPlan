@@ -280,16 +280,52 @@ func dispatch(req Request, timing *dispatchTiming) (json.RawMessage, error) {
 				MaxDepth:     16,
 				Dialect:      p.Dialect,
 			})
+			// A rewrite-able antipattern gets a second analysis priced as the
+			// projected plan; everything else keeps the single run.
+			var rewrite *planner.Result
+			if aerr == nil && planner.HasRewrite(analysis.Features) {
+				projected, rerr := planner.Analyze(p.SQL, p.Catalog, planner.Options{
+					MaxRelations: 32,
+					MaxDepth:     16,
+					Dialect:      p.Dialect,
+					Rewrite:      true,
+				})
+				if rerr == nil {
+					rewrite = &projected
+				}
+			}
 			usePlanner := func() {
 				features = analysis.Features
 				dialectInfo = analysis.Dialect
 				timing.costSolveMS = analysis.PlanMS
 				root := analysis.Root
+				after := root
+				afterTotal := analysis.Total
+				if rewrite != nil && rewrite.Total < analysis.Total {
+					after = rewrite.Root
+					afterTotal = rewrite.Total
+				}
 				result = &cost.Result{
 					Before:   cost.Plan{Root: root, Total: analysis.Total},
-					After:    cost.Plan{Root: root, Total: analysis.Total},
+					After:    cost.Plan{Root: after, Total: afterTotal},
 					Spec:     analysis.Spec,
-					PlanTree: &cost.PlanTreeResult{Baseline: root, Projected: root},
+					PlanTree: &cost.PlanTreeResult{Baseline: root, Projected: after},
+				}
+				// A rewrite-able query can still have a cheaper index. Keep the
+				// rewrite as the projected plan but publish the candidates so the
+				// UI never claims no index improves a scan that has one.
+				if rewrite != nil && analysis.Projectable {
+					started := time.Now()
+					if projected, perr := cost.ProjectProfile(p.Catalog, analysis.Spec, p.Candidates, dialectInfo.Name); perr == nil {
+						result.Candidates = projected.Candidates
+						result.Recommended = projected.Recommended
+						result.ExportSQL = projected.ExportSQL
+						result.Warnings = projected.Warnings
+					}
+					timing.costSolveMS += float64(time.Since(started).Nanoseconds()) / 1e6
+				}
+				if analysis.Total > 0 && afterTotal < analysis.Total {
+					result.DeltaPercent = (analysis.Total - afterTotal) / analysis.Total * 100
 				}
 			}
 			switch {
@@ -305,6 +341,9 @@ func dispatch(req Request, timing *dispatchTiming) (json.RawMessage, error) {
 					return nil, compileErr
 				}
 				// Aggregations, CTEs and expressions lower through the DAG planner.
+				usePlanner()
+			case aerr == nil && planner.HasRewrite(analysis.Features):
+				// A rewrite-able antipattern must not be reported as optimal.
 				usePlanner()
 			case aerr == nil && !analysis.Projectable:
 				// The single-block lowering succeeded, but the block carries an

@@ -317,6 +317,9 @@ func referencedColumns(body *sqlparse.SelectStmt, sources []*source, s *source) 
 		if fn.HasArg {
 			add(fn.Column)
 		}
+		for _, col := range fn.Columns {
+			add(col)
+		}
 	}
 	for _, expr := range body.Exprs {
 		for _, ref := range expr.Columns {
@@ -326,6 +329,9 @@ func referencedColumns(body *sqlparse.SelectStmt, sources []*source, s *source) 
 	for _, win := range body.Windows {
 		if win.HasArg {
 			add(win.Column)
+		}
+		for _, col := range win.Columns {
+			add(col)
 		}
 		for _, ref := range win.PartitionBy {
 			add(ref)

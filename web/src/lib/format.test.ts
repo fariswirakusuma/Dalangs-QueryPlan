@@ -1,10 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { bottleneckLabel, bottleneckTone, formatDuration } from './format';
+import { REWRITE_BOTTLENECKS, bottleneckLabel, bottleneckTone, formatDuration } from './format';
 
 describe('bottleneck labels', () => {
 	it('names every kind the classifier emits', () => {
 		expect(bottleneckLabel('missing_index')).toBe('MISSING INDEX');
 		expect(bottleneckLabel('full_scan_optimal')).toBe('FULL SCAN OPTIMAL');
+		expect(bottleneckLabel('correlated_subquery')).toBe('CORRELATED SUBQUERY');
+		expect(bottleneckLabel('redundant_join')).toBe('REDUNDANT JOIN');
+		expect(bottleneckLabel('repeated_subquery_scan')).toBe('REPEATED SUBQUERY SCAN');
+		expect(bottleneckLabel('unguarded_upsert')).toBe('UNGUARDED UPSERT');
 		expect(bottleneckLabel('')).toBe('—');
 	});
 
@@ -13,6 +17,14 @@ describe('bottleneck labels', () => {
 		expect(bottleneckTone('write_amplification_reject')).toBe('warn');
 		expect(bottleneckTone('full_scan_optimal')).toBe('ok');
 		expect(bottleneckTone('none')).toBe('ok');
+	});
+
+	it('tones the rewrite kids by how bad the statement is', () => {
+		expect(bottleneckTone('correlated_subquery')).toBe('bad');
+		expect(bottleneckTone('unguarded_upsert')).toBe('bad');
+		expect(bottleneckTone('redundant_join')).toBe('warn');
+		expect(bottleneckTone('repeated_subquery_scan')).toBe('warn');
+		expect(REWRITE_BOTTLENECKS.size).toBe(4);
 	});
 });
 

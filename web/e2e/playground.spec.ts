@@ -263,7 +263,7 @@ test('every preset example query runs against its own catalog', async ({ page })
 		await page.locator('#preset').selectOption({ label: preset });
 		await runPlan(page);
 		await expect(page.getByRole('alert')).toHaveCount(0);
-		await expect(panel(page, 'Plan cost')).toContainText(/% cheaper|No change proposed/);
+		await expect(panel(page, 'Plan cost')).toContainText(/% cheaper|No change proposed|Rewrite recommended/);
 		if (preset === 'SQLite · Write-Heavy Telemetry') {
 			await expect(panel(page, 'Plan cost')).toContainText('No change proposed');
 			await expect(panel(page, 'Plan cost')).toContainText('WRITE AMPLIFICATION');

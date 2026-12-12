@@ -29,7 +29,7 @@ func preset(t *testing.T, dialect string, sql string, tables ...catalog.Table) P
 // that only ever shows MISSING_INDEX is the bug this test locks out.
 func TestDialectPresetsReportTheirOwnBottleneck(t *testing.T) {
 	pg := preset(t, "postgres",
-		"SELECT e.id, e.grade, c.code FROM enrollments e JOIN courses c ON e.course_id = c.id "+
+		"SELECT e.id, e.grade, c.code, s.campus_id FROM enrollments e JOIN courses c ON e.course_id = c.id "+
 			"JOIN students s ON e.student_id = s.id WHERE e.course_id = 4242 AND e.enrolled_at >= '2026-01-01'",
 		presetTableWith("enrollments", 480_000_000,
 			presetCol("id", 480_000_000, "bigint"),
