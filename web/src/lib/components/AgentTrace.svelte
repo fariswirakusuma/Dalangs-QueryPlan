@@ -5,6 +5,9 @@
 
 	let { trace }: { trace: TraceStep[] } = $props();
 
+	/** Dense per-call rows: cap the visible list so one agent cannot flood the panel. */
+	const TOOL_ROWS = 8;
+
 	function label(mode: TraceStep['mode']): string {
 		return mode === 'inference' ? 'LLM SSE' : 'Deterministic Fallback';
 	}
@@ -92,6 +95,24 @@
 
 				{#if step.error}
 					<p class="step-error">LLM step failed: {step.error}</p>
+				{/if}
+
+				{#if step.tools?.length}
+					<ul class="tool-calls">
+						{#each step.tools.slice(0, TOOL_ROWS) as tool}
+							<li class="tool-row">
+								<span class="tool-name">{tool.name}</span>
+								<span class="tool-outcome" class:ok={tool.outcome === 'success'} class:bad={tool.outcome === 'failed'} class:warn={tool.outcome === 'refused' || tool.outcome === 'unknown_outcome'}>{tool.outcome}</span>
+								<span class="tool-ms num">{formatDuration(tool.ms)}</span>
+								{#if tool.detail}
+									<span class="tool-detail">{tool.detail}</span>
+								{/if}
+							</li>
+						{/each}
+						{#if step.tools.length > TOOL_ROWS}
+							<li class="tool-more">+{step.tools.length - TOOL_ROWS} more</li>
+						{/if}
+					</ul>
 				{/if}
 
 				{#if trail.length > 0}
@@ -226,6 +247,55 @@
 		font-size: 11.5px;
 		line-height: 1.45;
 		overflow-wrap: anywhere;
+	}
+
+	.tool-calls {
+		margin: 0;
+		padding: 0;
+		list-style: none;
+		display: grid;
+		gap: 0.1rem;
+		font-family: var(--mono);
+		font-size: 11.5px;
+		line-height: 1.5;
+		min-width: 0;
+	}
+	.tool-row {
+		display: flex;
+		align-items: baseline;
+		gap: 0.5rem;
+		min-width: 0;
+		white-space: nowrap;
+	}
+	.tool-name {
+		color: var(--text);
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+	.tool-outcome {
+		color: var(--text-muted);
+		font-size: 10.5px;
+		font-weight: 600;
+		letter-spacing: 0.03em;
+		text-transform: uppercase;
+		flex: none;
+	}
+	.tool-outcome.ok { color: #0f766e; }
+	.tool-outcome.bad { color: #b91c1c; }
+	.tool-outcome.warn { color: #b45309; }
+	.tool-ms {
+		color: var(--text-muted);
+		flex: none;
+	}
+	.tool-detail {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		color: var(--text-muted);
+		min-width: 0;
+	}
+	.tool-more {
+		color: var(--text-muted);
+		font-size: 10.5px;
 	}
 
 	.subhead {
