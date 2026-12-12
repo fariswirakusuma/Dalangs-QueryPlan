@@ -33,8 +33,41 @@ function waitFor(globalName, timeoutMs = 10000) {
   });
 }
 
+/** Reads the single memory's declared limits from the module's memory section. */
+function readMemoryLimits(bytes) {
+  let at = 8; // magic + version
+  const uleb = () => {
+    let result = 0, shift = 0, byte;
+    do { byte = bytes[at++]; result |= (byte & 0x7f) << shift; shift += 7; } while (byte & 0x80);
+    return result >>> 0;
+  };
+  while (at < bytes.length) {
+    const id = bytes[at++];
+    const size = uleb();
+    const end = at + size;
+    if (id === 5) {
+      const count = uleb();
+      const limits = [];
+      for (let n = 0; n < count; n++) {
+        const flags = uleb();
+        const min = uleb();
+        limits.push({ flags, min, max: flags & 1 ? uleb() : null });
+      }
+      return limits.length === 1 ? limits[0] : { flags: -1, min: 0, max: null, count: limits.length };
+    }
+    at = end;
+  }
+  return { flags: -1, min: 0, max: null };
+}
+
 async function main() {
   require(execPath);
+
+  // wasm32 cannot grow past a declared maximum, so this is the hard stop that
+  // keeps a pathological catalog from growing until the tab dies.
+  const limits = readMemoryLimits(fs.readFileSync(wasmPath));
+  check("module declares a linear-memory maximum", limits.max === 1024,
+    `${limits.max ?? "unbounded"} pages, min ${limits.min}`);
 
   const go = new Go();
   const { instance } = await WebAssembly.instantiate(fs.readFileSync(wasmPath), go.importObject);

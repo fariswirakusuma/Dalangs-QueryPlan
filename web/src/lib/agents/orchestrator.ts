@@ -93,6 +93,18 @@ export type StepMode = 'inference' | 'deterministic';
 /** Mode of the whole run: 'mixed' when agents used different slots. */
 export type RuntimeMode = StepMode | 'mixed';
 
+/** One dispatch an agent made during its step, for the observable-execution trace. */
+export type ToolOutcome = 'success' | 'failed' | 'refused' | 'unknown_outcome' | 'cancelled';
+
+export interface ToolCallTrace {
+	name: string;
+	outcome: ToolOutcome;
+	/** Wall time of the dispatch, in milliseconds. */
+	ms: number;
+	/** Short credential-free label: method name, MCP origin, or peer id. */
+	detail?: string;
+}
+
 export interface TraceStep {
 	agent: string;
 	role: string;
@@ -101,6 +113,8 @@ export interface TraceStep {
 	ms: number;
 	summary: string;
 	output: unknown;
+	/** Tool dispatches this agent made; a delegation is its own step, not a row. */
+	tools?: ToolCallTrace[];
 	/** The slot this step attempted, so the card can show which model ran it. */
 	model?: string;
 	endpoint?: string;
@@ -209,6 +223,8 @@ interface RunContext {
 	maxDepth: number;
 	/** Agents on the current delegation stack (A -> B -> C), not the run history. */
 	active: string[];
+	/** Tool rows for the step currently running; null outside an agent step. */
+	toolBuffer: ToolCallTrace[] | null;
 	plan?: PlanResult;
 	agentOutputs: Map<string, unknown>;
 	/** First model failure, kept verbatim so the UI can report it. */
@@ -334,6 +350,7 @@ export class AgentRuntime {
 			remoteCalls: 0,
 			maxDepth: 0,
 			active: [],
+			toolBuffer: null,
 			agentOutputs: new Map(),
 			resolvedModels: new Map()
 		};
@@ -350,7 +367,7 @@ export class AgentRuntime {
 				// plan: the host computes it, so the specialists can run and the
 				// run completes. The missing tool call is reported, not hidden.
 				ctx.inferenceError ??= `${front.name} answered without calling run_cost_model; the Wasm baseline was used`;
-				ctx.plan = await this.#costModel(ctx, {});
+				ctx.plan = await this.#costModel(ctx, {}, front.name);
 			}
 			let plan = ctx.plan;
 
@@ -437,14 +454,24 @@ export class AgentRuntime {
 		const cycle = activeCycle(ctx.active, agent.name);
 		if (cycle) throw new Error(`active delegation cycle: ${cycle.join(' -> ')}`);
 		ctx.active.push(agent.name);
+		// A nested delegation gets its own card, so it also gets its own rows.
+		const outerBuffer = ctx.toolBuffer;
+		const tools: ToolCallTrace[] = [];
+		ctx.toolBuffer = tools;
 		try {
-			return await this.#runAgentInner(ctx, agent, content);
+			return await this.#runAgentInner(ctx, agent, content, tools);
 		} finally {
+			ctx.toolBuffer = outerBuffer;
 			ctx.active.pop();
 		}
 	}
 
-	async #runAgentInner(ctx: RunContext, agent: NetworkDefinition['tools'][number], content: string): Promise<unknown> {
+	async #runAgentInner(
+		ctx: RunContext,
+		agent: NetworkDefinition['tools'][number],
+		content: string,
+		tools: ToolCallTrace[]
+	): Promise<unknown> {
 		const limits = this.#limits;
 		if (ctx.invocations >= limits.max_agent_invocations) {
 			throw new Error(`max_agent_invocations (${limits.max_agent_invocations}) reached`);
@@ -500,6 +527,7 @@ export class AgentRuntime {
 			ms: performance.now() - started,
 			summary: summarise(output),
 			output,
+			...(tools.length > 0 ? { tools } : {}),
 			...(slot
 				? {
 						model: ctx.resolvedModels.get(agent.name) ?? slot.model,
@@ -679,6 +707,49 @@ export class AgentRuntime {
 		return true;
 	}
 
+	/**
+	 * One bounded dispatch, recorded on the running agent's step. Local site
+	 * action, MCP call and peer call all go through here so a thrown error is
+	 * never reported as success and a cancellation is never reported as a failure.
+	 */
+	async #dispatch<T>(
+		ctx: RunContext,
+		name: string,
+		detail: string | undefined,
+		owner: string | undefined,
+		run: () => Promise<T>,
+		classify?: (value: T) => ToolOutcome
+	): Promise<T> {
+		const started = performance.now();
+		const entry = (outcome: ToolOutcome): ToolCallTrace => ({
+			name,
+			outcome,
+			ms: Math.round(performance.now() - started),
+			...(detail ? { detail } : {})
+		});
+		try {
+			const value = await run();
+			this.#attachTool(ctx, owner, entry(classify?.(value) ?? 'success'));
+			return value;
+		} catch (error) {
+			this.#attachTool(ctx, owner, entry(ctx.signal.aborted || isAbort(error) ? 'cancelled' : 'failed'));
+			throw error;
+		}
+	}
+
+	/**
+	 * A dispatch made after its agent step was already pushed (the deterministic
+	 * baseline and the projection rescore) still belongs to that agent's card.
+	 */
+	#attachTool(ctx: RunContext, owner: string | undefined, entry: ToolCallTrace): void {
+		if (ctx.toolBuffer) {
+			ctx.toolBuffer.push(entry);
+			return;
+		}
+		const step = owner ? [...ctx.trace].reverse().find((candidate) => candidate.agent === owner) : undefined;
+		if (step) (step.tools ??= []).push(entry);
+	}
+
 	async #executeTool(
 		ctx: RunContext,
 		agent: NetworkDefinition['tools'][number],
@@ -693,7 +764,7 @@ export class AgentRuntime {
 			// A specialist works from the plan it was handed; recomputing it only
 			// repeats work and can loop. The front agent may still ask what-if.
 			if (agent.role === 'specialist' && ctx.plan) return ctx.plan;
-			return this.#costModel(ctx, args.params);
+			return this.#costModel(ctx, args.params, agent.name);
 		}
 
 		if (call.function.name === 'call_peer') {
@@ -709,12 +780,21 @@ export class AgentRuntime {
 				return { outcome: 'refused', peer: null, detail: 'max_remote_calls reached', credential_sent: false };
 			}
 			ctx.toolCalls++;
-			const result = await this.#peers.callPeer(
-				{
-					query: question ? `${ctx.input.query}\n\nQuestion for the peer: ${question}` : ctx.input.query,
-					planSummary
-				},
-				() => this.#spendRemoteCall(ctx)
+			const peer = this.#network.peers[0];
+			const result = await this.#dispatch(
+				ctx,
+				'call_peer',
+				peer?.id,
+				agent.name,
+				() =>
+					this.#peers.callPeer(
+						{
+							query: question ? `${ctx.input.query}\n\nQuestion for the peer: ${question}` : ctx.input.query,
+							planSummary
+						},
+						() => this.#spendRemoteCall(ctx)
+					),
+				(peerResult) => peerOutcome(peerResult.outcome)
 			);
 			// The peer answer returns through the normal tool-result path, so the
 			// model can synthesize it; a refusal is a result, not a crash.
@@ -742,7 +822,15 @@ export class AgentRuntime {
 				};
 			}
 			ctx.toolCalls++;
-			const result = await this.#callMcp(mcpTool.server, mcpTool.tool, args);
+			const callMcp = this.#callMcp;
+			const result = await this.#dispatch(
+				ctx,
+				mcpTool.functionName,
+				originOf(mcpTool.server),
+				agent.name,
+				() => callMcp(mcpTool.server, mcpTool.tool, args),
+				(mcpResult) => mcpOutcome(mcpResult)
+			);
 			return {
 				outcome: result.outcome,
 				text: result.text ?? null,
@@ -778,7 +866,7 @@ export class AgentRuntime {
 	}
 
 	/** One validated local site action: the only place the Wasm module is called. */
-	async #costModel(ctx: RunContext, params: unknown): Promise<PlanResult> {
+	async #costModel(ctx: RunContext, params: unknown, owner?: string): Promise<PlanResult> {
 		const tool = this.#network.actions.find((candidate) => candidate.name === 'run_cost_model');
 		if (!tool) throw new Error('network declares no run_cost_model tool');
 
@@ -810,7 +898,13 @@ export class AgentRuntime {
 		}
 
 		ctx.toolCalls++;
-		const call = await this.#actions.call<PlanResult>('computePlan', envelopeParams, ctx.signal);
+		const call = await this.#dispatch(
+			ctx,
+			'run_cost_model',
+			'computePlan',
+			owner,
+			() => this.#actions.call<PlanResult>('computePlan', envelopeParams, ctx.signal)
+		);
 
 		this.#metrics.record('wasm_exec_duration_ms', call.meta.wasm_exec_duration_ms);
 		this.#metrics.record('wasm_linear_memory_pages', call.meta.wasm_linear_memory_pages);
@@ -854,7 +948,7 @@ export class AgentRuntime {
 			return { plan: ctx.plan as PlanResult, projection: { ...projection, recommended_indexes: [], delta_percent: 0, export_sql: '' } };
 		}
 
-		const scored = await this.#costModel(ctx, { candidates });
+		const scored = await this.#costModel(ctx, { candidates }, 'index_projector');
 		const rationaleByKey = new Map<string, string>();
 		for (const idx of projection.recommended_indexes ?? []) {
 			const rec = idx as Record<string, unknown>;
@@ -1054,6 +1148,32 @@ function providerDetail(detail: string): string {
 		// plain-text provider body
 	}
 	return detail;
+}
+
+/** The peer's own vocabulary, mapped onto the tool outcome the panel renders. */
+function peerOutcome(outcome: PeerResult['outcome']): ToolOutcome {
+	if (outcome === 'answered') return 'success';
+	if (outcome === 'unknown_outcome') return 'unknown_outcome';
+	if (outcome === 'refused') return 'refused';
+	return 'failed';
+}
+
+/** An MCP reply that reports a tool error is a failed call, not a success. */
+function mcpOutcome(result: McpCallResult): ToolOutcome {
+	if (result.outcome === 'answered') return result.isError === true ? 'failed' : 'success';
+	return result.outcome === 'unknown_outcome' ? 'unknown_outcome' : 'refused';
+}
+
+/**
+ * MCP rows name the destination origin only: the token lives in a header and
+ * the URL may carry a query string, neither of which belongs in the trace.
+ */
+function originOf(url: string): string | undefined {
+	try {
+		return new URL(url).origin;
+	} catch {
+		return undefined;
+	}
 }
 
 function runMode(trace: TraceStep[]): RuntimeMode {

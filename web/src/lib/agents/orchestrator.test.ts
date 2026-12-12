@@ -1067,6 +1067,133 @@ describe('front agent payload', () => {
 	});
 });
 
+describe('observable tool calls', () => {
+	/** The model-facing frames for one tool call followed by a valid answer. */
+	function toolThenAnswer(name: string, args: Record<string, unknown>): string[] {
+		const callFrame = {
+			choices: [
+				{
+					delta: {
+						tool_calls: [
+							{ index: 0, id: 'call_obs', function: { name, arguments: JSON.stringify(args) } }
+						]
+					}
+				}
+			]
+		};
+		const answerFrame = {
+			choices: [
+				{
+					delta: {
+						content: JSON.stringify({
+							plan_summary: 'observed',
+							recommendations: [],
+							executive_diagnosis: 'grounded',
+							tradeoffs: [],
+							verification_steps: []
+						})
+					}
+				}
+			]
+		};
+		return [callFrame, answerFrame].map((frame) => `data: ${JSON.stringify(frame)}\n\n`);
+	}
+
+	it('records the local site action on the agent step without leaking its arguments', async () => {
+		const { runtime } = harness();
+		const result = await runtime.run(input);
+
+		const orchestrator = result.trace.find((step) => step.agent === 'query_orchestrator');
+		expect(orchestrator?.tools).toHaveLength(1);
+		expect(orchestrator?.tools?.[0]).toMatchObject({
+			name: 'run_cost_model',
+			outcome: 'success',
+			detail: 'computePlan'
+		});
+		expect(orchestrator?.tools?.[0].ms).toBeGreaterThanOrEqual(0);
+		// Only a method name travels: never the catalog, the SQL, or the arguments.
+		expect(JSON.stringify(orchestrator?.tools)).not.toContain('SELECT');
+		expect(JSON.stringify(orchestrator?.tools)).not.toContain('orders');
+	});
+
+	it('records an MCP call refused by consent as refused, naming only the origin', async () => {
+		const frames = toolThenAnswer('mcp_demo_echo', {});
+		let turn = 0;
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(
+				async () =>
+					new Response(frames[Math.min(turn++, frames.length - 1)] + 'data: [DONE]\n\n', {
+						status: 200,
+						headers: { 'Content-Type': 'text/event-stream' }
+					})
+			)
+		);
+		const callMcp = vi.fn(async () => ({
+			outcome: 'refused' as const,
+			detail: 'visitor declined'
+		}));
+		const { runtime } = harness({
+			agentInference: { query_orchestrator: { mode: 'router', endpoint: '/api/chat' } },
+			mcpTools: [
+				{
+					functionName: 'mcp_demo_echo',
+					server: 'https://mcp.test/mcp?token=sk-live-secret',
+					tool: 'echo',
+					inputSchema: { type: 'object' }
+				}
+			],
+			callMcp
+		});
+
+		const result = await runtime.run(input);
+
+		const orchestrator = result.trace.find((step) => step.agent === 'query_orchestrator');
+		const row = orchestrator?.tools?.find((tool) => tool.name === 'mcp_demo_echo');
+		expect(row?.outcome).toBe('refused');
+		expect(row?.detail).toBe('https://mcp.test');
+		expect(JSON.stringify(orchestrator?.tools)).not.toContain('sk-live-secret');
+	});
+
+	it('records a peer call that timed out after dispatch as unknown_outcome', async () => {
+		const frames = toolThenAnswer('call_peer', { question: 'Is this index safe?' });
+		let turn = 0;
+		vi.stubGlobal(
+			'fetch',
+			vi.fn((url: string | URL | Request, init?: RequestInit) => {
+				const target = url instanceof Request ? url.url : String(url);
+				// Relative app paths resolve against a dummy base so the origin
+				// comparison is a real parse, not a prefix test.
+				if (new URL(target, 'https://app.invalid').origin === 'https://peer.example') {
+					return new Promise<Response>((_resolve, reject) => {
+						init?.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')));
+					});
+				}
+				return Promise.resolve(
+					new Response(frames[Math.min(turn++, frames.length - 1)] + 'data: [DONE]\n\n', {
+						status: 200,
+						headers: { 'Content-Type': 'text/event-stream' }
+					})
+				);
+			})
+		);
+		const { runtime, consent } = harness({
+			peerTimeoutMs: 5,
+			agentInference: { query_orchestrator: { mode: 'router', endpoint: '/api/chat' } }
+		});
+
+		const run = runtime.run(input);
+		await vi.waitFor(() => expect(consent.current?.kind).toBe('peer_network_load'));
+		consent.decide('granted');
+		const result = await run;
+
+		const orchestrator = result.trace.find((step) => step.agent === 'query_orchestrator');
+		const row = orchestrator?.tools?.find((tool) => tool.name === 'call_peer');
+		expect(row?.outcome).toBe('unknown_outcome');
+		expect(row?.detail).toBe('dba-policy');
+	});
+});
+
 describe('metric names', () => {
 	it('every emitted metric is declared in web/static/telemetry.json', () => {
 		const declared = new Set(telemetryJson.metrics.map((metric) => metric.name));
