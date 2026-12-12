@@ -106,10 +106,10 @@ func TestCoveringCompositeUsesIncludeAndBeatsHeapFetch(t *testing.T) {
 	if !ok {
 		t.Fatalf("no covering candidate: %+v", cands)
 	}
-	if !strings.Contains(covering.DDL, "INCLUDE (payload)") {
+	if !strings.Contains(covering.DDL, `INCLUDE ("payload")`) {
 		t.Fatalf("covering DDL must carry the projection via INCLUDE: %q", covering.DDL)
 	}
-	if !strings.Contains(covering.DDL, "(tenant_id, status)") {
+	if !strings.Contains(covering.DDL, `("tenant_id", "status")`) {
 		t.Fatalf("composite key missing from DDL: %q", covering.DDL)
 	}
 	single, ok := findCandidate(cands, func(c Candidate) bool {
@@ -143,7 +143,7 @@ func TestPartialIndexDDLSizeAndWritePenalty(t *testing.T) {
 	if !ok {
 		t.Fatalf("no partial candidate: %+v", cands)
 	}
-	want := "CREATE INDEX idx_events_user_id_partial_status ON events (user_id) WHERE status = 'warning';"
+	want := `CREATE INDEX "idx_events_user_id_partial_status" ON "events" ("user_id") WHERE "status" = 'warning';`
 	if partial.DDL != want {
 		t.Fatalf("partial DDL = %q, want %q", partial.DDL, want)
 	}
@@ -181,7 +181,7 @@ func TestExpressionIndexDDL(t *testing.T) {
 	if !ok {
 		t.Fatalf("no expression candidate: %+v", cands)
 	}
-	want := "CREATE INDEX idx_users_LOWER_user_id ON users ((LOWER(user_id)));"
+	want := `CREATE INDEX "idx_users_LOWER_user_id" ON "users" ((LOWER("user_id")));`
 	if expr.DDL != want {
 		t.Fatalf("expression DDL = %q, want %q", expr.DDL, want)
 	}

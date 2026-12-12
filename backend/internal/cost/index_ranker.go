@@ -665,8 +665,12 @@ func buildCandidatesFor(cat catalog.Catalog, spec PlanSpec, before Plan, dialect
 			size = math.Max(0.1, math.Round(size*plan.sel*10)/10)
 			write = math.Max(0.5, math.Round(write*plan.sel*10)/10)
 		}
+		ddl := IndexDDLFor(tbl, plan.idx, dialect)
+		if ddl == "" {
+			continue
+		}
 		scoredOut = append(scoredOut, scored{candidate: Candidate{
-			DDL:              IndexDDLFor(tbl, plan.idx, dialect),
+			DDL:              ddl,
 			Kind:             plan.kind,
 			Note:             plan.note,
 			ProjectedCost:    math.Round(after.Total*100) / 100,

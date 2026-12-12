@@ -76,7 +76,7 @@ func TestProjectRecommendsIndexAndExportsDDL(t *testing.T) {
 	if res.DeltaPercent <= 0 || res.DeltaPercent > 100 {
 		t.Fatalf("delta out of range: %.2f", res.DeltaPercent)
 	}
-	if len(res.Recommended) != 1 || !strings.Contains(res.ExportSQL, "CREATE INDEX idx_orders_customer_id") {
+	if len(res.Recommended) != 1 || !strings.Contains(res.ExportSQL, `CREATE INDEX "idx_orders_customer_id"`) {
 		t.Fatalf("bad export: %q", res.ExportSQL)
 	}
 }
@@ -104,7 +104,7 @@ func TestComputeUnknownTable(t *testing.T) {
 
 func TestIndexDDL(t *testing.T) {
 	tbl := catalog.Table{Name: "orders"}
-	if got := IndexDDL(tbl, catalog.Index{Name: "idx_a", Columns: []string{"a", "b"}}); got != "CREATE INDEX idx_a ON orders (a, b);" {
+	if got := IndexDDL(tbl, catalog.Index{Name: "idx_a", Columns: []string{"a", "b"}}); got != `CREATE INDEX "idx_a" ON "orders" ("a", "b");` {
 		t.Fatalf("unexpected DDL: %s", got)
 	}
 }
@@ -166,7 +166,7 @@ func TestProjectAppliesJoinKeyIndexToItsOwnTable(t *testing.T) {
 	if winner.Table != "customers" {
 		t.Fatalf("join-key index should win here, got %+v", winner)
 	}
-	if !strings.Contains(res.ExportSQL, "ON customers (created_at)") {
+	if !strings.Contains(res.ExportSQL, `ON "customers" ("created_at")`) {
 		t.Fatalf("DDL must name the join table: %q", res.ExportSQL)
 	}
 }
@@ -184,7 +184,8 @@ func TestIndexNameIsValidForQualifiedTable(t *testing.T) {
 	if strings.Contains(out.Recommended[0].Name, ".") {
 		t.Fatalf("index name is not a valid identifier: %q", out.Recommended[0].Name)
 	}
-	if !strings.Contains(out.ExportSQL, "CREATE INDEX idx_db_public_orders_") {
+	if !strings.Contains(out.ExportSQL, `CREATE INDEX "idx_db_public_orders_`) ||
+		!strings.Contains(out.ExportSQL, `ON "db"."public"."orders" ("id")`) {
 		t.Fatalf("unexpected DDL: %s", out.ExportSQL)
 	}
 }
