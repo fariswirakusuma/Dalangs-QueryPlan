@@ -72,7 +72,7 @@ func TestRepeatedRewriteOptionsMaterialize(t *testing.T) {
 }
 
 func TestUpsertRewriteOptions(t *testing.T) {
-	sql := `INSERT INTO orders (id, status) VALUES (1, 'x') ON CONFLICT (id) DO UPDATE SET status = EXCLUDED.status`
+	sql := `INSERT INTO orders (id, status) VALUES (1, 'x') ON CONFLICT (id) DO UPDATE SET status = EXCLUDED.status;`
 	opts := RewriteWriteOptions(sql, cost.DialectPostgres)
 	if len(opts) != 2 {
 		t.Fatalf("options = %+v", opts)

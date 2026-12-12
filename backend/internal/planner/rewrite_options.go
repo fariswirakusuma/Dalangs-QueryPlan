@@ -203,10 +203,18 @@ func RewriteWriteOptions(sql, dialect string) []cost.RewriteOption {
 		Note:  "Use an audit CTE or MERGE when you need the affected row identities.",
 	}
 	if d := NormalizeDialect(dialect); d == cost.DialectPostgres || d == cost.DialectSQLite {
-		advanced.SQL = strings.TrimSpace(safeSQL) + " RETURNING *"
+		advanced.SQL = appendReturning(safeSQL)
 		advanced.Note = "RETURNING is supported by " + displayDialect(d) + "; review the audit columns before using it."
 	}
 	return append(opts, advanced)
+}
+
+func appendReturning(sql string) string {
+	trimmed := strings.TrimSpace(sql)
+	if strings.HasSuffix(trimmed, ";") {
+		return strings.TrimSuffix(trimmed, ";") + " RETURNING *;"
+	}
+	return trimmed + " RETURNING *"
 }
 
 func displayDialect(dialect string) string {
