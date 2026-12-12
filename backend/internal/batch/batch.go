@@ -41,7 +41,7 @@ const (
 	MaxJoinsPerBlock     = 32
 	MaxAttachURIBytes    = 512 // ATTACH target, before any of it is stored
 	TopKSummaries        = 5
-	MaxSummaryBytes      = 2500
+	MaxSummaryBytes      = 800
 	MaxLLMPayloadBytes   = 12 << 10
 	CrossDatabasePenalty = 1.5 // per extra database in one query block
 	// classifyScript bounds: at most 200 per-statement entries and 2 KiB of
@@ -776,11 +776,24 @@ func fit(summary *PlanSummary) {
 	for trim() > MaxSummaryBytes && len(summary.RecommendedDDL) > 0 {
 		summary.RecommendedDDL = summary.RecommendedDDL[:len(summary.RecommendedDDL)-1]
 	}
-	for trim() > MaxSummaryBytes && len(summary.Tables) > 2 {
+	for trim() > MaxSummaryBytes && summary.Risk != "" {
+		summary.Risk = ""
+	}
+	for trim() > MaxSummaryBytes && len(summary.Tables) > 1 {
 		summary.Tables = summary.Tables[:len(summary.Tables)-1]
 	}
-	if trim() > MaxSummaryBytes {
+	// Halving the plan text, then the last table name, is deterministic and
+	// always reaches zero: Statement, Kind and Cost are never touched.
+	for trim() > MaxSummaryBytes && summary.Plan != "" {
 		summary.Plan = summary.Plan[:len(summary.Plan)/2]
+	}
+	for trim() > MaxSummaryBytes && len(summary.Tables) > 0 {
+		last := len(summary.Tables) - 1
+		if summary.Tables[last] == "" {
+			summary.Tables = summary.Tables[:last]
+			continue
+		}
+		summary.Tables[last] = summary.Tables[last][:len(summary.Tables[last])/2]
 	}
 }
 

@@ -565,7 +565,10 @@ func TestComputePlanAcceptsAnalyticalOrderByLimit(t *testing.T) {
 		Before struct {
 			Total float64 `json:"total"`
 			Root  struct {
-				Op string `json:"op"`
+				Op       string `json:"op"`
+				Children []struct {
+					Op string `json:"op"`
+				} `json:"children"`
 			} `json:"root"`
 		} `json:"before"`
 		Features []string `json:"features"`
@@ -573,7 +576,14 @@ func TestComputePlanAcceptsAnalyticalOrderByLimit(t *testing.T) {
 	if err := json.Unmarshal(b, &out); err != nil {
 		t.Fatalf("result: %v", err)
 	}
-	if out.Before.Total <= 0 || !strings.Contains(out.Before.Root.Op, "Aggregate") {
+	aggregate := strings.Contains(out.Before.Root.Op, "Aggregate")
+	for _, child := range out.Before.Root.Children {
+		// ORDER BY over an aggregate alias puts a Sort above the Aggregate.
+		if strings.Contains(child.Op, "Aggregate") {
+			aggregate = true
+		}
+	}
+	if out.Before.Total <= 0 || !aggregate {
 		t.Fatalf("aggregate plan missing: %+v", out.Before)
 	}
 	joined := strings.Join(out.Features, ",")

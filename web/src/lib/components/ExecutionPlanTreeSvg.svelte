@@ -102,6 +102,21 @@
 	const optimized = (n: PlanNode) => n.op === 'IndexScan' || n.op === 'IndexOnlyScan';
 	const optimalScan = (n: PlanNode) =>
 		optimal && n.op === 'SeqScan' && !(n.indexName ?? n.index);
+	// Deterministic operator-family tint: index/semi wins teal, hash/merge/join
+	// stays slate, sort aggregate is the amber caution. Bottleneck still wins.
+	const INDEX_OPS = ['IndexOnlyScan', 'IndexScan', 'BitmapIndexScan', 'HashSemiJoin', 'HashAntiJoin'];
+	const HASH_OPS = [
+		'HashJoin',
+		'MergeJoin',
+		'IndexNestedLoopJoin',
+		'NestedLoop',
+		'CrossJoin',
+		'FullJoin',
+		'HashAggregate'
+	];
+	const SORT_OPS = ['Sort', 'SortAggregate'];
+	const opTone = (op: string) =>
+		INDEX_OPS.includes(op) ? 'op-index' : HASH_OPS.includes(op) ? 'op-hash' : SORT_OPS.includes(op) ? 'op-sort' : '';
 </script>
 
 <div class="plan-tree-card" class:single={!node.children?.length}>
@@ -123,12 +138,16 @@
 		{#each nodes as n}
 			{@const share = pct(n.node)}
 			<g class="node-group" transform={`translate(${n.x},${n.y})`}>
-				<title>{nodeMeta(n.node)} — {nodeStats(n.node)} · {share} of total cost</title>
+				<title
+					>{nodeMeta(n.node)} — {nodeStats(n.node)}{n.node.order?.length
+						? ` · order ${n.node.order.join(', ')}`
+						: ''} · {share} of total cost</title
+				>
 				<rect
 					width={n.w}
 					height={n.h}
 					rx="6"
-					class="node-box"
+					class="node-box {opTone(n.node.op)}"
 					class:projected={tone === 'projected'}
 					class:bottleneck={dominant(n.node)}
 					class:optimized={optimized(n.node)}
@@ -222,6 +241,19 @@
 		stroke: var(--accent);
 		stroke-width: 2;
 		filter: drop-shadow(0 4px 10px rgba(15, 118, 110, 0.18));
+	}
+	/* Operator family: teal index/semi, slate hash/merge, amber sort. */
+	.node-box.op-index {
+		fill: #f0fdfa;
+		stroke: #0d9488;
+	}
+	.node-box.op-hash {
+		fill: #f8fafc;
+		stroke: #64748b;
+	}
+	.node-box.op-sort {
+		fill: #fffbeb;
+		stroke: #d97706;
 	}
 	.node-box.bottleneck {
 		fill: #fff1f2;

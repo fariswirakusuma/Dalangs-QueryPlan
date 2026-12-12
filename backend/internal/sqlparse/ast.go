@@ -89,11 +89,13 @@ type JoinClause struct {
 }
 
 // ColumnRef is `name` or `table.name`. Table holds the qualifier as written.
-// Alias is only set on a SELECT-list item (`id AS order_id`).
+// Alias is only set on a SELECT-list item (`id AS order_id`). Desc is only set
+// on an ORDER BY item.
 type ColumnRef struct {
 	Table string
 	Name  string
 	Alias string
+	Desc  bool
 	Pos   Position
 }
 
@@ -190,14 +192,16 @@ type ExistsExpr struct {
 
 // FuncCompareExpr is a non-sargable predicate such as `LOWER(status) = 'x'`.
 // Other is set when the right side is a column (`CAST(ts AS DATE) = d.day`),
-// mutually exclusive with Literal.
+// mutually exclusive with Literal. Expression is the function call rendered for
+// an expression index (`LOWER(email)`, `EXTRACT(YEAR FROM order_date)`).
 type FuncCompareExpr struct {
-	Function string
-	Column   ColumnRef
-	Op       string
-	Literal  *Literal
-	Other    *ColumnRef
-	Pos      Position
+	Function   string
+	Expression string
+	Column     ColumnRef
+	Op         string
+	Literal    *Literal
+	Other      *ColumnRef
+	Pos        Position
 }
 
 // ArithExpr is a non-sargable predicate such as `qty + 1 = 10`.

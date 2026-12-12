@@ -56,6 +56,7 @@ func ProjectProfile(cat catalog.Catalog, spec PlanSpec, candidates []catalog.Ind
 	}
 	res.PlanTree = &PlanTreeResult{Baseline: baseTree, Projected: projTree}
 	res.Candidates = buildCandidatesFor(cat, spec, before, dialect)
+	res.Warnings = planWarnings(cat, spec)
 	return res, nil
 }
 

@@ -38,6 +38,7 @@
 				result?.bottleneck.bottleneck === 'none')
 	);
 	const kindTone = $derived(bottleneckTone(result?.bottleneck.bottleneck ?? ''));
+	const warnings = $derived(result?.plan.warnings ?? []);
 	const candidateRows = $derived(
 		result
 			? [
@@ -124,6 +125,17 @@
 		baselineCost={result.plan.before.total}
 		{appliedIndexes}
 	/>
+
+	{#if warnings.length > 0}
+		<h3>Index cleanup</h3>
+		<ul class="cleanup">
+			{#each warnings as warning}
+				<li>
+					{warning.message}{#if warning.kind === 'REDUNDANT_INDEX' && warning.ddl}<code>{warning.ddl}</code>{/if}
+				</li>
+			{/each}
+		</ul>
+	{/if}
 
 	<h3 class="bottleneck-head {kindTone}">Bottleneck · {result.bottleneck.bottleneck}</h3>
 	<p class="detail">{result.bottleneck.detail}</p>
@@ -239,6 +251,22 @@
 		padding-left: 1.1rem;
 		font-size: 12px;
 		overflow-wrap: anywhere;
+	}
+	.cleanup li {
+		margin-bottom: 0.25rem;
+	}
+	.cleanup li:last-child {
+		margin-bottom: 0;
+	}
+	.cleanup code {
+		display: block;
+		margin-top: 0.2rem;
+		padding: 0.15rem 0.35rem;
+		border: 1px solid var(--border-crisp);
+		border-radius: 4px;
+		background: var(--bg-subtle);
+		font-family: var(--mono);
+		font-size: 11px;
 	}
 	.plan-trees {
 		display: grid;

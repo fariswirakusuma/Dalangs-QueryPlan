@@ -250,6 +250,57 @@ func payloadLen(summaries []PlanSummary) int {
 	return total
 }
 
+func TestSummaryFitsEightHundredBytes(t *testing.T) {
+	if MaxSummaryBytes != 800 {
+		t.Fatalf("summary cap is %d, want 800", MaxSummaryBytes)
+	}
+	long := strings.Repeat("detail ", 120)
+	in := make([]PlanSummary, 0, TopKSummaries)
+	for i := 0; i < TopKSummaries; i++ {
+		in = append(in, PlanSummary{
+			Statement:        i,
+			Kind:             "select",
+			Tables:           []string{"d.public.orders"},
+			Plan:             long,
+			Cost:             float64(100 + i),
+			Rows:             10,
+			Bottleneck:       planner.BottleneckMissingIndex,
+			BottleneckDetail: long,
+			RecommendedDDL:   []string{"CREATE INDEX ix ON orders (id)", long},
+			Note:             long,
+			Risk:             long,
+		})
+	}
+	packed, total := packSummaries(in)
+	if len(packed) != TopKSummaries {
+		t.Fatalf("want %d summaries, got %d", TopKSummaries, len(packed))
+	}
+	for _, summary := range packed {
+		b, _ := json.Marshal(summary)
+		if len(b) > MaxSummaryBytes {
+			t.Fatalf("summary is %d bytes, want <= %d", len(b), MaxSummaryBytes)
+		}
+		if summary.Kind == "" || summary.Cost <= 0 || summary.Statement < 0 {
+			t.Fatalf("count/kind/cost must survive trimming: %+v", summary)
+		}
+	}
+	t.Logf("max serialized summary = %d bytes (cap %d); five-summary payload = %d bytes", maxSummaryLen(packed), MaxSummaryBytes, total)
+	if total != payloadLen(packed) || total > TopKSummaries*MaxSummaryBytes || total > MaxLLMPayloadBytes {
+		t.Fatalf("payload %d is not compact (%d summaries)", total, len(packed))
+	}
+}
+
+func maxSummaryLen(summaries []PlanSummary) int {
+	max := 0
+	for _, summary := range summaries {
+		b, _ := json.Marshal(summary)
+		if len(b) > max {
+			max = len(b)
+		}
+	}
+	return max
+}
+
 func TestInsertGrowsLaterSelect(t *testing.T) {
 	dbs := twoDatabases()
 	resp := run(t, Request{Databases: dbs, Statements: []Statement{
