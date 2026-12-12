@@ -55,8 +55,28 @@ describe('MetadataMcpClient', () => {
 		const result = await client.call(server, 'drop_everything', {});
 		expect(result.outcome).toBe('refused');
 		expect(result.detail).toContain('allowlist');
+		expect(result.requestId).toBeUndefined();
 		expect(fetchMock).not.toHaveBeenCalled();
 		expect(client.requests).toBe(0);
+	});
+
+	it('returns the JSON-RPC id of the dispatched call', async () => {
+		let sentId: unknown;
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+				sentId = (JSON.parse(String(init?.body)) as { id: unknown }).id;
+				return new Response(rpc(sentId, { content: [{ type: 'text', text: '{}' }] }), {
+					status: 200,
+					headers: { 'content-type': 'application/json' }
+				});
+			})
+		);
+		const client = new MetadataMcpClient();
+		const result = await client.call(server, 'explain_plan', { sql: 'EXPLAIN SELECT 1' });
+		expect(result.outcome).toBe('answered');
+		expect(result.requestId).toBe(sentId);
+		expect(typeof result.requestId).toBe('number');
 	});
 
 	it('sends the destination token only to the exact endpoint', async () => {
@@ -98,6 +118,7 @@ describe('MetadataMcpClient', () => {
 		const result = await pending;
 		expect(result.outcome).toBe('unknown_outcome');
 		expect(result.detail).toContain('timed out');
+		expect(result.requestId).toBe(1);
 		expect(fetchMock).toHaveBeenCalledTimes(1);
 	});
 

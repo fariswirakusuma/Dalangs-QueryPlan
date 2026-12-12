@@ -1,37 +1,45 @@
 import { describe, expect, it } from 'vitest';
-import { classifyStatement, validateApplyRequest } from './apply';
+import { actionReceipt, argsDigest, scriptClassification, validateApplyRequest } from './apply';
+import type { ScriptSummary } from '#lib/types/plan';
+
+const summary = (
+	...kinds: ScriptSummary['statements'][number]['effect_classification'][]
+): ScriptSummary => ({
+	statements: kinds.map((kind, index) => ({ statement_index: index, kind: '', effect_classification: kind })),
+	read: kinds.filter((kind) => kind === 'read').length,
+	write: kinds.filter((kind) => kind === 'write').length,
+	destructive: kinds.filter((kind) => kind === 'destructive').length,
+	ignored: 0
+});
 
 describe('MCP statement classification', () => {
-	it('treats reads as read', () => {
-		expect(classifyStatement('SELECT * FROM orders')).toBe('read');
-		expect(classifyStatement('-- comment\nEXPLAIN SELECT 1')).toBe('read');
+	it('reads the engine verdicts instead of re-classifying in TypeScript', () => {
+		expect(scriptClassification(summary('read', 'read'))).toBe('read');
+		expect(scriptClassification(summary('read', 'write'))).toBe('write');
+		expect(scriptClassification(summary('write', 'destructive'))).toBe('destructive');
 	});
 
-	it('treats CREATE/INSERT/UPDATE with WHERE as write', () => {
-		expect(classifyStatement('CREATE INDEX idx ON orders (id)')).toBe('write');
-		expect(classifyStatement('INSERT INTO orders (id) VALUES (1)')).toBe('write');
-		expect(classifyStatement('UPDATE orders SET total = 1 WHERE id = 2')).toBe('write');
+	it('fails closed when the engine returned no statements', () => {
+		expect(scriptClassification(summary())).toBeNull();
+		expect(scriptClassification(undefined)).toBeNull();
 	});
 
-	it('treats DROP/TRUNCATE/ALTER DROP/UPDATE without WHERE as destructive', () => {
-		expect(classifyStatement('DROP INDEX idx')).toBe('destructive');
-		expect(classifyStatement('TRUNCATE orders')).toBe('destructive');
-		expect(classifyStatement('ALTER TABLE orders DROP COLUMN total')).toBe('destructive');
-		expect(classifyStatement('DELETE FROM orders')).toBe('destructive');
-		expect(classifyStatement('UPDATE orders SET total = 0')).toBe('destructive');
-	});
-
-	it('any destructive statement makes the script destructive', () => {
-		expect(classifyStatement('CREATE INDEX idx ON orders (id); DROP INDEX old_idx;')).toBe('destructive');
+	it('treats an unknown engine verdict as destructive', () => {
+		expect(scriptClassification(summary('write', ''))).toBe('destructive');
 	});
 });
 
 describe('MCP apply request validation', () => {
-	const valid = {
+	const args = {
 		server: 'https://db.example/mcp',
 		origin: 'https://db.example',
 		ddl: 'CREATE INDEX idx ON orders (id)',
-		classification: 'write'
+		classification: 'write' as const
+	};
+	const valid = {
+		...args,
+		requestId: 'b7f6f3b3-6f2f-4f3e-9f2b-2a1c3d4e5f60',
+		argsDigest: argsDigest(args)
 	};
 
 	it('accepts a complete apply request', () => {
@@ -45,8 +53,50 @@ describe('MCP apply request validation', () => {
 		expect(validateApplyRequest({ ...valid, server: '' })).not.toEqual([]);
 	});
 
+	it('rejects a proposal without a requestId', () => {
+		const missing: Record<string, unknown> = { ...valid };
+		delete missing.requestId;
+		expect(validateApplyRequest(missing)).not.toEqual([]);
+	});
+
 	it('rejects an unknown classification and extra properties', () => {
 		expect(validateApplyRequest({ ...valid, classification: 'drop' })).not.toEqual([]);
 		expect(validateApplyRequest({ ...valid, extra: true })).not.toEqual([]);
+	});
+});
+
+describe('MCP apply argument digest', () => {
+	const base = {
+		server: 'https://db.example/mcp',
+		origin: 'https://db.example',
+		ddl: 'CREATE INDEX idx ON orders (id)',
+		classification: 'write' as const
+	};
+
+	it('is stable when the same fields are written in another order', () => {
+		const reordered = {
+			classification: base.classification,
+			ddl: base.ddl,
+			origin: base.origin,
+			server: base.server
+		};
+		expect(argsDigest(reordered)).toBe(argsDigest(base));
+		expect(argsDigest(base)).toMatch(/^fnv1a64:[0-9a-f]{16}$/);
+	});
+
+	it('changes when the reviewed DDL changes', () => {
+		expect(argsDigest({ ...base, ddl: 'CREATE INDEX other ON orders (id)' })).not.toBe(argsDigest(base));
+	});
+
+	it('carries the proposal requestId into its action receipt', () => {
+		const requestId = 'b7f6f3b3-6f2f-4f3e-9f2b-2a1c3d4e5f60';
+		const receipt = actionReceipt({ ...base, requestId, argsDigest: argsDigest(base) }, 'answered');
+		expect(receipt).toEqual({
+			request_id: requestId,
+			args_digest: argsDigest(base),
+			target: base.server,
+			classification: 'write',
+			outcome: 'answered'
+		});
 	});
 });

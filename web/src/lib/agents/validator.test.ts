@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
+	clampLimits,
 	findCycle,
+	LIMIT_CEILINGS,
 	longestChain,
 	validateAgainst,
 	validateContractSet,
@@ -177,8 +179,31 @@ describe('the contract set gate', () => {
 	});
 });
 
-describe('delegation graph helpers', () => {
-	it('finds a cycle and reports its path', () => {
+describe('runtime limit ceilings', () => {
+	it('clamps an absurd published max_run_ms to the runtime maximum', () => {
+		const limits = clampLimits({
+			max_delegation_depth: 4,
+			max_agent_invocations: 12,
+			max_turns: 8,
+			max_remote_calls: 6,
+			max_run_ms: 10 ** 9
+		});
+		expect(limits.max_run_ms).toBe(LIMIT_CEILINGS.max_run_ms);
+	});
+
+	it('leaves a network under every ceiling unchanged', () => {
+		const under = {
+			max_delegation_depth: 2,
+			max_agent_invocations: 6,
+			max_turns: 3,
+			max_remote_calls: 2,
+			max_run_ms: 30_000
+		};
+		expect(clampLimits(under)).toEqual(under);
+	});
+});
+
+describe('delegation graph helpers', () => {	it('finds a cycle and reports its path', () => {
 		const edges = new Map([
 			['a', ['b']],
 			['b', ['c']],

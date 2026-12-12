@@ -184,8 +184,12 @@ export interface BatchStatementResult {
 
 /** One classification row of an imported script; never carries the SQL text. */
 export interface ScriptStatement {
+	statement_index?: number;
 	kind: string;
 	effect_classification: 'read' | 'write' | 'destructive' | '';
+	/** The engine's classification; mirrors effect_classification. */
+	classification?: 'read' | 'write' | 'destructive' | '';
+	risk?: string;
 }
 
 /** backend/internal/batch.ScriptSummary: what the DDL-only importer skipped. */

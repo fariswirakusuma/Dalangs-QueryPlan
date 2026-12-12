@@ -56,9 +56,13 @@ only catalog/statistics and plan metadata, dropping row-shaped keys such as
   `DRY-RUN EXPLAIN` is the default and calls `explain_plan` with
   `dry_run: true`; the bridge exposes no write tool, so confirming a write or
   destructive statement is refused and counted in
-  `destructive_statements_blocked_count`. The gate uses a conservative
-  client-side mirror; the Go Wasm `effect_classification` remains
-  authoritative.
+  `destructive_statements_blocked_count`. Each proposal carries a `request_id`
+  (its UUID) and an `args_digest` (FNV-1a 64 hex over the reviewed
+  `{ddl, classification, origin, server}`), which bind the receipt to exactly
+  what the visitor approved. The Go Wasm classifier is the single authority: the
+  importer reads `classifyScript` instead of re-detecting statements in
+  TypeScript. The MCP gate still runs the older TypeScript mirror in `apply.ts`;
+  the Go `effect_classification` remains the reference it must match.
 - **Outcome and auth.** A call that left the browser and then times out is
   `unknown_outcome` and is never retried. A `401`/`403` fails closed with no
   retry, because this build does not acquire OAuth credentials.
@@ -137,12 +141,20 @@ no credential read. Its menu offers:
 | --- | --- |
 | `migration_up.sql` | Accepted `CREATE INDEX` statements (or the candidate's own DDL), in recommendation order. Only candidates with `CostReductionPct > 0`: the Go verifier drops every `<= 0` reduction, so a 0% candidate cannot reach the file |
 | `migration_down.sql` | The inverse (`DROP INDEX`), in reverse order, with dialect-aware quoting |
-| `audit_receipt.json` | `bundle_version`, `profile`, `generated_at`, `dialect`, `plan_summary`, `plan` (`before_cost`, `after_cost`, `delta_percent`, access paths), accepted/rejected candidates, migration filenames, `model` (`mode`, `model`, `router`), `audit_trail`, and `credentials_included: false` |
+| `audit_receipt.json` | `bundle_version`, `profile`, `generated_at`, `dialect`, `plan_summary`, `plan` (`before_cost`, `after_cost`, `delta_percent`, access paths), accepted/rejected candidates, migration filenames, `actions` (`[{request_id, args_digest, target, classification, outcome}]`), `model` (`mode`, `model`, `router`), `audit_trail`, and `credentials_included: false` |
 | `schema.sql` | A semantically equivalent schema of the whole active catalog: databases, schemas, tables, and every index reconstructed from catalog statistics, with declared types or a per-dialect default |
 
 `migration_up.sql` and `schema.sql` are not the same list: the migration is
 accepted-only, while `schema.sql` describes the whole active catalog, including
 indexes that were never candidates.
+
+Each `actions[]` entry binds one reviewed MCP proposal to what actually happened:
+`request_id` is the proposal UUID (not the JSON-RPC id shown in the dialog note),
+`args_digest` is the FNV-1a 64 hex over the exact `{ddl, classification, origin,
+server}` the visitor approved, and `outcome` is the MCP client's verdict
+(`answered`, `refused`, or `unknown_outcome`) for that proposal. A digest that
+does not match the reviewed DDL means the receipt does not describe that
+proposal.
 
 `redactSecrets()` removes credential-shaped keys and values from the audit
 trail, so a key or token cannot be carried out even if a caller passes a larger
@@ -210,8 +222,11 @@ boundary never receives a credential, and it never returns SQL text or an AST.
 
 Catalog imports are the same boundary: pasted DDL/CSV, uploaded `.sql`/`.csv`
 files, and `.sql`/`.csv` entries inside a `.zip` all reach `parseCatalog` in
-that worker. The ZIP reader is local and dependency-free (store and deflate,
-5 MB decompressed cap, encrypted entries rejected), `ATTACH` URIs are stripped
+that worker. Each `.sql` file is classified first by `classifyScript`, whose
+per-statement `classification` / `risk` drive the import notice; the importer
+does not re-parse statement kinds in JavaScript. The ZIP reader is local and
+dependency-free (store and deflate, 5 MB decompressed cap, encrypted entries
+rejected), `ATTACH` URIs are stripped
 in the browser and again in Go Wasm, and the session is mutated only after
 every selected file parses.
 
@@ -234,9 +249,9 @@ Outcomes are recorded as `operation_outcome_status` (`success`, `failed`,
 dispatched and then timed out is reported as `unknown_outcome` and is never
 retried automatically; `peerTransport.ts`, `peerExecutor.ts`, and
 `web/src/lib/mcp/client.ts` each implement that boundary. A refused MCP write
-is counted in `destructive_statements_blocked_count`. The **WASM & BATCH
-TELEMETRY** panel renders the published metric set and flags any metric emitted
-without a declaration in `web/static/telemetry.json`. The export bundle's
+is counted in `destructive_statements_blocked_count`. The **WASM & BATCH TELEMETRY**
+tab renders the published metric set and flags any metric emitted without a
+declaration in `web/static/telemetry.json`. The export bundle's
 `audit_receipt.json` records the same audit trail client-side, with
 `credentials_included: false`.
 

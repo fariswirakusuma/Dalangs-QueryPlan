@@ -1,6 +1,9 @@
 {
   "network_name": "dba_policy",
   "version": "1.0",
+  "metadata": {
+    "description": "Read-only policy opinion for an execution plan. Published as a same-origin demo bundle and deployable unchanged to any HTTPS second origin."
+  },
   "front_agent": "dba_policy_peer",
   "resolution": {
     "mode": "resolved",
@@ -26,10 +29,150 @@
         "index_auditor"
       ],
       "input_schema": {
-        "type": "object"
+        "type": "object",
+        "description": "The delegated request the peer executor sends to this agent (peerExecutor.ts): conversation fields plus the destination-scoped sly_data export. No credential field exists on this boundary.",
+        "required": [
+          "peer",
+          "agent",
+          "sly_data"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "peer": {
+            "type": "string"
+          },
+          "agent": {
+            "type": "string",
+            "const": "dba_policy_peer"
+          },
+          "request": {
+            "type": "string",
+            "maxLength": 524288,
+            "description": "The caller's delegated query text. Omitted when the caller sent no request text."
+          },
+          "sly_data": {
+            "type": "object",
+            "required": [
+              "query_text",
+              "plan_summary"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "query_text": {
+                "type": "string",
+                "maxLength": 524288
+              },
+              "plan_summary": {
+                "type": "string"
+              }
+            }
+          }
+        }
       },
       "output_schema": {
-        "type": "object"
+        "type": "object",
+        "description": "The structured answer executePeerFrontAgent returns. Deterministic mode lists the validated graph; inference mode adds the parsed front-agent answer.",
+        "required": [
+          "peer",
+          "front_agent",
+          "validated_agents",
+          "mode",
+          "router",
+          "credential_sent",
+          "sly_data_sent",
+          "trace"
+        ],
+        "additionalProperties": true,
+        "properties": {
+          "peer": {
+            "type": "string"
+          },
+          "front_agent": {
+            "type": "string",
+            "const": "dba_policy_peer"
+          },
+          "validated_agents": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "deterministic",
+              "inference"
+            ]
+          },
+          "router": {
+            "type": "string",
+            "enum": [
+              "caller"
+            ],
+            "description": "The caller's router runs the graph; the peer never receives an inference endpoint."
+          },
+          "credential_sent": {
+            "type": "boolean",
+            "const": false
+          },
+          "sly_data_sent": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "instructions_preview": {
+            "type": "string",
+            "description": "Deterministic mode only: the first 180 characters of the front agent's instructions."
+          },
+          "policy": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "Deterministic mode only: the peer manifest's policy block, unchanged."
+          },
+          "response": {
+            "type": [
+              "object",
+              "string"
+            ],
+            "description": "Inference mode only: the parsed front-agent answer (verdict keep / add_index / rewrite_join per policy.verdicts) or its raw text."
+          },
+          "trace": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "agent",
+                "mode",
+                "ms",
+                "summary"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "agent": {
+                  "type": "string"
+                },
+                "mode": {
+                  "type": "string",
+                  "enum": [
+                    "inference",
+                    "deterministic",
+                    "failed"
+                  ]
+                },
+                "ms": {
+                  "type": "number"
+                },
+                "summary": {
+                  "type": "string",
+                  "maxLength": 300
+                }
+              }
+            }
+          }
+        }
       },
       "description": "Read-only peer front agent that returns a policy verdict for the shared plan summary.",
       "function": {
@@ -43,10 +186,67 @@
       "tools": [],
       "allow_delegation": [],
       "input_schema": {
-        "type": "object"
+        "type": "object",
+        "description": "The delegated request the peer executor sends when the front agent delegates to this audit (peerExecutor.ts).",
+        "required": [
+          "peer",
+          "agent",
+          "sly_data"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "peer": {
+            "type": "string"
+          },
+          "agent": {
+            "type": "string",
+            "const": "index_auditor"
+          },
+          "request": {
+            "type": "string",
+            "maxLength": 524288,
+            "description": "The caller's delegated query text. Omitted when the caller sent no request text."
+          },
+          "sly_data": {
+            "type": "object",
+            "required": [
+              "query_text",
+              "plan_summary"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "query_text": {
+                "type": "string",
+                "maxLength": 524288
+              },
+              "plan_summary": {
+                "type": "string"
+              }
+            }
+          },
+          "parent": {
+            "type": "string",
+            "maxLength": 1200,
+            "description": "The delegating agent's answer, truncated to 1200 characters. Present only on a delegated call."
+          }
+        }
       },
       "output_schema": {
-        "type": "object"
+        "type": "object",
+        "description": "The audit answer: one risk and one safe alternative. The executor parses it when it is JSON and otherwise keeps the raw text, so extra fields are allowed.",
+        "required": [
+          "risk",
+          "safe_alternative"
+        ],
+        "additionalProperties": true,
+        "properties": {
+          "risk": {
+            "type": "string"
+          },
+          "safe_alternative": {
+            "type": "string"
+          }
+        }
       },
       "description": "Internal peer agent that audits an index candidate for risk and a safe alternative.",
       "function": {

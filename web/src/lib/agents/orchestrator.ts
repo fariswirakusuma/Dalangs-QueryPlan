@@ -11,7 +11,7 @@
 // Inference is pluggable. With no credential the same three agents run
 // deterministically from the Wasm plan, so the demo never fakes a model call.
 
-import type { NetworkDefinition } from '#lib/types/agent';
+import type { NetworkDefinition, NetworkLimits } from '#lib/types/agent';
 import type { Catalog } from '#lib/types/catalog';
 import type { PlanResult, PlanSummary } from '#lib/types/plan';
 import type { MetricsSink } from '#lib/types/telemetry';
@@ -21,6 +21,7 @@ import {
 	InferenceError,
 	parseJsonAnswer,
 	streamChat,
+	endpointOrigin,
 	type ChatMessage,
 	type ChatTool,
 	type InferenceConfig,
@@ -34,7 +35,7 @@ import { composeSummary, detectBottleneck, projectIndexes } from './wasmVerifier
 import { isAbort } from './errors';
 import { PeerClient } from './peerClient';
 import type { PeerResult } from './peerUrl';
-import { validateAgainst, validateNetwork } from './validator';
+import { clampLimits, LIMIT_CEILINGS, validateAgainst, validateNetwork } from './validator';
 import { normalizeAgentOutput } from './outputNormalizer';
 
 export type { PeerOutcome, PeerResult } from './peerUrl';
@@ -193,6 +194,8 @@ export interface RuntimeOptions {
 	callMcp?: (server: string, tool: string, args: unknown) => Promise<McpCallResult>;
 	/** Fired as each agent starts and finishes, for the pipeline indicator. */
 	onProgress?: (event: AgentProgress) => void;
+	/** Fired with each destination origin the run actually contacts. */
+	onContact?: (origin: string, purpose: string) => void;
 }
 
 interface RunContext {
@@ -233,9 +236,11 @@ export class AgentRuntime {
 	#peers: PeerClient;
 	#onProgress?: (event: AgentProgress) => void;
 	#controller: AbortController | null = null;
+	#limits: NetworkLimits;
 	#maxRunMs: number;
 	#mcpTools: McpAgentTool[];
 	#callMcp?: (server: string, tool: string, args: unknown) => Promise<McpCallResult>;
+	#onContact?: (origin: string, purpose: string) => void;
 
 	constructor(options: RuntimeOptions) {
 		const problems = validateNetwork(options.network);
@@ -248,10 +253,13 @@ export class AgentRuntime {
 		this.#consent = options.consent;
 		this.#inference = options.inference ?? null;
 		this.#agentInference = options.agentInference ?? {};
-		this.#maxRunMs = options.maxRunMs ?? options.network.limits.max_run_ms ?? 600_000;
+		// A network may publish any number; the runtime maximum always wins.
+		this.#limits = clampLimits(options.network.limits);
+		this.#maxRunMs = Math.min(options.maxRunMs ?? this.#limits.max_run_ms, LIMIT_CEILINGS.max_run_ms);
 		this.#mcpTools = options.mcpTools ?? [];
 		this.#callMcp = options.callMcp;
 		this.#onProgress = options.onProgress;
+		this.#onContact = options.onContact;
 		this.#peers = new PeerClient({
 			network: this.#network,
 			consent: this.#consent,
@@ -259,7 +267,8 @@ export class AgentRuntime {
 			inference: this.#inference,
 			agentInference: this.#agentInference,
 			fallback: options.peerFallback,
-			timeoutMs: options.peerTimeoutMs
+			timeoutMs: options.peerTimeoutMs,
+			onContact: this.#onContact
 		});
 	}
 
@@ -436,7 +445,7 @@ export class AgentRuntime {
 	}
 
 	async #runAgentInner(ctx: RunContext, agent: NetworkDefinition['tools'][number], content: string): Promise<unknown> {
-		const limits = this.#network.limits;
+		const limits = this.#limits;
 		if (ctx.invocations >= limits.max_agent_invocations) {
 			throw new Error(`max_agent_invocations (${limits.max_agent_invocations}) reached`);
 		}
@@ -560,7 +569,7 @@ export class AgentRuntime {
 		content: string,
 		slot: InferenceConfig
 	): Promise<unknown> {
-		const limits = this.#network.limits;
+		const limits = this.#limits;
 		// A leaf agent that already received the plan does not need a tool: a
 		// model that keeps calling it would burn max_turns before the fallback.
 		const leafWithPlan = agent.role === 'specialist' && ctx.plan !== undefined;
@@ -577,6 +586,10 @@ export class AgentRuntime {
 			if (ctx.modelUnavailable) throw new InferenceError(ctx.modelUnavailable, 0);
 			const turnStarted = performance.now();
 			let result: StreamResult;
+			this.#onContact?.(
+				endpointOrigin(slot.endpoint),
+				slot.mode === 'byok' ? 'BYOK inference' : 'default proxy'
+			);
 			try {
 				result = await streamChat(slot, messages, tools, {
 					signal: ctx.signal,
@@ -656,6 +669,16 @@ export class AgentRuntime {
 		this.#metrics.record('proxy_bytes_transferred', llm.bytes);
 	}
 
+	/**
+	 * One remote-call budget per run: peer fetches and MCP tool calls both spend
+	 * from it. Over budget is a fail-closed result, never a skip or a retry.
+	 */
+	#spendRemoteCall(ctx: RunContext): boolean {
+		if (ctx.remoteCalls >= this.#limits.max_remote_calls) return false;
+		ctx.remoteCalls++;
+		return true;
+	}
+
 	async #executeTool(
 		ctx: RunContext,
 		agent: NetworkDefinition['tools'][number],
@@ -681,11 +704,18 @@ export class AgentRuntime {
 			const planSummary = ctx.plan
 				? composeSummary(ctx.plan, detectBottleneck(ctx.plan), projectIndexes(ctx.plan)).plan_summary
 				: 'No plan computed yet.';
+			// Do not open a consent dialog for a call the run can no longer afford.
+			if (ctx.remoteCalls >= this.#limits.max_remote_calls) {
+				return { outcome: 'refused', peer: null, detail: 'max_remote_calls reached', credential_sent: false };
+			}
 			ctx.toolCalls++;
-			const result = await this.#peers.callPeer({
-				query: question ? `${ctx.input.query}\n\nQuestion for the peer: ${question}` : ctx.input.query,
-				planSummary
-			});
+			const result = await this.#peers.callPeer(
+				{
+					query: question ? `${ctx.input.query}\n\nQuestion for the peer: ${question}` : ctx.input.query,
+					planSummary
+				},
+				() => this.#spendRemoteCall(ctx)
+			);
 			// The peer answer returns through the normal tool-result path, so the
 			// model can synthesize it; a refusal is a result, not a crash.
 			return {
@@ -703,6 +733,14 @@ export class AgentRuntime {
 			if (problems.length > 0) {
 				throw new Error(`${mcpTool.functionName} arguments rejected: ${problems.join('; ')}`);
 			}
+			if (!this.#spendRemoteCall(ctx)) {
+				return {
+					outcome: 'refused',
+					text: null,
+					is_error: true,
+					detail: 'max_remote_calls reached'
+				};
+			}
 			ctx.toolCalls++;
 			const result = await this.#callMcp(mcpTool.server, mcpTool.tool, args);
 			return {
@@ -719,7 +757,7 @@ export class AgentRuntime {
 			if (!agent.allow_delegation.includes(target)) {
 				throw new Error(`${agent.name} may not delegate to ${target}`);
 			}
-			const limits = this.#network.limits;
+			const limits = this.#limits;
 			if (ctx.depth + 1 > limits.max_delegation_depth) {
 				throw new Error(`max_delegation_depth (${limits.max_delegation_depth}) reached`);
 			}

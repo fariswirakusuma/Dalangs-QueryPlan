@@ -114,6 +114,33 @@ describe('streamChat', () => {
 		expect(result.ttftMs).toBeGreaterThanOrEqual(0);
 	});
 
+	it('rejects a stream that ends without [DONE] or a finish_reason', async () => {
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async () =>
+				sseResponse(['data: {"choices":[{"delta":{"content":"half an ans"}}]}\n\n'])
+			)
+		);
+
+		await expect(
+			streamChat({ mode: 'router', endpoint: '/api/chat', model: 'm' }, messages, [])
+		).rejects.toThrow(/stream ended before \[DONE\]/);
+	});
+
+	it('accepts a stream whose final chunk carries a finish_reason but no [DONE]', async () => {
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async () =>
+				sseResponse([
+					'data: {"choices":[{"delta":{"content":"complete"},"finish_reason":"stop"}]}\n\n'
+				])
+			)
+		);
+
+		const result = await streamChat({ mode: 'router', endpoint: '/api/chat', model: 'm' }, messages, []);
+		expect(result.text).toBe('complete');
+	});
+
 	it('reassembles streamed tool-call arguments', async () => {
 		vi.stubGlobal(
 			'fetch',

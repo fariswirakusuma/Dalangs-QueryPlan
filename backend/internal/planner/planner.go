@@ -126,8 +126,8 @@ func Analyze(sql string, cat catalog.Catalog, opts Options) (Result, error) {
 		Dialect:        dialect,
 		RewriteSQL:     rewriteSQL,
 		RewriteOptions: renderRewriteOptions(sql, stmt, features, e.prunableRefs, e.cat, dialect.Name, root.spec),
-		ParseMS:     parseMS,
-		PlanMS:      planMS,
+		ParseMS:        parseMS,
+		PlanMS:         planMS,
 	}, nil
 }
 

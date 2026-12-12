@@ -89,6 +89,16 @@ export function endpointLabel(mode: InferenceMode): string {
 	return mode === 'byok' ? BYOK_LABEL : ROUTER_LABEL;
 }
 
+/** The origin a browser request reaches, for the contacted-origins audit list. */
+export function endpointOrigin(endpoint: string): string {
+	try {
+		const base = typeof location === 'undefined' ? 'http://localhost' : location.href;
+		return new URL(endpoint, base).origin;
+	} catch {
+		return '(unresolved origin)';
+	}
+}
+
 /**
  * Joins a configured base with an API path without the double slash the AWS
  * console leaves on a copied Function URL. A markdown link artifact such as
@@ -178,6 +188,8 @@ interface StreamDelta {
 			content?: string | null;
 			tool_calls?: { index?: number; id?: string; function?: { name?: string; arguments?: string } }[];
 		};
+		/** Non-null on the provider's final chunk even when it omits `[DONE]`. */
+		finish_reason?: string | null;
 	}[];
 }
 
@@ -334,19 +346,28 @@ async function streamChatOnce(
 	let ttftMs = -1;
 	let chunkCount = 0;
 	let bytesTransferred = 0;
+	// A stream is complete only when it says so: `[DONE]` or a final choice with
+	// a non-null finish_reason. Without this a cut upstream stream looks like a
+	// finished answer, so the run reports success on partial output.
+	let sawTerminal = false;
 	let resolvedModel: string | undefined =
 		response.headers.get('X-Resolved-Model') ?? config.model ?? undefined;
 	const calls = new Map<number, { id: string; name: string; arguments: string }>();
 
 	const handle = (payload: string) => {
-		if (payload === '[DONE]') return;
+		if (payload === '[DONE]') {
+			sawTerminal = true;
+			return;
+		}
 		let frame: StreamDelta;
 		try {
 			frame = JSON.parse(payload) as StreamDelta;
 		} catch {
 			return; // keep-alive or provider-specific noise
 		}
-		const delta = frame.choices?.[0]?.delta;
+		const choice = frame.choices?.[0];
+		if (choice?.finish_reason !== undefined && choice.finish_reason !== null) sawTerminal = true;
+		const delta = choice?.delta;
 		// The chunk names the concrete model, which is the only way to see what
 		// `openrouter/free` actually routed to.
 		if (typeof frame.model === 'string' && frame.model.trim() !== '') resolvedModel = frame.model;
@@ -388,6 +409,11 @@ async function streamChatOnce(
 	if (buffer.trim() !== '') {
 		const data = frameData(buffer);
 		if (data !== null) handle(data);
+	}
+	// A zero-chunk 200 is handled by the caller's explicit "no SSE chunks" error;
+	// a stream that delivered data but never terminated is a truncated answer.
+	if (!sawTerminal && chunkCount > 0) {
+		throw new InferenceError('stream ended before [DONE]', response.status);
 	}
 
 	const streamMs = performance.now() - started;

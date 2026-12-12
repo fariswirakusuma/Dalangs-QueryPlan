@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { PlanResult } from '#lib/types/plan';
+import { actionReceipt, argsDigest } from '#lib/mcp/apply';
 import { archiveFiles, buildExportBundle, bundleFiles } from './bundle';
 import { buildSchemaSql } from './schema';
 
@@ -163,6 +164,31 @@ describe('buildExportBundle', () => {
 		expect(receipt.audit_trail).toEqual({ consent_decision: 'granted', nested: {}, note: '[redacted]' });
 		expect(bundle['audit_receipt.json']).not.toContain('sk-live');
 		expect(bundle['audit_receipt.json']).not.toContain('mcp-token');
+	});
+
+	it('binds a confirmed dry-run proposal to its receipt', () => {
+		const base = {
+			server: 'https://db.example/mcp',
+			origin: 'https://db.example',
+			ddl: 'CREATE INDEX idx_orders_customer ON orders (customer_id)',
+			classification: 'write' as const
+		};
+		const requestId = 'b7f6f3b3-6f2f-4f3e-9f2b-2a1c3d4e5f60';
+		const bundle = buildExportBundle({
+			plan,
+			generatedAt: '2026-01-01T00:00:00.000Z',
+			actions: [actionReceipt({ ...base, requestId, argsDigest: argsDigest(base) }, 'answered')]
+		});
+		const receipt = JSON.parse(bundle['audit_receipt.json']) as Record<string, any>;
+		expect(receipt.actions).toEqual([
+			{
+				request_id: requestId,
+				args_digest: argsDigest(base),
+				target: base.server,
+				classification: 'write',
+				outcome: 'answered'
+			}
+		]);
 	});
 
 	it('uses the dialect-specific rollback and falls back to generated DDL', () => {

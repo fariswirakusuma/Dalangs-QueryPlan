@@ -27,7 +27,7 @@ import { InferenceStore, type InferenceTarget } from '#lib/state/inferenceStore.
 import { WasmBridge, shouldRecycleWorker } from '#lib/wasm/workerClient';
 import { recordBatchMetrics } from '#lib/telemetry/batch';
 import { ConsentGate, type ConsentDecision, type ConsentKind, type ConsentRequest } from './consentGuard';
-import { streamChat, type ChatMessage, type InferenceConfig, type InferenceSettings } from './inference';
+import { streamChat, endpointOrigin, type ChatMessage, type InferenceConfig, type InferenceSettings } from './inference';
 import {
 	ASSISTANT_SYSTEM_PROMPT,
 	buildAssistantContext,
@@ -47,7 +47,7 @@ import {
 	type McpServer
 } from '#lib/mcp/client';
 import { flattenCatalog, parseExplainPayload, parseIntrospectPayload } from '#lib/mcp/catalog';
-import { classifyStatement, validateApplyRequest, type ApplyRequest } from '#lib/mcp/apply';
+import { actionReceipt, argsDigest, scriptClassification, validateApplyRequest, type ApplyRequest, type McpActionReceipt, type StatementClass } from '#lib/mcp/apply';
 import { SlyCredentialStore } from './slydataGuard';
 import { buildExportBundle, bundleFiles, type ExportFile } from '#lib/export/bundle';
 import { buildSchemaSql } from '#lib/export/schema';
@@ -115,7 +115,9 @@ export class PlaygroundSession {
 	contractOk = $derived(this.contractChecks.length === 0);
 	workerReady = $state(false);
 	/** Consent decisions taken this session, newest first. */
-	consentLog = $state<{ at: string; kind: string; target: string; decision: string }[]>([]);
+	consentLog = $state<{ at: string; kind: string; target: string; decision: string; requestId?: string }[]>([]);
+	/** Origins this session actually contacted, with what it reached them for. */
+	contactedOrigins = $state<{ origin: string; purpose: string; count: number }[]>([]);
 	consentRequest = $state<ConsentRequest | null>(null);
 	rows = $state<{ definition: MetricDefinition; value: MetricValue | undefined }[]>([]);
 	unknownMetrics = $state<string[]>([]);
@@ -131,6 +133,7 @@ export class PlaygroundSession {
 		text?: string;
 		isError?: boolean;
 		detail?: string;
+		requestId?: number;
 	} | null>(null);
 	/** Metadata-only catalog returned by introspect_catalog (3-level batch shape). */
 	mcpCatalog = $state<BatchDatabase[] | null>(null);
@@ -138,6 +141,8 @@ export class PlaygroundSession {
 	mcpPlan = $state<Record<string, unknown> | null>(null);
 	/** Pending write/destructive confirmation; null when the dialog is closed. */
 	mcpApply = $state<ApplyRequest | null>(null);
+	/** The confirmed proposal bound to its outcome, for the UI. */
+	mcpApplyReceipt = $state<(McpActionReceipt & { json_rpc_id?: number }) | null>(null);
 	/** Index candidates already added to the catalog this session. */
 	appliedIndexes = $state<string[]>([]);
 	/** The applied rows, kept so the table can still show their Applied badge. */
@@ -192,6 +197,9 @@ export class PlaygroundSession {
 	#mcp = new MetadataMcpClient({ tokenFor: (endpoint) => this.#credentials.get(endpoint) });
 	#mcpCalls = 0;
 	#destructiveBlocked = 0;
+	/** Counter values when the current run started, so a quiet run reports 0. */
+	#runCounters = { mcp: 0, blocked: 0 };
+	#mcpActions: McpActionReceipt[] = [];
 	#mcpOpenedAt = 0;
 	#detectTimer?: ReturnType<typeof setTimeout>;
 
@@ -916,6 +924,7 @@ export class PlaygroundSession {
 		this.#stage('consent', 'done');
 		this.#stage('wasm grounding', 'active');
 		this.#telemetry.reset();
+		this.#beginRunCounters();
 
 		const meter = new LongTaskMeter();
 		meter.start();
@@ -936,6 +945,7 @@ export class PlaygroundSession {
 			meter.stop(this.#telemetry);
 			this.#telemetry.record('agent_loop_total_ms', performance.now() - started);
 			this.#recordOrchestrationOverhead();
+			this.#finishRunCounters();
 			this.#stage('outcome audit', 'done');
 			this.#refreshMetrics();
 			this.running = false;
@@ -1085,6 +1095,7 @@ export class PlaygroundSession {
 		this.#resetStages();
 		this.#stage('discovery', 'done');
 		this.#telemetry.reset();
+		this.#beginRunCounters();
 
 		const meter = new LongTaskMeter();
 		meter.start();
@@ -1146,6 +1157,7 @@ export class PlaygroundSession {
 			if (this.#computeController === controller) this.#computeController = null;
 			meter.stop(this.#telemetry);
 			this.#recordOrchestrationOverhead();
+			this.#finishRunCounters();
 			this.#stage('outcome audit', 'done');
 			this.#refreshMetrics();
 			this.running = false;
@@ -1186,6 +1198,10 @@ export class PlaygroundSession {
 		}
 		this.assistantError = '';
 		this.assistantBusy = true;
+		this.#recordContact(
+			endpointOrigin(config.endpoint),
+			config.mode === 'byok' ? 'SQL assistant · BYOK' : 'SQL assistant · default proxy'
+		);
 		const controller = new AbortController();
 		this.#assistantController = controller;
 		const history = trimAssistantHistory(this.assistantMessages);
@@ -1332,6 +1348,7 @@ export class PlaygroundSession {
 
 		// Destination-scoped: keyed by the exact endpoint, stored only after consent.
 		if (token?.trim()) this.#credentials.set(target, token.trim());
+		this.#recordContact(origin, 'MCP discovery');
 		this.mcpNote = 'Discovering tools…';
 		const before = this.#mcp.requests;
 		try {
@@ -1396,6 +1413,7 @@ export class PlaygroundSession {
 			return refuse(error instanceof Error ? error.message : String(error));
 		}
 		if (decision === 'denied') return refuse('visitor declined');
+		this.#recordContact(new URL(server.url).origin, 'MCP tool call');
 		this.mcpNote = `Calling ${tool.name}…`;
 		const before = this.#mcp.requests;
 		const result = await this.#mcp.call(server, tool.name, args);
@@ -1444,7 +1462,7 @@ export class PlaygroundSession {
 	}
 
 	/** Opens the write/destructive confirmation with the exact DDL and origin. */
-	requestMcpApply(): void {
+	async requestMcpApply(): Promise<void> {
 		const ddl = (this.result?.summary.export_sql ?? this.result?.plan.exportSql ?? '').trim();
 		if (!ddl) {
 			this.mcpNote = 'Compute a plan first; there is no DDL to apply.';
@@ -1457,11 +1475,27 @@ export class PlaygroundSession {
 			this.mcpNote = 'Connect an MCP server that exposes explain_plan before applying.';
 			return;
 		}
+		const origin = new URL(server.url).origin;
+		// The Go engine owns classification; an unreadable verdict fails closed
+		// as destructive instead of falling back to a TypeScript heuristic.
+		let classification: StatementClass = 'destructive';
+		try {
+			const call = await this.#actions.call<ScriptSummary>('classifyScript', { sql: ddl });
+			const verdict = scriptClassification(call.result);
+			if (verdict) classification = verdict;
+			else this.mcpNote = 'Fail-closed: the engine returned no statement verdicts; this DDL is treated as destructive.';
+		} catch (error) {
+			const detail = error instanceof Error ? error.message : String(error);
+			this.mcpNote = `Fail-closed: the engine could not classify this DDL (${detail}); treating it as destructive.`;
+		}
 		const request: ApplyRequest = {
 			server: server.url,
-			origin: new URL(server.url).origin,
+			origin,
 			ddl,
-			classification: classifyStatement(ddl)
+			classification,
+			// Bind the proposal the visitor reviews to the receipt it produces.
+			requestId: crypto.randomUUID(),
+			argsDigest: argsDigest({ server: server.url, origin, ddl, classification })
 		};
 		// The modal shows target, origin and exact DDL; reject a malformed
 		// request before it can be displayed or confirmed.
@@ -1479,10 +1513,17 @@ export class PlaygroundSession {
 		const request = this.mcpApply;
 		if (!request) return;
 		this.mcpApply = null;
-		this.#recordConsent('write_local_site_action', request.server, 'granted');
+		this.#recordConsent('write_local_site_action', request.server, 'granted', request.requestId);
 		if (mode === 'dry-run') {
 			// Read-only: explain_plan returns metadata and executes nothing.
-			await this.executeMcpTool(request.server, 'explain_plan', { sql: request.ddl, dry_run: true });
+			const result = await this.executeMcpTool(request.server, 'explain_plan', {
+				sql: request.ddl,
+				dry_run: true
+			});
+			this.#recordAction(request, result.outcome, result.requestId);
+			if (result.requestId !== undefined) {
+				this.mcpNote = `${this.mcpNote} (JSON-RPC request ${result.requestId})`.trim();
+			}
 			return;
 		}
 		if (request.classification === 'read') {
@@ -1495,7 +1536,7 @@ export class PlaygroundSession {
 	cancelMcpApply(): void {
 		const request = this.mcpApply;
 		this.mcpApply = null;
-		if (request) this.#recordConsent('write_local_site_action', request.server, 'denied');
+		if (request) this.#recordConsent('write_local_site_action', request.server, 'denied', request.requestId);
 		if (request && request.classification !== 'read') this.#blockWrite(request);
 	}
 
@@ -1505,9 +1546,17 @@ export class PlaygroundSession {
 	 */
 	#blockWrite(request: ApplyRequest): void {
 		this.#destructiveBlocked++;
+		this.#recordAction(request, 'refused');
 		this.#telemetry?.record('destructive_statements_blocked_count', this.#destructiveBlocked);
 		this.mcpNote = `Fail-closed: ${request.classification} statement blocked. The metadata-only bridge exposes no write tool; nothing was executed and no retry was attempted.`;
 		this.#refreshMetrics();
+	}
+
+	/** One proposal -> outcome binding, kept for the export receipt. */
+	#recordAction(request: ApplyRequest, outcome: string, jsonRpcId?: number): void {
+		const receipt = actionReceipt(request, outcome);
+		this.mcpApplyReceipt = { ...receipt, ...(jsonRpcId === undefined ? {} : { json_rpc_id: jsonRpcId }) };
+		this.#mcpActions = [...this.#mcpActions, receipt];
 	}
 
 	#recordMcpCalls(before: number): void {
@@ -1533,6 +1582,7 @@ export class PlaygroundSession {
 				model: this.resolvedModel,
 				router: this.inferenceTarget
 			},
+			actions: [...this.#mcpActions],
 			audit: {
 				consent_decisions: this.consentLog,
 				mcp_calls_count: this.#mcpCalls,
@@ -1586,13 +1636,41 @@ export class PlaygroundSession {
 		this.#mcpOpenedAt = performance.now();
 	}
 
-	#recordConsent(kind: ConsentKind, target: string, decision: ConsentDecision): void {
+	/** Deduped, capped record of every origin this session reached. */
+	#recordContact(origin: string, purpose: string): void {
+		if (!origin) return;
+		const existing = this.contactedOrigins.find(
+			(entry) => entry.origin === origin && entry.purpose === purpose
+		);
+		if (existing) {
+			this.contactedOrigins = this.contactedOrigins.map((entry) =>
+				entry === existing ? { ...entry, count: entry.count + 1 } : entry
+			);
+			return;
+		}
+		if (this.contactedOrigins.length >= 12) return;
+		this.contactedOrigins = [...this.contactedOrigins, { origin, purpose, count: 1 }];
+	}
+
+	/** A run that never incremented a counter still reports a real 0. */
+	#beginRunCounters(): void {
+		this.#runCounters = { mcp: this.#mcpCalls, blocked: this.#destructiveBlocked };
+	}
+
+	#finishRunCounters(): void {
+		if (this.#mcpCalls === this.#runCounters.mcp) this.#telemetry?.record('mcp_calls_count', 0);
+		if (this.#destructiveBlocked === this.#runCounters.blocked) {
+			this.#telemetry?.record('destructive_statements_blocked_count', 0);
+		}
+	}
+
+	#recordConsent(kind: ConsentKind, target: string, decision: ConsentDecision, requestId?: string): void {
 		const waitMs = this.#mcpOpenedAt > 0 ? performance.now() - this.#mcpOpenedAt : 0;
 		this.#mcpOpenedAt = 0;
 		this.#consent?.record(decision, waitMs);
 		this.#finishStage('consent');
 		this.consentLog = [
-			{ at: new Date().toISOString(), kind, target, decision },
+			{ at: new Date().toISOString(), kind, target, decision, ...(requestId ? { requestId } : {}) },
 			...this.consentLog
 		].slice(0, 20);
 	}
@@ -1646,6 +1724,7 @@ export class PlaygroundSession {
 			peerTimeoutMs: 100_000,
 			mcpTools,
 			callMcp: (server, tool, args) => this.executeMcpTool(server, tool, args),
+			onContact: (origin, purpose) => this.#recordContact(origin, purpose),
 			onProgress: ({ agent, status }) => {
 				this.agentStatus = { ...this.agentStatus, [agent]: status };
 				// A live clock on the active pill: a 60s model turn must not look

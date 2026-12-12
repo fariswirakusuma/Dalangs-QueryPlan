@@ -33,6 +33,8 @@
 			</p>
 
 			<dl class="facts">
+				<dt>Proposal id</dt>
+				<dd><code>{request.requestId}</code></dd>
 				<dt>Destination origin</dt>
 				<dd><code>{request.origin}</code></dd>
 				<dt>Target</dt>

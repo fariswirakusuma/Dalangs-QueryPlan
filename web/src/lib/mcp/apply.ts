@@ -1,14 +1,10 @@
 // Destructive/write classification for the MCP confirmation gate.
 //
-// The Go engine owns the authoritative classifier and simulates every statement
-// on the ephemeral catalog. The browser client needs the same read/write/
-// destructive verdict before it can show `Apply via MCP`, and the Wasm method is
-// not exposed to the SPA yet, so this mirrors the engine's rules conservatively:
-// when in doubt a statement is treated as destructive, never as read.
-//
-// shortcut: a client-side keyword classifier, not a full parser; upgrade when
-// `cmd/wasm` exposes classifyStatement over JSON-RPC.
+// The Go engine owns the authoritative classifier: the session calls the
+// `classifyScript` local site action and maps its per-statement verdicts here.
+// There is no TypeScript keyword mirror to drift from the engine.
 
+import type { ScriptSummary } from '#lib/types/plan';
 import { validateAgainst } from '../agents/validator';
 
 export type StatementClass = 'read' | 'write' | 'destructive';
@@ -18,18 +14,33 @@ export interface ApplyRequest {
 	origin: string;
 	ddl: string;
 	classification: StatementClass;
+	/** UUID of the reviewed proposal; the same value goes into the receipt. */
+	requestId: string;
+	/** `fnv1a64:<hex>` over the canonical arguments. */
+	argsDigest: string;
+}
+
+/** The audit binding of one reviewed proposal to what actually happened. */
+export interface McpActionReceipt {
+	request_id: string;
+	args_digest: string;
+	target: string;
+	classification: StatementClass;
+	outcome: string;
 }
 
 /** Strict shape of the confirmed apply request, validated before the modal. */
 const MCP_APPLY_SCHEMA = {
 	type: 'object',
-	required: ['ddl', 'classification', 'origin', 'server'],
+	required: ['ddl', 'classification', 'origin', 'server', 'requestId', 'argsDigest'],
 	additionalProperties: false,
 	properties: {
 		ddl: { type: 'string', minLength: 1 },
 		classification: { type: 'string', enum: ['read', 'write', 'destructive'] },
 		origin: { type: 'string' },
-		server: { type: 'string', minLength: 1 }
+		server: { type: 'string', minLength: 1 },
+		requestId: { type: 'string', minLength: 1, maxLength: 128 },
+		argsDigest: { type: 'string', minLength: 1, maxLength: 128 }
 	}
 };
 
@@ -38,54 +49,51 @@ export function validateApplyRequest(request: unknown): string[] {
 	return validateAgainst(MCP_APPLY_SCHEMA, request);
 }
 
-const WRITE = new Set(['CREATE', 'INSERT', 'UPDATE', 'DELETE', 'REPLACE', 'MERGE', 'COMMENT']);
-
-/** Removes leading line/block comments and returns the uppercased first word. */
-function firstKeyword(sql: string): string {
-	let text = sql.trim();
-	for (;;) {
-		if (text.startsWith('--')) {
-			const end = text.indexOf('\n');
-			text = end === -1 ? '' : text.slice(end + 1).trim();
-			continue;
-		}
-		if (text.startsWith('/*')) {
-			const end = text.indexOf('*/');
-			text = end === -1 ? '' : text.slice(end + 2).trim();
-			continue;
-		}
-		break;
+/**
+ * Deterministic FNV-1a 64-bit digest of the reviewed arguments. Keys are
+ * emitted in a fixed order, so a reordered object hashes identically while a
+ * changed DDL does not.
+ */
+export function argsDigest(input: Pick<ApplyRequest, 'ddl' | 'classification' | 'origin' | 'server'>): string {
+	const canonical = JSON.stringify({
+		classification: input.classification,
+		ddl: input.ddl,
+		origin: input.origin,
+		server: input.server
+	});
+	let hash = 0xcbf29ce484222325n;
+	for (const byte of new TextEncoder().encode(canonical)) {
+		hash ^= BigInt(byte);
+		hash = (hash * 0x100000001b3n) & 0xffffffffffffffffn;
 	}
-	return (text.match(/^[A-Za-z]+/)?.[0] ?? '').toUpperCase();
+	return `fnv1a64:${hash.toString(16).padStart(16, '0')}`;
 }
 
-function classifyOne(statement: string): StatementClass {
-	const sql = statement.trim();
-	if (sql === '') return 'read';
-	const keyword = firstKeyword(sql);
-	const upper = sql.toUpperCase();
-	if (keyword === 'DROP' || keyword === 'TRUNCATE') return 'destructive';
-	if (keyword === 'ALTER' && /\bDROP\s+(?:COLUMN|CONSTRAINT|INDEX)\b/.test(upper)) return 'destructive';
-	if ((keyword === 'DELETE' || keyword === 'UPDATE') && !/\bWHERE\b/.test(upper)) return 'destructive';
-	if (keyword === 'GRANT' || keyword === 'REVOKE') return 'destructive';
-	if (WRITE.has(keyword)) return 'write';
-	return 'read';
+/** The receipt an action writes into the export bundle. */
+export function actionReceipt(request: ApplyRequest, outcome: string): McpActionReceipt {
+	return {
+		request_id: request.requestId,
+		args_digest: request.argsDigest,
+		target: request.server,
+		classification: request.classification,
+		outcome
+	};
 }
 
-/** Any destructive statement makes the whole script destructive. */
-export function classifyStatement(sql: string): StatementClass {
-	// Naive split: a semicolon inside a literal is rare in DDL and would only
-	// make the verdict stricter, never weaker.
-	const statements = sql
-		.split(';')
-		.map((statement) => statement.trim())
-		.filter(Boolean);
-	if (statements.length === 0) return 'read';
+/**
+ * The engine's per-statement verdicts -> the gate's single verdict: any
+ * destructive wins, then write. `null` means the engine returned no statements,
+ * so the caller must fail closed instead of guessing.
+ */
+export function scriptClassification(summary: ScriptSummary | undefined): StatementClass | null {
+	const statements = summary?.statements ?? [];
+	if (statements.length === 0) return null;
 	let verdict: StatementClass = 'read';
 	for (const statement of statements) {
-		const current = classifyOne(statement);
-		if (current === 'destructive') return 'destructive';
-		if (current === 'write') verdict = 'write';
+		const kind = statement.classification || statement.effect_classification;
+		if (kind === 'destructive') return 'destructive';
+		if (kind === 'write') verdict = 'write';
+		else if (kind !== 'read') return 'destructive';
 	}
 	return verdict;
 }

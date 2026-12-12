@@ -82,15 +82,15 @@ test('computes the plan in the worker and projects a missing index', async ({ pa
 	const plan = panel(page, 'Plan cost');
 	await expect(plan).toContainText('99.9% cheaper');
 	await expect(plan).toContainText('NestedLoop');
-	// The DDL is exported from the Wasm result untouched.
-	await expect(plan).toContainText('CREATE INDEX idx_orders_total_cents');
+	// The DDL is exported from the Wasm result with dialect-quoted identifiers.
+	await expect(plan).toContainText(/CREATE INDEX "?idx_orders_total_cents"?/);
 	await expect(plan).toContainText('"filterColumn": "total_cents"');
 
 	await expect(panel(page, 'Agent loop')).toContainText('0 invocations · local Wasm only');
 	await expect(page.getByRole('heading', { name: 'Architectural Rationale & Trade-Offs', exact: true })).toHaveCount(0);
 
 	// The panel is contract-driven: a wasm_worker metric with a real value.
-	await openTab(page, 'Telemetry & Audit');
+	await openTab(page, 'WASM & BATCH TELEMETRY');
 	const execRow = panel(page, 'Wasm & Batch telemetry').getByRole('row', { name: /wasm_exec_duration_ms/ });
 	await expect(execRow).toBeVisible();
 	await expect(execRow).not.toContainText('—');
@@ -188,7 +188,9 @@ test('applies a ranked candidate to the catalog and recomputes', async ({ page }
 	const row = plan.locator('tr').filter({ hasText: 'CREATE INDEX' }).first();
 	await expect(row).toBeVisible();
 	const ddl = await row.locator('code').innerText();
-	const name = ddl.match(/CREATE INDEX (\S+)/)?.[1] ?? '';
+	// Identifiers are quoted per dialect (MySQL backticks here); the catalog
+	// label is unquoted.
+	const name = ddl.match(/CREATE INDEX\s+["`]?([^"`\s]+)["`]?/)?.[1] ?? '';
 	expect(name).toContain('idx_order_lines');
 
 	await row.getByRole('button', { name: 'Apply to Catalog' }).click();
@@ -324,7 +326,7 @@ test('refuses the cross-site peer call when consent is denied', async ({ page })
 	await expect(dialog).toHaveCount(0);
 	await expect(panel(page, 'Query')).toContainText('peer · refused');
 
-	await openTab(page, 'Telemetry & Audit');
+	await openTab(page, 'WASM & BATCH TELEMETRY');
 	const consentRow = panel(page, 'Wasm & Batch telemetry').getByRole('row', { name: /consent_decision/ });
 	await expect(consentRow).toContainText('denied');
 });

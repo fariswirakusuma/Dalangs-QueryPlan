@@ -6,6 +6,7 @@
 // carried out even if a caller passes a larger audit object.
 
 import type { PlanResult } from '#lib/types/plan';
+import type { McpActionReceipt } from '#lib/mcp/apply';
 import { quoteIdentifier } from './schema';
 import { zipFiles, type ExportFile } from './zip';
 
@@ -27,6 +28,8 @@ export interface ExportBundleInput {
 	summary?: { plan_summary?: string } | string | null;
 	model?: { mode?: string; model?: string; router?: string } | null;
 	audit?: Record<string, unknown>;
+	/** Reviewed MCP proposals and what each one actually did. */
+	actions?: McpActionReceipt[];
 	dialect?: string;
 	generatedAt?: string;
 }
@@ -220,6 +223,9 @@ function receipt(input: ExportBundleInput, accepted: AcceptedIndex[], dialect: s
 			rejected
 		},
 		migration: { up: 'migration_up.sql', down: 'migration_down.sql' },
+		// The proposal -> receipt binding: request id, digest of the reviewed
+		// arguments, target, classification, and the real outcome.
+		actions: redactSecrets(input.actions ?? []),
 		model: {
 			mode: pickString(input.model?.mode) ?? 'deterministic',
 			model: pickString(input.model?.model) ?? null,

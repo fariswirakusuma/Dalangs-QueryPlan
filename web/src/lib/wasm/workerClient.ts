@@ -45,22 +45,38 @@ const DEFAULT_TIMEOUT_MS = 10_000;
  */
 export const WASM_RECYCLE_PAGES = 256;
 
+/**
+ * Pre-call ceiling: a batch recycles the worker first once linear memory has
+ * climbed halfway to the post-call high-water mark.
+ */
+export const WASM_RECYCLE_BEFORE_PAGES = WASM_RECYCLE_PAGES / 2;
+
 export function shouldRecycleWorker(pages: number | undefined): boolean {
 	return typeof pages === 'number' && Number.isFinite(pages) && pages > WASM_RECYCLE_PAGES;
 }
 
+export function shouldRecycleBefore(pages: number | undefined): boolean {
+	return typeof pages === 'number' && Number.isFinite(pages) && pages >= WASM_RECYCLE_BEFORE_PAGES;
+}
+
 /** One request in flight, by contract. */
 export class WasmBridge {
-	#worker: Worker;
+	#worker!: Worker;
 	#seq = 0;
 	#latest = -1;
 	#pending: Pending | null = null;
 	#closed = false;
-	#ready: Promise<void>;
+	#ready!: Promise<void>;
 	#resolveReady!: () => void;
 	#rejectReady!: (reason: unknown) => void;
+	/** Last wasm_linear_memory_pages the module reported, for the pre-call gate. */
+	#lastPages?: number;
 
 	constructor() {
+		this.#spawn();
+	}
+
+	#spawn() {
 		this.#ready = new Promise<void>((resolve, reject) => {
 			this.#resolveReady = resolve;
 			this.#rejectReady = reject;
@@ -89,8 +105,16 @@ export class WasmBridge {
 		return this.#closed;
 	}
 
+	/** Last measured linear-memory page count; undefined before the first reply. */
+	get lastMemoryPages(): number | undefined {
+		return this.#lastPages;
+	}
+
 	call<T>(method: string, params: unknown, signal?: AbortSignal, timeoutMs = DEFAULT_TIMEOUT_MS): Promise<WasmCall<T>> {
 		if (this.#closed) return Promise.reject(new Error('wasm bridge is closed'));
+		// A batch posted onto an already-high heap grows it further; recycle
+		// first so TinyGo starts from a fresh linear memory.
+		if (method === 'analyzeBatch' && shouldRecycleBefore(this.#lastPages)) this.#recycle();
 
 		const id = ++this.#seq;
 		this.#latest = id;
@@ -149,6 +173,13 @@ export class WasmBridge {
 		this.#worker.terminate();
 	}
 
+	/** Fresh worker on the same bridge; the next request waits for its ready. */
+	#recycle() {
+		this.#worker.terminate();
+		this.#lastPages = undefined;
+		this.#spawn();
+	}
+
 	#settle(id: number, action: (pending: Pending) => void): boolean {
 		if (!this.#pending || this.#pending.id !== id) return false;
 		const pending = this.#pending;
@@ -180,6 +211,7 @@ export class WasmBridge {
 			pending.reject(new Error('wasm response carried no meta block'));
 			return;
 		}
+		this.#lastPages = meta.wasm_linear_memory_pages;
 		pending.resolve({
 			result: message.result as never,
 			meta,

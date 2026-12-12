@@ -2,6 +2,7 @@
 	// Telemetry & audit: the contract-declared Wasm metrics, the sly_data field
 	// policy, and every consent decision this tab has taken.
 	import { BYOK_LABEL, ROUTER_LABEL } from '#lib/agents/inference';
+	import { formatDuration } from '#lib/format';
 	import { checkSummary, interopChecks } from '#lib/telemetry/interopChecks';
 	import type { PlaygroundSession } from '#lib/agents/session.svelte';
 	import Panel from './Panel.svelte';
@@ -40,6 +41,17 @@
 	// The 7 checks do not include MCP, so the fact is shown beside them instead
 	// of promoting an unrelated check to pass. Unknown until a decision exists.
 	const mcpConsent = $derived(session.consentLog.find((entry) => entry.kind.startsWith('mcp_')));
+
+	// The metric is milliseconds; the audit line reads like every other duration.
+	const consentWait = $derived.by(() => {
+		const value = session.metric('user_consent_wait_ms');
+		return typeof value === 'number' ? formatDuration(value) : (value ?? '—');
+	});
+
+	function localTime(iso: string): string {
+		const date = new Date(iso);
+		return Number.isNaN(date.getTime()) ? '—' : date.toLocaleTimeString('en-GB', { hour12: false });
+	}
 </script>
 
 <Panel
@@ -140,11 +152,12 @@
 		{:else}
 			<table class="stack">
 				<thead>
-					<tr><th>kind</th><th>target</th><th>decision</th></tr>
+					<tr><th>at</th><th>kind</th><th>target</th><th>decision</th></tr>
 				</thead>
 				<tbody>
 					{#each session.consentLog as entry, index (index)}
 						<tr>
+							<td class="mono" data-label="At">{localTime(entry.at)}</td>
 							<td class="mono" data-label="Kind">{entry.kind}</td>
 							<td class="target" data-label="Target">{entry.target}</td>
 							<td class:denied={entry.decision === 'denied'} data-label="Decision">{entry.decision}</td>
@@ -155,11 +168,30 @@
 		{/if}
 		<p class="facts-line">
 			last consent decision <code>{session.metric('consent_decision') ?? '—'}</code> · wait
-			<code>{session.metric('user_consent_wait_ms') ?? '—'}</code>
+			<code>{consentWait}</code>
 		</p>
 		<p class="facts-line">
 			last outcome <code>{session.metric('operation_outcome_status') ?? '—'}</code>
 		</p>
+		<p class="facts-line"><b>Contacted origins</b></p>
+		{#if session.contactedOrigins.length === 0}
+			<p class="muted small">No external origin has been contacted in this tab.</p>
+		{:else}
+			<table class="stack">
+				<thead>
+					<tr><th>origin</th><th>contacted for</th><th>count</th></tr>
+				</thead>
+				<tbody>
+					{#each session.contactedOrigins as entry (entry.origin + entry.purpose)}
+						<tr>
+							<td class="target" data-label="Origin">{entry.origin}</td>
+							<td data-label="Contacted for">{entry.purpose}</td>
+							<td class="mono" data-label="Count">{entry.count}</td>
+						</tr>
+					{/each}
+				</tbody>
+			</table>
+		{/if}
 	</Panel>
 </div>
 

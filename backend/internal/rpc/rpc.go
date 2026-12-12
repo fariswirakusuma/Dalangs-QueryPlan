@@ -200,11 +200,25 @@ func readMeta(elapsed time.Duration, before *runtime.MemStats, timing *dispatchT
 	}
 }
 
+// decodeParams decodes one method's params with DisallowUnknownFields: an
+// unknown key is a trust-boundary violation, never a silent no-op (audit SA-2).
+// Every dispatched method goes through it, so a new field must be added to the
+// params struct before a caller can use it.
+func decodeParams[T any](raw json.RawMessage) (T, error) {
+	var p T
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&p); err != nil {
+		return p, err
+	}
+	return p, nil
+}
+
 func dispatch(req Request, timing *dispatchTiming) (json.RawMessage, error) {
 	switch req.Method {
 	case MethodParseCatalog:
-		var p parseParams
-		if err := json.Unmarshal(req.Params, &p); err != nil {
+		p, err := decodeParams[parseParams](req.Params)
+		if err != nil {
 			return nil, fmt.Errorf("invalid params: %w", err)
 		}
 		parsed, err := catalog.Parse(p.Format, p.Table, []byte(p.Content))
@@ -213,8 +227,8 @@ func dispatch(req Request, timing *dispatchTiming) (json.RawMessage, error) {
 		}
 		return marshalResult(parsed)
 	case MethodCompileSQL:
-		var p compileParams
-		if err := json.Unmarshal(req.Params, &p); err != nil {
+		p, err := decodeParams[compileParams](req.Params)
+		if err != nil {
 			return nil, fmt.Errorf("invalid params: %w", err)
 		}
 		started := time.Now()
@@ -225,8 +239,8 @@ func dispatch(req Request, timing *dispatchTiming) (json.RawMessage, error) {
 		}
 		return marshalResult(spec)
 	case MethodAnalyzeBatch:
-		var p batch.Request
-		if err := json.Unmarshal(req.Params, &p); err != nil {
+		p, err := decodeParams[batch.Request](req.Params)
+		if err != nil {
 			return nil, fmt.Errorf("invalid params: %w", err)
 		}
 		result, trace, err := batch.Analyze(p)
@@ -239,8 +253,8 @@ func dispatch(req Request, timing *dispatchTiming) (json.RawMessage, error) {
 		}
 		return marshalResult(result)
 	case MethodComputePlan:
-		var p planParams
-		if err := json.Unmarshal(req.Params, &p); err != nil {
+		p, err := decodeParams[planParams](req.Params)
+		if err != nil {
 			return nil, fmt.Errorf("invalid params: %w", err)
 		}
 		spec := cost.PlanSpec{}
@@ -411,8 +425,8 @@ func dispatch(req Request, timing *dispatchTiming) (json.RawMessage, error) {
 		})
 		return marshalResult(result)
 	case MethodDetectDialect:
-		var p detectParams
-		if err := json.Unmarshal(req.Params, &p); err != nil {
+		p, err := decodeParams[detectParams](req.Params)
+		if err != nil {
 			return nil, fmt.Errorf("invalid params: %w", err)
 		}
 		ddl := p.DDL
@@ -421,8 +435,8 @@ func dispatch(req Request, timing *dispatchTiming) (json.RawMessage, error) {
 		}
 		return marshalResult(planner.DetectDialect(p.SQL, ddl, p.Dialect))
 	case MethodClassifyScript:
-		var p classifyParams
-		if err := json.Unmarshal(req.Params, &p); err != nil {
+		p, err := decodeParams[classifyParams](req.Params)
+		if err != nil {
 			return nil, fmt.Errorf("invalid params: %w", err)
 		}
 		return marshalResult(batch.ClassifyScript(p.SQL))

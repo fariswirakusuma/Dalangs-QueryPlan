@@ -33,18 +33,21 @@
             "compileSql",
             "computePlan",
             "analyzeBatch",
-            "detectDialect"
+            "detectDialect",
+            "classifyScript"
           ]
         },
         "params": {
-          "type": "object"
+          "type": "object",
+          "description": "Open per method: see the matching $defs entry (parseCatalogParams, computePlanParams, detectDialectParams); analyzeBatch travels in /schemas/batch-request.schema.json and classifyScript takes {sql}."
         }
       }
     },
     "response": {
       "type": "object",
       "required": [
-        "id"
+        "id",
+        "meta"
       ],
       "additionalProperties": false,
       "properties": {
@@ -59,13 +62,14 @@
         },
         "meta": {
           "type": "object",
+          "description": "Always emitted from rpc.Handle, on success and on error. The four metrics below are required; the module also reports runtime internals (wasm_cold_boot_ms, wasm_parse_lower_ms, wasm_cost_solve_ms, go_heap_inuse_bytes, go_gc_cycles, go_goroutines, batch_statements_count, plan_summary_bytes), so the object stays open.",
           "required": [
             "wasm_exec_duration_ms",
             "wasm_linear_memory_pages",
             "wasm_heap_alloc_bytes",
             "wasm_gc_pause_ms"
           ],
-          "additionalProperties": false,
+          "additionalProperties": true,
           "properties": {
             "wasm_exec_duration_ms": {
               "type": "number",

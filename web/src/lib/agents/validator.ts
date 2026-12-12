@@ -1,5 +1,5 @@
 import type { AgentManifest } from '#lib/types/agent';
-import type { AgentDefinition, NetworkDefinition } from '#lib/types/agent';
+import type { AgentDefinition, NetworkDefinition, NetworkLimits } from '#lib/types/agent';
 import { schemaProblems, validateSchema } from './json-schema';
 
 export { schemaProblems, validateSchema };
@@ -21,6 +21,29 @@ function positiveInt(value: unknown): boolean {
 }
 
 const LIMIT_KEYS = ['max_delegation_depth', 'max_agent_invocations', 'max_turns', 'max_remote_calls', 'max_run_ms'] as const;
+
+/**
+ * Runtime maxima for every published limit. A network may ask for more, but the
+ * browser clamps it here, so a hostile definition cannot buy an unbounded run.
+ */
+export const LIMIT_CEILINGS: NetworkLimits = {
+	max_delegation_depth: 4,
+	max_agent_invocations: 64,
+	max_turns: 12,
+	max_remote_calls: 16,
+	max_run_ms: 600_000
+};
+
+/** The limits the runtime actually enforces: published values capped per key. */
+export function clampLimits(limits: NetworkLimits): NetworkLimits {
+	return {
+		max_delegation_depth: Math.min(limits.max_delegation_depth, LIMIT_CEILINGS.max_delegation_depth),
+		max_agent_invocations: Math.min(limits.max_agent_invocations, LIMIT_CEILINGS.max_agent_invocations),
+		max_turns: Math.min(limits.max_turns, LIMIT_CEILINGS.max_turns),
+		max_remote_calls: Math.min(limits.max_remote_calls, LIMIT_CEILINGS.max_remote_calls),
+		max_run_ms: Math.min(limits.max_run_ms, LIMIT_CEILINGS.max_run_ms)
+	};
+}
 
 /**
  * The manifest is the public KTP: identity, capabilities, and the policy claims
