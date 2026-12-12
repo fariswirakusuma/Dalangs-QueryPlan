@@ -5,6 +5,7 @@
 	// (11px monospace is ~6.8 user units per glyph). The full text stays in
 	// <title>, so truncation never hides information.
 	import type { PlanNode } from '#lib/types/plan';
+	import { layoutPlanTree } from './planTreeLayout';
 
 	let {
 		node,
@@ -40,52 +41,29 @@
 		return s.length > max ? `${s.slice(0, max - 1)}…` : s;
 	};
 
-	type LayoutNode = { node: PlanNode; x: number; y: number; w: number; h: number; children: LayoutNode[] };
-	const NW = 200,
-		NH = 62,
-		GX = 24,
-		GY = 36;
+	type LayoutNode = ReturnType<typeof layoutPlanTree>['root'];
 
-	function layoutTree(n: PlanNode, depth = 0, offset = 0): { root: LayoutNode; width: number } {
-		const children = (n.children ?? []).map((c) => layoutTree(c, depth + 1));
-		let width = NW;
-		if (children.length) {
-			width = children.reduce((a, c) => a + c.width, 0) + GX * (children.length - 1);
-			width = Math.max(width, NW);
-		}
-		let cx = offset;
-		const laidChildren: LayoutNode[] = [];
-		for (const c of children) {
-			const child = shift(c.root, cx, 0);
-			laidChildren.push(child);
-			cx += c.width + GX;
-		}
-		const x = offset + (width - NW) / 2;
-		const y = depth * (NH + GY);
-		return { root: { node: n, x, y, w: NW, h: NH, children: laidChildren }, width };
+	function flattenLayout(n: LayoutNode, out: LayoutNode[] = []): LayoutNode[] {
+		out.push(n);
+		for (const child of n.children) flattenLayout(child, out);
+		return out;
 	}
 
-	function shift(n: LayoutNode, dx: number, dy: number): LayoutNode {
-		return { ...n, x: n.x + dx, y: n.y + dy, children: n.children.map((c) => shift(c, dx, dy)) };
-	}
-
-	function flattenLayout(n: LayoutNode): LayoutNode[] {
-		return [n, ...n.children.flatMap(flattenLayout)];
-	}
-
-	function edges(n: LayoutNode): Array<{ x1: number; y1: number; x2: number; y2: number }> {
-		const out: Array<{ x1: number; y1: number; x2: number; y2: number }> = [];
+	function edges(
+		n: LayoutNode,
+		out: Array<{ x1: number; y1: number; x2: number; y2: number }> = []
+	): Array<{ x1: number; y1: number; x2: number; y2: number }> {
 		for (const c of n.children) {
 			out.push({ x1: n.x + n.w / 2, y1: n.y + n.h, x2: c.x + c.w / 2, y2: c.y });
-			out.push(...edges(c));
+			edges(c, out);
 		}
 		return out;
 	}
 
-	const laid = $derived(layoutTree(node));
+	const laid = $derived(layoutPlanTree(node));
 	const nodes = $derived(flattenLayout(laid.root));
 	const links = $derived(edges(laid.root));
-	const width = $derived(Math.max(laid.width, NW));
+	const width = $derived(laid.width);
 	const height = $derived(Math.max(...nodes.map((n) => n.y + n.h)) + 8);
 	// The root carries the whole plan's cost; each node's share is its badge.
 	const totalCost = $derived(Number(nodes[0]?.node.cost) || 0);
