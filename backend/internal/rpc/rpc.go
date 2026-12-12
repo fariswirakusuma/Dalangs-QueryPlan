@@ -306,10 +306,11 @@ func dispatch(req Request, timing *dispatchTiming) (json.RawMessage, error) {
 					afterTotal = rewrite.Total
 				}
 				result = &cost.Result{
-					Before:   cost.Plan{Root: root, Total: analysis.Total},
-					After:    cost.Plan{Root: after, Total: afterTotal},
-					Spec:     analysis.Spec,
-					PlanTree: &cost.PlanTreeResult{Baseline: root, Projected: after},
+					Before:     cost.Plan{Root: root, Total: analysis.Total},
+					After:      cost.Plan{Root: after, Total: afterTotal},
+					Spec:       analysis.Spec,
+					PlanTree:   &cost.PlanTreeResult{Baseline: root, Projected: after},
+					RewriteSQL: analysis.RewriteSQL,
 				}
 				// A rewrite-able query can still have a cheaper index. Keep the
 				// rewrite as the projected plan but publish the candidates so the

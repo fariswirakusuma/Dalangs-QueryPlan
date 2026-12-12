@@ -158,6 +158,7 @@ func simulateNonSelect(sql, kind, effect string, cat catalog.Catalog, dialectOve
 	} else {
 		result.BottleneckKind, result.BottleneckDetail = simulatedBottleneck(sql, kind, effect, tbl, found, op, relation)
 	}
+	result.RewriteSQL = planner.RewriteWriteSQL(sql)
 	return result
 }
 

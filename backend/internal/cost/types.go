@@ -177,4 +177,6 @@ type Result struct {
 	BottleneckKind    string   `json:"bottleneck_kind,omitempty"`
 	BottleneckDetail  string   `json:"bottleneck_detail,omitempty"`
 	WriteRatePerSec   int      `json:"write_rate_per_sec,omitempty"`
+	// RewriteSQL is the deterministic antipattern rewrite shown beside the plan.
+	RewriteSQL string `json:"rewrite_sql,omitempty"`
 }

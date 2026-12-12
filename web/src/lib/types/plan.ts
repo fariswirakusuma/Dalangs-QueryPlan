@@ -115,6 +115,8 @@ export interface PlanResult {
 	deltaPercent: number;
 	recommended: CatalogIndex[] | null;
 	exportSql: string;
+	/** Deterministic antipattern rewrite, absent when the shape is not renderable. */
+	rewrite_sql?: string;
 	spec: PlanSpec;
 	planTree?: PlanTreeResult;
 	candidates?: PlanCandidate[];
