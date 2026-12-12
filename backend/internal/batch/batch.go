@@ -416,6 +416,11 @@ func Analyze(req Request) (Response, Trace, error) {
 				result.Affected = affected
 				result.RowDelta = round(rowDelta)
 				if summary, ok := dmlSummary(i, kind, stmt.SQL, affected, rowDelta, result.Effect == "destructive"); ok {
+					if bkind, bdetail := planner.ClassifyWrite(stmt.SQL, kind, s.flatCatalog()); bkind != "" {
+						summary.Bottleneck = bkind
+						summary.BottleneckDetail = truncateText(bdetail, 300)
+						result.Bottleneck = bkind
+					}
 					summaries = append(summaries, summary)
 				}
 			}
@@ -562,6 +567,9 @@ func (s *session) planQuery(index int, sql, ddl string) (PlanSummary, queryCost,
 		}
 		return PlanSummary{}, queryCost{}, nil, times, err
 	}
+	// HasRewrite reads the uncapped list so a rewrite feature beyond the cap
+	// still triggers the projected run; the capped list stays published.
+	rewrite := planner.HasRewrite(result.Features)
 	result.Features = capFeatures(result.Features)
 
 	dbs := map[string]bool{}
@@ -589,7 +597,21 @@ func (s *session) planQuery(index int, sql, ddl string) (PlanSummary, queryCost,
 	afterTotal := beforeTotal
 	exportSQL := ""
 	var candidates []cost.Candidate
-	if result.Projectable {
+	if rewrite {
+		projected, perr := planner.Analyze(sql, flat, planner.Options{
+			MaxRelations: MaxJoinsPerBlock,
+			MaxDepth:     MaxNestingDepth,
+			DDL:          ddl,
+			Rewrite:      true,
+		})
+		times.parse += projected.ParseMS
+		times.cost += projected.PlanMS
+		if perr == nil {
+			// The normal Features/Root stay authoritative for the plan text and
+			// the bottleneck; only the projected total moves.
+			afterTotal = projected.Total * factor
+		}
+	} else if result.Projectable {
 		started := time.Now()
 		projected, perr := cost.ProjectProfile(flat, result.Spec, nil, result.Dialect.Name)
 		times.cost += float64(time.Since(started).Nanoseconds()) / 1e6

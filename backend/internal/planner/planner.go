@@ -27,6 +27,11 @@ type Options struct {
 	// DDL text used only for dialect cues; it never reaches the cost model.
 	Dialect string
 	DDL     string
+	// Rewrite prices the projected plan: correlated/repeated subqueries lose
+	// their per-row probe, redundant joins are pruned, and repeated subqueries
+	// are priced as a materialised aggregate. The baseline (Rewrite=false) keeps
+	// those costs so the delta is real.
+	Rewrite bool
 }
 
 func DefaultOptions() Options { return Options{MaxRelations: 32, MaxDepth: 16} }
@@ -72,7 +77,7 @@ func Analyze(sql string, cat catalog.Catalog, opts Options) (Result, error) {
 	parseMS := float64(time.Since(parseStart).Nanoseconds()) / 1e6
 
 	planStart := time.Now()
-	e := &env{cat: cat, opts: opts, ctes: map[string]*cteState{}, features: map[string]bool{}}
+	e := &env{cat: cat, opts: opts, rewrite: opts.Rewrite, ctes: map[string]*cteState{}, features: map[string]bool{}}
 	root, err := e.evalQuery(stmt, 0, nil)
 	if err != nil {
 		return Result{}, err
@@ -147,6 +152,7 @@ type env struct {
 	ctes     map[string]*cteState
 	features map[string]bool
 	pruned   bool
+	rewrite  bool
 }
 
 type block struct {
@@ -374,8 +380,25 @@ func (e *env) evalBlock(stmt *sqlparse.SelectStmt, depth int, outer func(sqlpars
 	body.Joins = nil
 
 	// A row-preserving LEFT JOIN with an unreferenced right relation is dropped
-	// before any source, scan or join order is built.
+	// before any source, scan or join order is built. Among the joins that
+	// survive, an unreferenced INNER/non-unique LEFT join is only recorded as a
+	// feature in normal mode; the rewrite pass prunes it so the projected cost
+	// drops.
 	joins := e.eliminateLeftJoins(stmt)
+	kept := make(map[string]bool, len(joins))
+	for _, join := range joins {
+		kept[join.Table.Ref()] = true
+	}
+	redundant := e.detectRedundantJoins(stmt, kept)
+	if e.rewrite && len(redundant) > 0 {
+		kept := make([]sqlparse.JoinClause, 0, len(joins))
+		for _, join := range joins {
+			if !redundant[join.Table.Ref()] {
+				kept = append(kept, join)
+			}
+		}
+		joins = kept
+	}
 
 	from, src, err := e.evalSource(stmt.From, depth)
 	if err != nil {
@@ -673,7 +696,11 @@ func (e *env) applySubqueries(b *block, stmt *sqlparse.SelectStmt, sources []*so
 			if err != nil {
 				return err
 			}
-			b.wrapSubquery("SubqueryFilter", sub, subquerySelectivity)
+			repeated := tableOverlap(sub.tables, b.tables)
+			if repeated {
+				e.addFeature("repeated_subquery_scan")
+			}
+			e.wrapSubquery(b, "SubqueryFilter", sub, subquerySelectivity, repeated)
 			e.addFeature("subquery:scalar")
 			if sub.correlated {
 				b.correlated = true
@@ -692,7 +719,11 @@ func (e *env) applySubqueries(b *block, stmt *sqlparse.SelectStmt, sources []*so
 			if node.Not {
 				op, feature, sel = "HashAntiJoin", "anti_join", 1-inSubquerySelectivity
 			}
-			b.wrapSubquery(op, sub, sel)
+			repeated := tableOverlap(sub.tables, b.tables)
+			if repeated {
+				e.addFeature("repeated_subquery_scan")
+			}
+			e.wrapSubquery(b, op, sub, sel, repeated)
 			e.addFeature(feature)
 			e.addFeature("subquery:in")
 			if sub.correlated {
@@ -709,7 +740,11 @@ func (e *env) applySubqueries(b *block, stmt *sqlparse.SelectStmt, sources []*so
 			if node.Not {
 				op, feature, sel = "HashAntiJoin", "anti_join", 1-existsSelectivity
 			}
-			b.wrapSubquery(op, sub, sel)
+			repeated := tableOverlap(sub.tables, b.tables)
+			if repeated {
+				e.addFeature("repeated_subquery_scan")
+			}
+			e.wrapSubquery(b, op, sub, sel, repeated)
 			e.addFeature(feature)
 			e.addFeature("subquery:exists")
 			if sub.correlated {
@@ -723,20 +758,49 @@ func (e *env) applySubqueries(b *block, stmt *sqlparse.SelectStmt, sources []*so
 	return walk(stmt.Where)
 }
 
-func (b *block) wrapSubquery(op string, sub *block, sel float64) {
+// wrapSubquery prices a semi/anti subquery. The baseline repeats the subplan
+// once per outer row (the naive IN/EXISTS probe); the rewrite keeps one hash
+// pass. A subquery over a relation the enclosing block already scans is priced
+// as a materialised aggregate in rewrite mode instead of a second full scan.
+func (e *env) wrapSubquery(b *block, op string, sub *block, sel float64, repeated bool) {
 	rows := b.rows * sel
+	subCost := sub.node.Cost
+	if e.rewrite && repeated {
+		subCost = sub.rows * cost.CPUPerRow
+	}
+	extra := 0.0
+	if !e.rewrite {
+		extra = b.rows * sub.node.Cost
+	}
 	b.node = cost.Node{
 		Op: op, Relation: b.node.Relation, Rows: rows,
-		Cost:     b.node.Cost + sub.node.Cost + b.rows*cost.CPUPerRow,
+		Cost:     b.node.Cost + subCost + extra + b.rows*cost.CPUPerRow,
 		Children: []cost.Node{b.node, sub.node},
 	}
 	b.rows = rows
 	b.projectable = false
 }
 
+// tableOverlap reports whether two relation-name sets share a base table.
+func tableOverlap(a, b []string) bool {
+	if len(a) == 0 || len(b) == 0 {
+		return false
+	}
+	seen := make(map[string]bool, len(a))
+	for _, name := range a {
+		seen[name] = true
+	}
+	for _, name := range b {
+		if seen[name] {
+			return true
+		}
+	}
+	return false
+}
+
 // applySelectSubqueries prices a scalar subquery in the SELECT list. It does
-// not change the row count; the subplan cost is added once and stays visible in
-// the plan text.
+// not change the row count; a correlated subquery costs one probe per outer row
+// in the baseline, one pre-aggregated join in rewrite mode.
 func (e *env) applySelectSubqueries(b *block, stmt *sqlparse.SelectStmt, sources []*source, depth int, outer func(sqlparse.ColumnRef) bool) error {
 	if len(stmt.Scalars) == 0 {
 		return nil
@@ -750,9 +814,25 @@ func (e *env) applySelectSubqueries(b *block, stmt *sqlparse.SelectStmt, sources
 		if err != nil {
 			return err
 		}
+		repeated := tableOverlap(sub.tables, b.tables)
+		if repeated {
+			e.addFeature("repeated_subquery_scan")
+		}
+		op := "Subquery"
+		subCost := sub.node.Cost
+		extra := 0.0
+		if e.rewrite {
+			op = "HashJoin"
+			if repeated {
+				subCost = sub.rows * cost.CPUPerRow
+			}
+		} else if sub.correlated {
+			extra = b.rows * sub.node.Cost
+		}
 		b.node = cost.Node{
-			Op: "Subquery", Relation: b.node.Relation, Rows: b.rows,
-			Cost: b.node.Cost + sub.node.Cost, Children: []cost.Node{b.node, sub.node},
+			Op: op, Relation: b.node.Relation, Rows: b.rows,
+			Cost:     b.node.Cost + subCost + extra,
+			Children: []cost.Node{b.node, sub.node},
 		}
 		b.projectable = false
 		e.addFeature("subquery:scalar_select")
@@ -1146,6 +1226,47 @@ func flipOp(op string) string {
 
 // --- conservative join elimination ---------------------------------------
 
+// detectRedundantJoins records every INNER/LEFT joined base table whose columns
+// are never referenced outside its own ON clause. It never changes the plan:
+// normal mode keeps the join so its row-multiplying cost stays in the baseline.
+// shortcut: a non-unique LEFT join dropped by rewrite can fan out rows, so the
+// projected plan assumes the relation is functionally one-to-one; upgrade with
+// FK/nullability metadata when the catalog carries it.
+func (e *env) detectRedundantJoins(stmt *sqlparse.SelectStmt, kept map[string]bool) map[string]bool {
+	out := map[string]bool{}
+	if len(stmt.Joins) == 0 {
+		return out
+	}
+	// `SELECT *` projects every joined column, so no relation is unreferenced.
+	if len(stmt.Select) == 0 && len(stmt.Consts) == 0 && len(stmt.Aggregates) == 0 &&
+		len(stmt.Windows) == 0 && len(stmt.Scalars) == 0 && len(stmt.Exprs) == 0 {
+		return out
+	}
+	for i, join := range stmt.Joins {
+		if join.Type != "INNER" && join.Type != "LEFT" {
+			continue
+		}
+		if !kept[join.Table.Ref()] {
+			// Already eliminated as a row-preserving unique LEFT join.
+			continue
+		}
+		if join.Table.Subquery != nil || e.isCTE(join.Table.Name) {
+			continue
+		}
+		tbl, ok := e.cat.Table(join.Table.Name)
+		if !ok {
+			continue
+		}
+		ref := join.Table.Ref()
+		if e.referencedOutsideJoin(stmt, i, ref, tbl) {
+			continue
+		}
+		out[ref] = true
+		e.addFeature("redundant_join:" + ref)
+	}
+	return out
+}
+
 // eliminateLeftJoins drops a LEFT JOIN whose right relation is not referenced
 // outside that join's own ON clause, joins on an equality with an earlier
 // relation, and whose join key is unique on the dropped table. The equality
@@ -1260,10 +1381,16 @@ func walkStmtRefs(stmt *sqlparse.SelectStmt, add func(sqlparse.ColumnRef), skipJ
 		if fn.HasArg {
 			add(fn.Column)
 		}
+		for _, col := range fn.Columns {
+			add(col)
+		}
 	}
 	for _, win := range stmt.Windows {
 		if win.HasArg {
 			add(win.Column)
+		}
+		for _, col := range win.Columns {
+			add(col)
 		}
 		for _, ref := range win.PartitionBy {
 			add(ref)

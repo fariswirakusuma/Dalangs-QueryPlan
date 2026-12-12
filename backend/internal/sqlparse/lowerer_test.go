@@ -21,6 +21,29 @@ func lowerTestCatalog() catalog.Catalog {
 	}}}
 }
 
+func TestAggregateArgumentCapturesEveryColumn(t *testing.T) {
+	tokens, err := Lex(`SELECT SUM(o.amount * c.weight) FROM orders o JOIN customers c ON c.id = o.customer_id`)
+	if err != nil {
+		t.Fatalf("lex: %v", err)
+	}
+	stmt, err := ParseQuery(tokens)
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	if len(stmt.Aggregates) != 1 {
+		t.Fatalf("aggregates = %d, want 1", len(stmt.Aggregates))
+	}
+	got := map[string]bool{}
+	for _, col := range stmt.Aggregates[0].Columns {
+		got[col.Table+"."+col.Name] = true
+	}
+	for _, want := range []string{"o.amount", "c.weight"} {
+		if !got[want] {
+			t.Fatalf("aggregate columns %v missing %q", got, want)
+		}
+	}
+}
+
 func lowerQuery(t *testing.T, sql string) cost.PlanSpec {
 	t.Helper()
 	tokens, err := Lex(sql)

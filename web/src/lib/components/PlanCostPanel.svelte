@@ -3,7 +3,7 @@
 	// table. The shrink is the message, so the bars are relative to the more
 	// expensive plan.
 	import type { PlanResult, PlanSummary } from '#lib/types/plan';
-	import { bottleneckLabel, bottleneckTone } from '#lib/format';
+	import { REWRITE_BOTTLENECKS, bottleneckLabel, bottleneckTone } from '#lib/format';
 
 	let {
 		plan,
@@ -29,9 +29,16 @@
 	};
 
 	const width = (value: number, max: number) => (max <= 0 ? 0 : Math.max(2, (value / max) * 100));
+	// A rewrite that removes one index probe is a real, tiny win; do not round it
+	// to a misleading 0.0%.
+	const deltaText = (value: number) =>
+		value > 0 && value < 0.01 ? `${value.toPrecision(2)}%` : `${value.toFixed(1)}%`;
 	// A rejected candidate changes nothing; showing identical before/after
 	// columns and a "0.0% cheaper" badge reads like a failed run.
 	const changed = $derived(plan.deltaPercent > 0.005);
+	// A rewrite finding can shave only a fraction of a percent while still
+	// needing action, so keep its baseline/projected strip visible.
+	const actionable = $derived(plan.deltaPercent > 0 || REWRITE_BOTTLENECKS.has(bottleneck));
 	const bottleneckText = $derived(bottleneckLabel(bottleneck));
 	const bottleneckKind = $derived(bottleneckTone(bottleneck));
 
@@ -59,7 +66,7 @@
 		<span class="delta down">{plan.deltaPercent.toFixed(1)}% cheaper</span>
 	{:else}
 		<span class="tag">{plan.before.root.op}</span>
-		<span class="delta">No change proposed</span>
+		<span class="delta" class:warn={actionable}>{actionable ? 'Rewrite recommended' : 'No change proposed'}</span>
 	{/if}
 </div>
 
@@ -67,17 +74,17 @@
 
 <dl class="metrics" aria-label="Plan metrics">
 	<div class="metric">
-		<dt>{changed ? 'Baseline Cost' : 'Current Cost'}</dt>
+		<dt>{changed || actionable ? 'Baseline Cost' : 'Current Cost'}</dt>
 		<dd class="font-mono tabular-nums">{rows(plan.before.total)}</dd>
 	</div>
-	{#if changed}
+	{#if changed || actionable}
 		<div class="metric">
 			<dt>Projected Cost</dt>
 			<dd class="font-mono tabular-nums">{rows(plan.after.total)}</dd>
 		</div>
 		<div class="metric">
 			<dt>Delta %</dt>
-			<dd class="font-mono tabular-nums reduction">{plan.deltaPercent.toFixed(1)}%</dd>
+			<dd class="font-mono tabular-nums reduction">{deltaText(plan.deltaPercent)}</dd>
 		</div>
 	{/if}
 	<div class="metric">
@@ -201,6 +208,10 @@
 	}
 	.delta.down {
 		color: var(--ok);
+		font-weight: 600;
+	}
+	.delta.warn {
+		color: #b45309;
 		font-weight: 600;
 	}
 	.summary {

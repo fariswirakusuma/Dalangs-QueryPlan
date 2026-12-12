@@ -323,7 +323,7 @@ it. The published schema is `web/static/schemas/plan-summary.schema.json`.
 | `plan` | string | Compact operator tree, e.g. `HashJoin(SeqScan(orders), IndexScan(customers))`; a destructive summary reads `<OP> (simulated on the ephemeral catalog)` |
 | `cost` | number | Baseline total cost |
 | `rows` | number | Baseline root row estimate |
-| `bottleneck` | string, optional | One of `MISSING_INDEX`, `FULL_SCAN_OPTIMAL`, `WRITE_AMPLIFICATION_REJECT`, `NON_SARGABLE_PREDICATE`, or `NONE`; absent on a destructive summary |
+| `bottleneck` | string, optional | One of `MISSING_INDEX`, `FULL_SCAN_OPTIMAL`, `WRITE_AMPLIFICATION_REJECT`, `NON_SARGABLE_PREDICATE`, `CORRELATED_SUBQUERY`, `REDUNDANT_JOIN`, `REPEATED_SUBQUERY_SCAN`, `UNGUARDED_UPSERT`, or `NONE`; the four logical-antipattern kinds are emitted before `NONE`, and `NONE` only when no rule matches; absent on a destructive summary |
 | `detected_dialect` | string, optional | Winning detection profile (`postgres`, `mysql`, `duckdb`, `sqlite`, `tsql`, `clickhouse`, `bigquery`, or `snowflake`) |
 | `dialect_confidence` | number, optional | Winner's share of the cue scores, `0..1`; `0` means no evidence |
 | `dialect_cues` | string[], optional | Up to five matched cue labels; `explicit override: ...`, `catalog dialect: ...`, or `default: no dialect cue` when applicable |
@@ -413,6 +413,14 @@ boundary. `analyzeBatch` uses the multi-block planner. `compileSql` /
   interesting order already produced by an index scan; a satisfied `ORDER BY`
   or `GROUP BY` is reported as `sort_eliminated` and skips the `Sort` node.
   FULL joins are costed as inner/cross with null extension unmodeled.
+- Logical antipatterns: a correlated scalar or `IN` subquery pays a per-outer-row
+  probe penalty in the baseline and is re-planned as a `HashSemiJoin` or a
+  pre-aggregated join by the rewrite pass. An `INNER`/`LEFT` joined table
+  whose columns are never referenced outside its `ON` clause is flagged in the
+  baseline and pruned only in the rewrite plan, and a relation read by both the
+  outer query and a scalar/aggregate subquery is materialised once in the
+  rewrite plan; both rewrites are re-costed, so the reported delta is
+  positive when the rewrite removes work.
 
 Index *candidates* include single-column, composite, covering, partial, and
 expression shapes. Composite keys follow equality (highest cardinality first) →

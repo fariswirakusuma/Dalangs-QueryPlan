@@ -13,6 +13,14 @@ const ENGINE: Record<string, string> = {
 	tsql: 'T-SQL'
 };
 
+// The rewrite verdicts the module emits; each names the SQL change that fixes it.
+const REWRITE_RECOMMENDATIONS: Record<string, string> = {
+	correlated_subquery: 'decorrelate the scalar/IN subquery into a pre-aggregated JOIN or HashSemiJoin.',
+	redundant_join: 'remove the unused joined table(s); they are never referenced outside their ON clause.',
+	repeated_subquery_scan: 'materialise the shared CTE/view once and reuse the aggregate instead of rescanning it.',
+	unguarded_upsert: 'add WHERE ... IS DISTINCT FROM EXCLUDED... to skip no-op upserts.'
+};
+
 export function detectBottleneck(plan: PlanResult, summary?: PlanSummary): BottleneckResult {
 	if (summary?.bottleneck) {
 		// The module classified this plan; its words win over any heuristic here.
@@ -216,16 +224,20 @@ export function composeSummary(
 	// One line per fact: the header, the bullets and the diagnosis never repeat
 	// the same cost-reduction sentence.
 	const recommendations: string[] = [];
+	const rewriteFix = REWRITE_RECOMMENDATIONS[kind];
+	// A rewrite verdict is fixed in the SQL; an index candidate can coexist with
+	// it, so emit the rewrite first and the index lines after it.
+	if (rewriteFix) recommendations.push(`${kind}: ${rewriteFix}`);
 	if (accepted.length > 0) {
 		accepted.forEach((c, index) => {
-			const label = index === 0 ? `${kind}: ` : '';
+			const label = !rewriteFix && index === 0 ? `${kind}: ` : '';
 			recommendations.push(
 				`${label}add ${nameOf(c)} (${Number(c.costReductionPct).toFixed(1)}% cheaper, ${fmtKb(Number(c.estimatedSizeKb))}, +${Number(c.writeOverheadPct).toFixed(1)}% writes)`
 			);
 		});
 	} else if (evaluated.length === 0 && (projected.recommended_indexes?.length ?? 0) > 0) {
 		const names = projected.recommended_indexes!.map((idx) => String(idx.name ?? 'index'));
-		recommendations.push(`${kind}: apply ${names.join(', ')}.`);
+		recommendations.push(`${rewriteFix ? '' : `${kind}: `}apply ${names.join(', ')}.`);
 	} else if (kind === 'write_amplification_reject') {
 		recommendations.push('no secondary index; write maintenance on this table outweighs the read gain.');
 	} else if (kind === 'full_scan_optimal') {
@@ -241,7 +253,7 @@ export function composeSummary(
 		recommendations.push(
 			`${kind}: no index recommended; best candidate ${nameOf(best)} buys ${Number(best.costReductionPct).toFixed(1)}% for +${Number(best.writeOverheadPct).toFixed(1)}% writes.`
 		);
-	} else {
+	} else if (!rewriteFix) {
 		recommendations.push('no index recommended; the current path is retained.');
 	}
 
@@ -268,11 +280,14 @@ export function composeSummary(
 
 	const current = `${plan.before.root.op} on ${plan.spec.table} (${plan.before.total.toFixed(0)})`;
 	const changed = plan.deltaPercent > 0;
+	const rewriteOnly = !!REWRITE_RECOMMENDATIONS[kind];
 
 	return {
 		plan_summary: changed
 			? `${current} → ${plan.after.root.op} (${plan.after.total.toFixed(0)}).`
-			: `${current} retained.`,
+			: rewriteOnly
+				? `${current}; ${kind.replace(/_/g, ' ')} rewrite recommended.`
+				: `${current} retained.`,
 		recommendations,
 		export_sql: projected.export_sql ?? plan.exportSql ?? '',
 		executive_diagnosis:

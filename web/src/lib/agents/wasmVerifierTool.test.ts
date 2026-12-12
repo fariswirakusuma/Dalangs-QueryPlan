@@ -81,6 +81,25 @@ describe('composeSummary', () => {
 	});
 });
 
+describe('composeSummary rewrite verdicts', () => {
+	const rewrites: Array<[string, string]> = [
+		['correlated_subquery', 'decorrelate'],
+		['redundant_join', 'unused joined table'],
+		['repeated_subquery_scan', 'materialise'],
+		['unguarded_upsert', 'IS DISTINCT FROM EXCLUDED']
+	];
+
+	it.each(rewrites)('names the SQL fix for %s', (kind, needle) => {
+		const verdict = detectBottleneck(plan, { ...summary, bottleneck: kind.toUpperCase() });
+		expect(verdict.bottleneck).toBe(kind);
+
+		const composed = composeSummary(plan, verdict, { ...projection, candidates_evaluated: [] });
+		expect(composed.recommendations).toHaveLength(1);
+		expect(composed.recommendations[0]).toContain(kind);
+		expect(composed.recommendations[0]).toContain(needle);
+	});
+});
+
 describe('projectIndexes rejection reasons', () => {
 	it('names the engine that pays the write penalty', () => {
 		const mysqlPlan = {

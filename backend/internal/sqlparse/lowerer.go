@@ -348,10 +348,16 @@ func lowerProjection(sc *scope, stmt *SelectStmt) []cost.ProjectionSpec {
 		if fn.HasArg {
 			add(fn.Column)
 		}
+		for _, col := range fn.Columns {
+			add(col)
+		}
 	}
 	for _, win := range stmt.Windows {
 		if win.HasArg {
 			add(win.Column)
+		}
+		for _, col := range win.Columns {
+			add(col)
 		}
 		for _, ref := range win.PartitionBy {
 			add(ref)

@@ -153,7 +153,11 @@ func simulateNonSelect(sql, kind, effect string, cat catalog.Catalog, dialectOve
 	if found {
 		result.WriteRatePerSec = tbl.WriteRatePerSec
 	}
-	result.BottleneckKind, result.BottleneckDetail = simulatedBottleneck(sql, kind, effect, tbl, found, op, relation)
+	if bkind, bdetail := planner.ClassifyWrite(sql, kind, cat); bkind != "" {
+		result.BottleneckKind, result.BottleneckDetail = bkind, bdetail
+	} else {
+		result.BottleneckKind, result.BottleneckDetail = simulatedBottleneck(sql, kind, effect, tbl, found, op, relation)
+	}
 	return result
 }
 

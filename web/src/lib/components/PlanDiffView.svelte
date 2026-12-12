@@ -8,7 +8,7 @@
 	import CandidatesTable from './CandidatesTable.svelte';
 	import ExecutionPlanTreeSvg from './ExecutionPlanTreeSvg.svelte';
 	import PlanCostPanel from './PlanCostPanel.svelte';
-	import { bottleneckTone } from '#lib/format';
+	import { bottleneckLabel, bottleneckTone } from '#lib/format';
 
 	let {
 		result,
@@ -29,7 +29,7 @@
 
 	// A rejected candidate leaves the plan intact: one "current" tree is the
 	// honest view, not two identical panels.
-	const changed = $derived((result?.plan.deltaPercent ?? 0) > 0.005);
+	const changed = $derived((result?.plan.deltaPercent ?? 0) > 0);
 	// The engine retained the plan because no index beats it: the tree must not
 	// paint the scan as a problem.
 	const retainedOptimal = $derived(
@@ -137,7 +137,7 @@
 		</ul>
 	{/if}
 
-	<h3 class="bottleneck-head {kindTone}">Bottleneck · {result.bottleneck.bottleneck}</h3>
+	<h3 class="bottleneck-head {kindTone}">Bottleneck · {bottleneckLabel(result.bottleneck.bottleneck)}</h3>
 	<p class="detail">{result.bottleneck.detail}</p>
 
 	{#if result.summary.recommendations.length > 0}
