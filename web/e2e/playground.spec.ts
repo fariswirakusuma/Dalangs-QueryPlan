@@ -82,8 +82,8 @@ test('computes the plan in the worker and projects a missing index', async ({ pa
 	const plan = panel(page, 'Plan cost');
 	await expect(plan).toContainText('99.9% cheaper');
 	await expect(plan).toContainText('NestedLoop');
-	// The DDL is exported from the Wasm result untouched.
-	await expect(plan).toContainText('CREATE INDEX idx_orders_total_cents');
+	// The DDL is exported from the Wasm result with dialect-quoted identifiers.
+	await expect(plan).toContainText(/CREATE INDEX "?idx_orders_total_cents"?/);
 	await expect(plan).toContainText('"filterColumn": "total_cents"');
 
 	await expect(panel(page, 'Agent loop')).toContainText('0 invocations · local Wasm only');
@@ -188,7 +188,9 @@ test('applies a ranked candidate to the catalog and recomputes', async ({ page }
 	const row = plan.locator('tr').filter({ hasText: 'CREATE INDEX' }).first();
 	await expect(row).toBeVisible();
 	const ddl = await row.locator('code').innerText();
-	const name = ddl.match(/CREATE INDEX (\S+)/)?.[1] ?? '';
+	// Identifiers are quoted per dialect (MySQL backticks here); the catalog
+	// label is unquoted.
+	const name = ddl.match(/CREATE INDEX\s+["`]?([^"`\s]+)["`]?/)?.[1] ?? '';
 	expect(name).toContain('idx_order_lines');
 
 	await row.getByRole('button', { name: 'Apply to Catalog' }).click();

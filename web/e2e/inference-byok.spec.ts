@@ -43,7 +43,7 @@ test('runs all three agents against a mocked BYOK SSE stream', async ({ page }) 
 	// PLAN COST is numeric, not "—", because the Wasm baseline ran first.
 	const plan = panel(page, 'Plan cost');
 	await expect(plan).toContainText('% cheaper');
-	await expect(plan).toContainText('CREATE INDEX idx_orders_total_cents');
+	await expect(plan).toContainText(/CREATE INDEX "?idx_orders_total_cents"?/);
 
 	// The SSE frames were counted, so the telemetry proves the stream was read.
 	await openTab(page, 'WASM & BATCH TELEMETRY');
