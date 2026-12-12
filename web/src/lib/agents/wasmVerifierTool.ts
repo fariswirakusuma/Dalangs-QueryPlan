@@ -238,6 +238,10 @@ export function composeSummary(
 	} else if (evaluated.length === 0 && (projected.recommended_indexes?.length ?? 0) > 0) {
 		const names = projected.recommended_indexes!.map((idx) => String(idx.name ?? 'index'));
 		recommendations.push(`${rewriteFix ? '' : `${kind}: `}apply ${names.join(', ')}.`);
+	} else if (kind === 'missing_index') {
+		recommendations.push(
+			'add a supporting index on the filtered/joined column, or on DuckDB add a sorted/zone-map key and project only the needed columns.'
+		);
 	} else if (kind === 'write_amplification_reject') {
 		recommendations.push('no secondary index; write maintenance on this table outweighs the read gain.');
 	} else if (kind === 'full_scan_optimal') {
@@ -280,13 +284,16 @@ export function composeSummary(
 
 	const current = `${plan.before.root.op} on ${plan.spec.table} (${plan.before.total.toFixed(0)})`;
 	const changed = plan.deltaPercent > 0;
-	const rewriteOnly = !!REWRITE_RECOMMENDATIONS[kind];
+	const adviceOnly =
+		!!REWRITE_RECOMMENDATIONS[kind] ||
+		kind === 'non_sargable_predicate' ||
+		kind === 'missing_index';
 
 	return {
 		plan_summary: changed
 			? `${current} → ${plan.after.root.op} (${plan.after.total.toFixed(0)}).`
-			: rewriteOnly
-				? `${current}; ${kind.replace(/_/g, ' ')} rewrite recommended.`
+			: adviceOnly
+				? `${current}; ${kind.replace(/_/g, ' ')} advice available.`
 				: `${current} retained.`,
 		recommendations,
 		export_sql: projected.export_sql ?? plan.exportSql ?? '',

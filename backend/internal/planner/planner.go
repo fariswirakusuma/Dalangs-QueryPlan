@@ -389,15 +389,15 @@ func (e *env) evalBlock(stmt *sqlparse.SelectStmt, depth int, outer func(sqlpars
 	for _, join := range joins {
 		kept[join.Table.Ref()] = true
 	}
-	redundant := e.detectRedundantJoins(stmt, kept)
-	if e.rewrite && len(redundant) > 0 {
-		kept := make([]sqlparse.JoinClause, 0, len(joins))
+	_, prunable := e.detectRedundantJoins(stmt, kept)
+	if e.rewrite && len(prunable) > 0 {
+		reduced := make([]sqlparse.JoinClause, 0, len(joins))
 		for _, join := range joins {
-			if !redundant[join.Table.Ref()] {
-				kept = append(kept, join)
+			if !prunable[join.Table.Ref()] {
+				reduced = append(reduced, join)
 			}
 		}
-		joins = kept
+		joins = reduced
 	}
 
 	from, src, err := e.evalSource(stmt.From, depth)
@@ -1226,21 +1226,27 @@ func flipOp(op string) string {
 
 // --- conservative join elimination ---------------------------------------
 
-// detectRedundantJoins records every INNER/LEFT joined base table whose columns
-// are never referenced outside its own ON clause. It never changes the plan:
-// normal mode keeps the join so its row-multiplying cost stays in the baseline.
+// detectRedundantJoins records every INNER/LEFT joined base table that
+// contributes no column to SELECT/WHERE/GROUP BY/HAVING/ORDER BY. A table used
+// only by other joins' ON clauses is a pass-through in a transitive chain such
+// as a -> b -> c; it is reported as redundant but cannot be pruned alone
+// without rewriting the remaining ON conditions.
+//
+// flagged is what the classifier reports; prunable is the subset safe to drop in
+// the rewrite pass (nothing else references it). It never changes the normal
+// plan, so the row-multiplying cost stays in the baseline.
 // shortcut: a non-unique LEFT join dropped by rewrite can fan out rows, so the
 // projected plan assumes the relation is functionally one-to-one; upgrade with
 // FK/nullability metadata when the catalog carries it.
-func (e *env) detectRedundantJoins(stmt *sqlparse.SelectStmt, kept map[string]bool) map[string]bool {
-	out := map[string]bool{}
+func (e *env) detectRedundantJoins(stmt *sqlparse.SelectStmt, kept map[string]bool) (flagged, prunable map[string]bool) {
+	flagged, prunable = map[string]bool{}, map[string]bool{}
 	if len(stmt.Joins) == 0 {
-		return out
+		return flagged, prunable
 	}
 	// `SELECT *` projects every joined column, so no relation is unreferenced.
 	if len(stmt.Select) == 0 && len(stmt.Consts) == 0 && len(stmt.Aggregates) == 0 &&
 		len(stmt.Windows) == 0 && len(stmt.Scalars) == 0 && len(stmt.Exprs) == 0 {
-		return out
+		return flagged, prunable
 	}
 	for i, join := range stmt.Joins {
 		if join.Type != "INNER" && join.Type != "LEFT" {
@@ -1258,13 +1264,16 @@ func (e *env) detectRedundantJoins(stmt *sqlparse.SelectStmt, kept map[string]bo
 			continue
 		}
 		ref := join.Table.Ref()
-		if e.referencedOutsideJoin(stmt, i, ref, tbl) {
+		if e.referencedInOutput(stmt, ref, tbl) {
 			continue
 		}
-		out[ref] = true
+		flagged[ref] = true
 		e.addFeature("redundant_join:" + ref)
+		if !e.referencedInOtherJoins(stmt, i, ref, tbl) {
+			prunable[ref] = true
+		}
 	}
-	return out
+	return flagged, prunable
 }
 
 // eliminateLeftJoins drops a LEFT JOIN whose right relation is not referenced
@@ -1361,6 +1370,49 @@ func (e *env) referencedOutsideJoin(stmt *sqlparse.SelectStmt, self int, ref str
 	return found
 }
 
+// referencedInOutput reports whether the relation feeds a projection, filter,
+// group, having, order, qualify or aggregate expression. JOIN ON clauses are
+// deliberately excluded: a pass-through chain table is only an equality bridge.
+func (e *env) referencedInOutput(stmt *sqlparse.SelectStmt, ref string, tbl catalog.Table) bool {
+	columns := make(map[string]bool, len(tbl.Columns))
+	for _, col := range tbl.Columns {
+		columns[strings.ToLower(col.Name)] = true
+	}
+	found := false
+	check := func(col sqlparse.ColumnRef) {
+		if col.Table == ref || (col.Table == "" && columns[strings.ToLower(col.Name)]) {
+			found = true
+		}
+	}
+	// -2 skips every JOIN ON clause in this block.
+	walkStmtRefs(stmt, check, -2)
+	return found
+}
+
+// referencedInOtherJoins reports whether another join's ON condition still
+// needs this relation. Such a relation is reported but not pruned: dropping it
+// would leave a dangling reference, and simplifying a transitive chain is a
+// separate rewrite.
+func (e *env) referencedInOtherJoins(stmt *sqlparse.SelectStmt, self int, ref string, tbl catalog.Table) bool {
+	columns := make(map[string]bool, len(tbl.Columns))
+	for _, col := range tbl.Columns {
+		columns[strings.ToLower(col.Name)] = true
+	}
+	found := false
+	check := func(col sqlparse.ColumnRef) {
+		if col.Table == ref || (col.Table == "" && columns[strings.ToLower(col.Name)]) {
+			found = true
+		}
+	}
+	for i, join := range stmt.Joins {
+		if i == self {
+			continue
+		}
+		walkExprRefs(join.On, check)
+	}
+	return found
+}
+
 func walkStmtRefs(stmt *sqlparse.SelectStmt, add func(sqlparse.ColumnRef), skipJoin int) {
 	if stmt == nil {
 		return
@@ -1408,7 +1460,9 @@ func walkStmtRefs(stmt *sqlparse.SelectStmt, add func(sqlparse.ColumnRef), skipJ
 	walkExprRefs(stmt.Having, add)
 	walkExprRefs(stmt.Qualify, add)
 	for i, join := range stmt.Joins {
-		if i != skipJoin {
+		// -2 means "no join ON clause counts as a reference" (the redundant-join
+		// output walk); -1 keeps every join.
+		if skipJoin != -2 && i != skipJoin {
 			walkExprRefs(join.On, add)
 		}
 	}

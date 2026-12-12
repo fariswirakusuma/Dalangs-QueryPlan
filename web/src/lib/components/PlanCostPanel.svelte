@@ -37,8 +37,18 @@
 	// columns and a "0.0% cheaper" badge reads like a failed run.
 	const changed = $derived(plan.deltaPercent > 0.005);
 	// A rewrite finding can shave only a fraction of a percent while still
-	// needing action, so keep its baseline/projected strip visible.
-	const actionable = $derived(plan.deltaPercent > 0 || REWRITE_BOTTLENECKS.has(bottleneck));
+	// needing action, so keep its baseline/projected strip visible. A
+	// non-sargable filter or a DuckDB zone-map lookup has no costed candidate
+	// yet still needs the DBA to act; it must never read "No change proposed".
+	const actionable = $derived(
+		plan.deltaPercent > 0 ||
+			REWRITE_BOTTLENECKS.has(bottleneck) ||
+			bottleneck === 'non_sargable_predicate' ||
+			bottleneck === 'missing_index'
+	);
+	const rewriteRecommended = $derived(
+		REWRITE_BOTTLENECKS.has(bottleneck) || bottleneck === 'non_sargable_predicate'
+	);
 	const bottleneckText = $derived(bottleneckLabel(bottleneck));
 	const bottleneckKind = $derived(bottleneckTone(bottleneck));
 
@@ -66,7 +76,7 @@
 		<span class="delta down">{plan.deltaPercent.toFixed(1)}% cheaper</span>
 	{:else}
 		<span class="tag">{plan.before.root.op}</span>
-		<span class="delta" class:warn={actionable}>{actionable ? 'Rewrite recommended' : 'No change proposed'}</span>
+		<span class="delta" class:warn={actionable}>{actionable ? (rewriteRecommended ? 'Rewrite recommended' : 'Action recommended') : 'No change proposed'}</span>
 	{/if}
 </div>
 

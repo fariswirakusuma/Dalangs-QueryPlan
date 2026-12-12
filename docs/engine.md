@@ -417,10 +417,18 @@ boundary. `analyzeBatch` uses the multi-block planner. `compileSql` /
   probe penalty in the baseline and is re-planned as a `HashSemiJoin` or a
   pre-aggregated join by the rewrite pass. An `INNER`/`LEFT` joined table
   whose columns are never referenced outside its `ON` clause is flagged in the
-  baseline and pruned only in the rewrite plan, and a relation read by both the
-  outer query and a scalar/aggregate subquery is materialised once in the
-  rewrite plan; both rewrites are re-costed, so the reported delta is
-  positive when the rewrite removes work.
+  baseline and pruned only in the rewrite plan. A pass-through table that is
+  referenced only by another join's `ON` condition is flagged as
+  `REDUNDANT_JOIN` but is not pruned on its own: simplifying the transitive
+  chain is a separate rewrite. A relation read by both the outer query and a
+  scalar/aggregate subquery is materialised once in the rewrite plan; both
+  rewrites are re-costed, so the reported delta is positive when the rewrite
+  removes work.
+- Columnar classification: DuckDB proposes no B-tree candidate, but a selective
+  point/tenant lookup is still `MISSING_INDEX` with zone-map/sorted-projection
+  advice. Only an unfiltered aggregation is `FULL_SCAN_OPTIMAL`. Three-part
+  `db.schema.table` names resolve to the same catalog entry (real rows, columns,
+  and indexes) as their short spelling.
 
 Index *candidates* include single-column, composite, covering, partial, and
 expression shapes. Composite keys follow equality (highest cardinality first) →

@@ -9,6 +9,7 @@ describe('example queries', () => {
 			'duckdb_event_warehouse',
 			'ecommerce',
 			'mysql_inventory_innodb',
+			'pg_antipattern_rewrites',
 			'pg_enrollment_oltp',
 			'pg_enterprise_multi_query',
 			'pg_point_lookup',
