@@ -66,6 +66,14 @@ two edits plus a green run.
 # 1. Proxy: 256 MB, 3 reserved concurrency, no database, no session.
 sam build --template deploy/template.yaml
 sam deploy --guided --region ap-southeast-3   # AllowedOrigins=..., UpstreamKey=...
+# A `docker push` of a hand-built :latest is NOT picked up: SAM deploys the
+# image it built under its own `proxyfunction-<hash>-latest` tag, and two
+# deploys that hash the same reuse the old digest ("No changes to deploy").
+# Force a fresh tag, and build for the Lambda platform without provenance, or
+# UpdateFunctionCode rejects the manifest:
+#   docker buildx build --platform linux/amd64 --provenance=false --sbom=false \
+#     -f deploy/Dockerfile.lambda -t <ecr>/dalangs-proxy:<sha> --push .
+#   aws lambda update-function-code --function-name <fn> --image-uri <ecr>:<sha>
 
 # 2. Frontend: Vercel Root Directory = web/, build variable
 #    VITE_API_BASE=https://<function-url>   (public Config, never a Secret)
