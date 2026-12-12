@@ -336,53 +336,22 @@ Without `UPSTREAM_KEY` the proxy answers `503` on `/api/chat`. In that configura
 
 ## Containers and deployment
 
+The app ships as two artifacts: a static SvelteKit frontend (Vercel, or nginx in
+the compose profile) and a stateless Go Fiber proxy in a Lambda container. The
+proxy forwards inference only; planning, agents, and MCP calls stay in the
+browser. Local compose applies the same Lambda caps (256 MB, 0.25 vCPU,
+read-only root) so OOM and write-to-disk bugs surface early.
+
 ```bash
 docker compose -f deploy/docker-compose.yml --profile full up --build --wait   # proxy + built frontend
 ./scripts/run_local_proxy.sh --wait                                            # proxy only
-VERIFY_CONTAINERS=1 ./scripts/verify.sh                                        # build images, check boundary and YAML
+VERIFY_CONTAINERS=1 ./scripts/verify.sh                                        # image boundary + runtime + SAM
 sam build --template deploy/template.yaml && sam deploy --guided --region ap-southeast-3
 ```
 
-`deploy/Dockerfile.backend` runs the proxy under the Lambda-equivalent caps: 256 MB, 0.25 vCPU, read-only root filesystem. Its healthcheck invokes the binary (`/server -healthcheck`) because the distroless image has no shell or curl.
-
-`deploy/Dockerfile.frontend` builds the static SvelteKit output in a `node:24-alpine` stage and serves it from nginx with `application/wasm` and a `200.html` fallback. In the full compose profile the browser calls same-origin `/api/chat` and nginx forwards it to the proxy container; elsewhere `VITE_API_BASE` is a build argument that sets the proxy origin the browser calls. `VITE_*` values are **public client-side config** (they ship in the bundle) and must be stored as Vercel **Config**, never as a Secret; `UPSTREAM_KEY` never goes in a `VITE_*` variable.
-
-`deploy/template.yaml` deploys the Lambda image behind a Function URL in `InvokeMode: RESPONSE_STREAM`. Function-level CORS is not configured; the Fiber origin guard is the only CORS authority. `cmd/lambda` is the function itself (no adapter extension): it replays each Function URL event onto the Fiber app over a loopback socket, so `/api/chat` still streams SSE frames instead of buffering the completion. The Function URL source IP becomes the rate-limit key over that loopback hop.
-
-### Production pre-flight
-
-The frontend origin has one source of truth: `network.origin` in `web/static/agent-manifest.json`. `./scripts/verify.sh` fails when `deploy/template.yaml` allows a different origin, so a domain change is always two edits plus a green run.
-
-```bash
-# 1. Proxy: 256 MB, 3 reserved concurrency, no database, no session.
-sam build --template deploy/template.yaml
-sam deploy --guided --region ap-southeast-3   # AllowedOrigins=..., UpstreamKey=...
-
-# 2. Frontend: Vercel Root Directory = web/, build variable
-#    VITE_API_BASE=https://<function-url>   (public Config, never a Secret)
-#    (the same origin must be in AllowedOrigins)
-
-# 3. Static contracts are readable cross-origin: web/vercel.json sends
-#    Access-Control-Allow-Origin: * for /agent-manifest.json, /dalangs_network.json,
-#    /links.json, /telemetry.json, /presets/:file, /peers/:path* and /schemas/:file.
-#    go test ./internal/contracts fails when a published document has no such rule.
-
-# 4. Caps and statelessness: the function is MemorySize 256 with a read-only,
-#    no-database design; docker compose applies the same limits locally, so
-#    `docker stats` and scripts/container_smoke.sh are the local proof.
-```
-
-After deploying, prove the deployed pair rather than the local one:
-
-```bash
-curl -sI -H 'Origin: <frontend origin>' https://<function-url>/healthz
-curl -s -o /dev/null -w '%{http_code}\n' -X OPTIONS \
-  -H 'Origin: <frontend origin>' -H 'Access-Control-Request-Method: POST' \
-  https://<function-url>/api/chat                       # expect 204
-curl -s -o /dev/null -w '%{http_code}\n' -X OPTIONS \
-  -H 'Origin: https://example.invalid' https://<function-url>/api/chat   # expect 403
-curl -sI https://<frontend origin>/agent-manifest.json | grep -i access-control-allow-origin
-```
+Image layout, the distroless healthcheck, the Lambda loopback replay, `VITE_*`
+build-arg rules, and the production pre-flight checklist live in
+[`deploy/README.md`](deploy/README.md).
 
 ## Verification
 
