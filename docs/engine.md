@@ -43,6 +43,14 @@ reports `wasm_gc_pause_ms: 0`. The remaining counters are read from TinyGo's
 `runtime.ReadMemStats`; the artifact test measures 12 linear-memory pages and a
 positive `wasm_heap_alloc_bytes` on the first call.
 
+The build declares a hard linear-memory maximum of 64 MiB (1,024 pages, minimum
+4 pages) in the module itself via
+`-ldflags="-extldflags=--max-memory=67108864"`; wasm32 cannot grow past it, and
+the artifact test parses the memory section to assert it. A call that reaches
+the ceiling traps and fails instead of growing the tab; the runtime recycles the
+worker on its existing high-water marks (256 pages after a batch, 128 pages
+before one).
+
 ### Methods shipped
 
 | Method | Input | Output | Used by |
@@ -295,8 +303,9 @@ and the metadata-only bridge refuses to dispatch a write.
 
 ## Hard limits
 
-Every limit is checked before the work it bounds, so an oversized request is
-rejected before it allocates inside the tab.
+Every protocol limit is checked before the work it bounds, so an oversized
+request is rejected before it allocates inside the tab; the linear-memory
+ceiling is enforced by the module itself.
 
 | Limit | Value | Failure |
 | --- | --- | --- |
@@ -313,6 +322,7 @@ rejected before it allocates inside the tab.
 | Total summary payload | 12,288 bytes (12 KiB) | DDL/note dropped, then the item is skipped |
 | `analyzeBatch` envelope | 8 MiB | `payload exceeds 8 MiB` |
 | Other envelopes | 512 KiB | `payload exceeds 512 KiB` |
+| Wasm linear memory (declared max) | 64 MiB (1,024 × 64 KiB pages) | The module traps; the call fails and the worker is recycled by the 256-page high-water mark |
 | `ATTACH` target URI | 512 bytes | `E_LIMIT_ATTACH_URI` |
 
 Nesting depth is a lexical parenthesis count that ignores quoted strings. The
