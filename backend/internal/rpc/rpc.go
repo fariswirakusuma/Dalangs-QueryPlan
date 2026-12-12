@@ -376,19 +376,30 @@ func dispatch(req Request, timing *dispatchTiming) (json.RawMessage, error) {
 		rows, writes := tableStats(p.Catalog, result.Spec.Table)
 		result.WriteRatePerSec = writes
 		accepted, bestReduction, bestWrite := cost.AcceptedCandidates(result.Candidates)
+		filterTable, filterColumn, filterSel, filterIndexed := planner.SelectivePredicate(result.Spec, p.Catalog)
+		if filterColumn == "" {
+			filterColumn = result.Spec.FilterColumn
+		}
+		if filterTable == "" {
+			filterTable = result.Spec.Table
+		}
 		result.BottleneckKind, result.BottleneckDetail = planner.ClassifyBottleneck(planner.Workload{
-			Dialect:          dialectInfo.Name,
-			Sql:              p.SQL,
-			Features:         features,
-			Table:            result.Spec.Table,
-			FilterColumn:     result.Spec.FilterColumn,
-			RowCount:         rows,
-			WriteRatePerSec:  writes,
-			CandidateCount:   accepted,
-			BestReductionPct: bestReduction,
-			BestWritePct:     bestWrite,
-			Pages:            result.Before.Root.Pages,
-			UsesIndex:        cost.UsesIndexScan(result.Before.Root),
+			Dialect:            dialectInfo.Name,
+			Sql:                p.SQL,
+			Features:           features,
+			Table:              result.Spec.Table,
+			FilterColumn:       filterColumn,
+			RowCount:           rows,
+			WriteRatePerSec:    writes,
+			CandidateCount:     accepted,
+			BestReductionPct:   bestReduction,
+			BestWritePct:       bestWrite,
+			Pages:              result.Before.Root.Pages,
+			UsesIndex:          cost.UsesIndexScan(result.Before.Root),
+			FilterTable:        filterTable,
+			FilterSelectivity:  filterSel,
+			HasSelectiveFilter: filterSel > 0,
+			FilterIndexed:      filterIndexed,
 		})
 		return marshalResult(result)
 	case MethodDetectDialect:

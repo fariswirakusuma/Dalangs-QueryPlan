@@ -1,0 +1,154 @@
+{
+  "name": "pg_antipattern_rewrites",
+  "display_name": "PostgreSQL · Antipattern Rewrites",
+  "dialect": "postgres",
+  "tables": [
+    {
+      "name": "customers",
+      "rows": 50000000,
+      "pageSize": 8192,
+      "columns": [
+        { "name": "customer_id", "distinct": 50000000, "indexed": true, "type": "bigint" },
+        { "name": "email", "distinct": 49500000, "indexed": false, "type": "text" },
+        { "name": "full_name", "distinct": 12000000, "indexed": false, "type": "text" },
+        { "name": "country", "distinct": 240, "indexed": false, "type": "text" },
+        { "name": "created_at", "distinct": 18000000, "indexed": false, "type": "timestamptz" }
+      ],
+      "indexes": [{ "name": "pk_customers", "columns": ["customer_id"], "unique": true }]
+    },
+    {
+      "name": "addresses",
+      "rows": 120000000,
+      "pageSize": 8192,
+      "columns": [
+        { "name": "address_id", "distinct": 120000000, "indexed": true, "type": "bigint" },
+        { "name": "customer_id", "distinct": 45000000, "indexed": false, "type": "bigint" },
+        { "name": "city", "distinct": 85000, "indexed": false, "type": "text" },
+        { "name": "region", "distinct": 4200, "indexed": false, "type": "text" },
+        { "name": "postal_code", "distinct": 9500000, "indexed": false, "type": "text" }
+      ],
+      "indexes": [{ "name": "pk_addresses", "columns": ["address_id"], "unique": true }]
+    },
+    {
+      "name": "merchants",
+      "rows": 2000000,
+      "pageSize": 8192,
+      "columns": [
+        { "name": "merchant_id", "distinct": 2000000, "indexed": true, "type": "bigint" },
+        { "name": "name", "distinct": 1900000, "indexed": false, "type": "text" },
+        { "name": "country", "distinct": 180, "indexed": false, "type": "text" },
+        { "name": "onboarded_at", "distinct": 700000, "indexed": false, "type": "timestamptz" }
+      ],
+      "indexes": [{ "name": "pk_merchants", "columns": ["merchant_id"], "unique": true }]
+    },
+    {
+      "name": "warehouses",
+      "rows": 50000,
+      "pageSize": 8192,
+      "columns": [
+        { "name": "warehouse_id", "distinct": 50000, "indexed": true, "type": "int" },
+        { "name": "name", "distinct": 50000, "indexed": false, "type": "text" },
+        { "name": "region", "distinct": 620, "indexed": false, "type": "text" },
+        { "name": "capacity", "distinct": 5000, "indexed": false, "type": "int" }
+      ],
+      "indexes": [{ "name": "pk_warehouses", "columns": ["warehouse_id"], "unique": true }]
+    },
+    {
+      "name": "categories",
+      "rows": 25000,
+      "pageSize": 8192,
+      "columns": [
+        { "name": "category_id", "distinct": 25000, "indexed": true, "type": "int" },
+        { "name": "name", "distinct": 24000, "indexed": false, "type": "text" },
+        { "name": "parent_id", "distinct": 8000, "indexed": false, "type": "int" }
+      ],
+      "indexes": [{ "name": "pk_categories", "columns": ["category_id"], "unique": true }]
+    },
+    {
+      "name": "products",
+      "rows": 10000000,
+      "pageSize": 8192,
+      "columns": [
+        { "name": "product_id", "distinct": 10000000, "indexed": true, "type": "bigint" },
+        { "name": "category_id", "distinct": 25000, "indexed": true, "type": "int" },
+        { "name": "merchant_id", "distinct": 2000000, "indexed": false, "type": "bigint" },
+        { "name": "sku", "distinct": 10000000, "indexed": false, "type": "text" },
+        { "name": "unit_price", "distinct": 420000, "indexed": false, "type": "numeric" },
+        { "name": "created_at", "distinct": 3600000, "indexed": false, "type": "timestamptz" }
+      ],
+      "indexes": [
+        { "name": "pk_products", "columns": ["product_id"], "unique": true },
+        { "name": "idx_products_category", "columns": ["category_id"], "unique": false }
+      ]
+    },
+    {
+      "name": "promotions",
+      "rows": 5000000,
+      "pageSize": 8192,
+      "columns": [
+        { "name": "promotion_id", "distinct": 5000000, "indexed": true, "type": "bigint" },
+        { "name": "merchant_id", "distinct": 1900000, "indexed": false, "type": "bigint" },
+        { "name": "code", "distinct": 4800000, "indexed": false, "type": "text" },
+        { "name": "discount_pct", "distinct": 60, "indexed": false, "type": "smallint" },
+        { "name": "starts_at", "distinct": 900000, "indexed": false, "type": "timestamptz" },
+        { "name": "ends_at", "distinct": 900000, "indexed": false, "type": "timestamptz" }
+      ],
+      "indexes": [{ "name": "pk_promotions", "columns": ["promotion_id"], "unique": true }]
+    },
+    {
+      "name": "orders",
+      "rows": 500000000,
+      "pageSize": 8192,
+      "columns": [
+        { "name": "order_id", "distinct": 500000000, "indexed": true, "type": "bigint" },
+        { "name": "customer_id", "distinct": 48000000, "indexed": true, "type": "bigint" },
+        { "name": "merchant_id", "distinct": 2000000, "indexed": true, "type": "bigint" },
+        { "name": "promotion_id", "distinct": 4900000, "indexed": false, "type": "bigint" },
+        { "name": "order_date", "distinct": 2900000, "indexed": false, "type": "timestamptz" },
+        { "name": "status", "distinct": 9, "indexed": false, "type": "text" },
+        { "name": "total_cents", "distinct": 2500000, "indexed": false, "type": "bigint" }
+      ],
+      "indexes": [
+        { "name": "pk_orders", "columns": ["order_id"], "unique": true },
+        { "name": "idx_orders_customer", "columns": ["customer_id"], "unique": false },
+        { "name": "idx_orders_merchant", "columns": ["merchant_id"], "unique": false }
+      ]
+    },
+    {
+      "name": "order_items",
+      "rows": 1200000000,
+      "pageSize": 8192,
+      "columns": [
+        { "name": "order_item_id", "distinct": 1200000000, "indexed": true, "type": "bigint" },
+        { "name": "order_id", "distinct": 500000000, "indexed": true, "type": "bigint" },
+        { "name": "product_id", "distinct": 10000000, "indexed": false, "type": "bigint" },
+        { "name": "warehouse_id", "distinct": 50000, "indexed": false, "type": "int" },
+        { "name": "quantity", "distinct": 240, "indexed": false, "type": "int" },
+        { "name": "unit_price", "distinct": 420000, "indexed": false, "type": "numeric" },
+        { "name": "discount_cents", "distinct": 200000, "indexed": false, "type": "bigint" }
+      ],
+      "indexes": [
+        { "name": "pk_order_items", "columns": ["order_item_id"], "unique": true },
+        { "name": "idx_order_items_order", "columns": ["order_id"], "unique": false }
+      ]
+    },
+    {
+      "name": "shipments",
+      "rows": 480000000,
+      "pageSize": 8192,
+      "columns": [
+        { "name": "shipment_id", "distinct": 480000000, "indexed": true, "type": "bigint" },
+        { "name": "order_id", "distinct": 470000000, "indexed": true, "type": "bigint" },
+        { "name": "warehouse_id", "distinct": 50000, "indexed": false, "type": "int" },
+        { "name": "carrier", "distinct": 12, "indexed": false, "type": "text" },
+        { "name": "shipped_at", "distinct": 4300000, "indexed": false, "type": "timestamptz" },
+        { "name": "delivered_at", "distinct": 3900000, "indexed": false, "type": "timestamptz" },
+        { "name": "status", "distinct": 10, "indexed": false, "type": "text" }
+      ],
+      "indexes": [
+        { "name": "pk_shipments", "columns": ["shipment_id"], "unique": true },
+        { "name": "idx_shipments_order", "columns": ["order_id"], "unique": false }
+      ]
+    }
+  ]
+}

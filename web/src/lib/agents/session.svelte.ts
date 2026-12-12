@@ -996,9 +996,12 @@ export class PlaygroundSession {
 		// grounds every statement of the script. Both read the same snapshot.
 		await this.#runBaselineBatch(catalog, signal);
 
-		const summary =
-			this.batch?.top_k_summaries?.find((entry) => entry.statement === this.statementIndex) ??
-			this.batch?.top_k_summaries?.[0];
+		// Use a batch summary only when it belongs to the selected statement. A
+		// 12-statement batch returns only the top five, so falling back to [0]
+		// would let another statement's verdict overwrite the active plan.
+		const summary = this.batch?.top_k_summaries?.find(
+			(entry) => entry.statement === this.statementIndex
+		);
 		const bottleneck = detectBottleneck(plan, summary);
 		const projection = projectIndexes(plan);
 		return {

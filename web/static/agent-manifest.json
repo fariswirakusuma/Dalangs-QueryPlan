@@ -101,6 +101,7 @@
       "/presets/pg_point_lookup.json",
       "/presets/warehouse_mesh.json",
       "/presets/pg_enterprise_multi_query.json",
+      "/presets/pg_antipattern_rewrites.json",
       "/schemas/local-site-action.schema.json",
       "/schemas/batch-request.schema.json",
       "/schemas/plan-summary.schema.json"

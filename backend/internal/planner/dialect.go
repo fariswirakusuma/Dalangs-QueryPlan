@@ -264,6 +264,14 @@ type Workload struct {
 	// UsesIndex reports that the current plan already probes an index; a
 	// no-candidate outcome is then "leave it alone", not "scan is optimal".
 	UsesIndex bool
+	// FilterTable/FilterSelectivity describe the most selective sargable
+	// predicate. On a columnar engine a selective point/tenant lookup must not
+	// be reported as FULL_SCAN_OPTIMAL just because B-tree candidates are not
+	// proposed; it still deserves zone-map/sorted-projection advice.
+	FilterTable        string
+	FilterSelectivity  float64
+	HasSelectiveFilter bool
+	FilterIndexed      bool
 }
 
 // ClassifyBottleneck maps a scored workload onto the published outcomes. It is
@@ -296,6 +304,14 @@ func ClassifyBottleneck(w Workload) (string, string) {
 		return BottleneckWriteAmplification, writeAmplificationDetail(w)
 	}
 	if cost.ProfileFor(w.Dialect).Columnar {
+		// DuckDB never proposes a B-tree index, but a selective point/tenant
+		// lookup is still not "optimal": sorted/zone-map projection can prune
+		// row groups. Only an unfiltered aggregation is genuinely scan-optimal.
+		if w.HasSelectiveFilter {
+			return BottleneckMissingIndex, columnarSelectiveDetail(w)
+		}
+		// A join may use an index on one dimension, but the fact scan still
+		// dominates an unfiltered aggregate; do not let UsesIndex hide it.
 		return BottleneckFullScanOptimal, fullScanDetail(w)
 	}
 	if w.CandidateCount > 0 && w.BestReductionPct > 0 {
@@ -370,11 +386,30 @@ func nonSargableDetail(w Workload) string {
 	if col == "" {
 		col = w.FilterColumn
 	}
-	if yearPredicate.MatchString(w.Sql) && col != "" {
+	fn := firstNonSargableFunction(w.Features)
+	if strings.EqualFold(fn, "year") && yearPredicate.MatchString(w.Sql) && col != "" {
 		return "a function wraps " + col + ", so no B-tree seek can start at the range; rewrite to " +
-			col + " >= '2026-01-01' AND " + col + " < '2027-01-01' and keep a filtered nonclustered index on " + col
+			col + " >= '2026-01-01' AND " + col + " < '2027-01-01' and keep a filtered index on " + col +
+			", or add an expression index on YEAR(" + col + ")"
+	}
+	if fn != "" && col != "" {
+		return "a function wraps " + col + ", blocking an index seek; rewrite the predicate against the bare column, " +
+			"or add an expression index on " + strings.ToUpper(fn) + "(" + col + ")"
 	}
 	return "a function or cast wraps " + col + ", blocking an index seek; rewrite the predicate against the bare column"
+}
+
+func firstNonSargableFunction(features []string) string {
+	for _, f := range features {
+		if !strings.HasPrefix(f, "non_sargable:") {
+			continue
+		}
+		rest := strings.TrimPrefix(f, "non_sargable:")
+		if i := strings.Index(rest, "("); i > 0 {
+			return rest[:i]
+		}
+	}
+	return ""
 }
 
 func firstNonSargableColumn(features []string) string {
@@ -427,6 +462,87 @@ func fullScanDetail(w Workload) string {
 	}
 	return "a sequential scan of " + itoa(w.RowCount) + " rows (" + ftoa(w.Pages) +
 		" pages) is cheaper than every candidate index at this selectivity"
+}
+
+// selectivePredicateCutoff matches the index ranker's scanCutoff: above it a
+// scan is the cheaper path, so it is not a missing-index finding.
+const selectivePredicateCutoff = 0.15
+
+// minSelectiveTableRows keeps a small dimension filter (dim_date.year = 2026)
+// from being mistaken for a selective lookup on the fact scan. The federated
+// fact tables are all in the millions.
+const minSelectiveTableRows = 1_000_000
+
+// SelectivePredicate returns the most selective sargable predicate, the table
+// and column it filters, and whether that column already leads an index. It is
+// shared by the batch and single-plan callers so both classify the same SQL.
+func SelectivePredicate(spec cost.PlanSpec, cat catalog.Catalog) (table, column string, selectivity float64, indexed bool) {
+	best := selectivePredicateCutoff
+	for _, pred := range spec.Predicates {
+		switch pred.Sargability {
+		case cost.SargableEQ, cost.SargableIn, cost.SargableRange:
+		default:
+			continue
+		}
+		if pred.Table == "" || pred.Column == "" || pred.Selectivity <= 0 {
+			continue
+		}
+		if tbl, ok := cat.Table(pred.Table); ok && tbl.Rows < minSelectiveTableRows {
+			continue
+		}
+		if pred.Selectivity < best {
+			best = pred.Selectivity
+			table, column = pred.Table, pred.Column
+		}
+	}
+	if table == "" {
+		// A what-if PlanSpec or a simulated write may carry only the flat
+		// filter fields. When resolved predicates exist, their combined
+		// FilterColumn/Selectivity must not be re-read: two 33% conjuncts are
+		// not a selective lookup.
+		if len(spec.Predicates) > 0 {
+			return "", "", 0, false
+		}
+		if spec.Table == "" || spec.FilterColumn == "" || spec.Selectivity <= 0 || spec.Selectivity > selectivePredicateCutoff {
+			return "", "", 0, false
+		}
+		if tbl, ok := cat.Table(spec.Table); ok && tbl.Rows < minSelectiveTableRows {
+			return "", "", 0, false
+		}
+		table, column, best = spec.Table, spec.FilterColumn, spec.Selectivity
+	}
+	if tbl, ok := cat.Table(table); ok {
+		if col, ok := tbl.Column(column); ok && col.Indexed {
+			indexed = true
+		}
+		for _, idx := range tbl.Indexes {
+			if len(idx.Columns) > 0 && strings.EqualFold(idx.Columns[0], column) {
+				indexed = true
+				break
+			}
+		}
+	}
+	return table, column, best, indexed
+}
+
+func columnarSelectiveDetail(w Workload) string {
+	table := w.FilterTable
+	if table == "" {
+		table = w.Table
+	}
+	if table == "" {
+		table = "the relation"
+	}
+	col := w.FilterColumn
+	if col == "" {
+		col = "the predicate column"
+	}
+	if w.FilterIndexed {
+		return table + "." + col + " is indexed, but DuckDB still reads every row group for this predicate; " +
+			"sort the table by " + col + " to enable zone-map pruning, or project only the needed columns"
+	}
+	return "the selective predicate on " + table + "." + col + " scans every row group; " +
+		"add a sorted/zone-map key on " + col + ", or project only the needed columns"
 }
 
 func missingIndexDetail(w Workload) string {

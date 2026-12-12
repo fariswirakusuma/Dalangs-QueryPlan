@@ -77,7 +77,7 @@ describe('composeSummary', () => {
 			candidates_evaluated: []
 		});
 		expect(composed.recommendations).toHaveLength(1);
-		expect(composed.recommendations[0]).toContain('no index recommended');
+		expect(composed.recommendations[0]).toContain('supporting index');
 	});
 });
 

@@ -93,6 +93,7 @@
               "pg_point_lookup",
               "warehouse",
               "pg_enterprise_multi_query",
+              "pg_antipattern_rewrites",
               "duckdb_20db_800tables",
               "custom"
             ]

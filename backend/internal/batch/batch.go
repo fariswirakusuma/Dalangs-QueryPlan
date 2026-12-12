@@ -628,19 +628,30 @@ func (s *session) planQuery(index int, sql, ddl string) (PlanSummary, queryCost,
 
 	rows, writes := primaryStats(flat, result.Spec.Table)
 	accepted, bestReduction, bestWrite := cost.AcceptedCandidates(candidates)
+	filterTable, filterColumn, filterSel, filterIndexed := planner.SelectivePredicate(result.Spec, flat)
+	if filterColumn == "" {
+		filterColumn = result.Spec.FilterColumn
+	}
+	if filterTable == "" {
+		filterTable = result.Spec.Table
+	}
 	kind, detail := planner.ClassifyBottleneck(planner.Workload{
-		Dialect:          result.Dialect.Name,
-		Sql:              sql,
-		Features:         result.Features,
-		Table:            result.Spec.Table,
-		FilterColumn:     result.Spec.FilterColumn,
-		RowCount:         rows,
-		WriteRatePerSec:  writes,
-		CandidateCount:   accepted,
-		BestReductionPct: bestReduction,
-		BestWritePct:     bestWrite,
-		Pages:            root.Pages,
-		UsesIndex:        cost.UsesIndexScan(root),
+		Dialect:            result.Dialect.Name,
+		Sql:                sql,
+		Features:           result.Features,
+		Table:              result.Spec.Table,
+		FilterColumn:       filterColumn,
+		RowCount:           rows,
+		WriteRatePerSec:    writes,
+		CandidateCount:     accepted,
+		BestReductionPct:   bestReduction,
+		BestWritePct:       bestWrite,
+		Pages:              root.Pages,
+		UsesIndex:          cost.UsesIndexScan(root),
+		FilterTable:        filterTable,
+		FilterSelectivity:  filterSel,
+		HasSelectiveFilter: filterSel > 0,
+		FilterIndexed:      filterIndexed,
 	})
 
 	summary := PlanSummary{
@@ -722,14 +733,33 @@ func featureNote(features []string) string {
 // query with thousands of predicates: the features are diagnostic, not a plan.
 func capFeatures(in []string) []string {
 	const maxFeatures = 16
-	if len(in) > maxFeatures {
-		in = in[:maxFeatures]
+	// Logical-antipattern features decide the verdict, so they must survive the
+	// cap even when a 12-table plan emits a dozen projection_pruned entries.
+	priority := make([]string, 0, len(in))
+	rest := make([]string, 0, len(in))
+	for _, feature := range in {
+		if isPriorityFeature(feature) {
+			priority = append(priority, feature)
+		} else {
+			rest = append(rest, feature)
+		}
 	}
-	out := make([]string, len(in))
-	for i, feature := range in {
+	out := append(priority, rest...)
+	if len(out) > maxFeatures {
+		out = out[:maxFeatures]
+	}
+	for i, feature := range out {
 		out[i] = truncateText(feature, 96)
 	}
 	return out
+}
+
+func isPriorityFeature(feature string) bool {
+	switch feature {
+	case "correlated_subquery", "correlated_exists", "repeated_subquery_scan", "unguarded_upsert":
+		return true
+	}
+	return strings.HasPrefix(feature, "non_sargable:") || strings.HasPrefix(feature, "redundant_join:")
 }
 
 func scale(node *cost.Node, factor float64) {

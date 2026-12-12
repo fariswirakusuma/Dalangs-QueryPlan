@@ -36,6 +36,43 @@ SELECT a.id, i.region FROM dw09.main.dw09_t06 a JOIN dw10.main.dw10_t06 b ON b.i
 SELECT a.region, COUNT(*) AS hits, SUM(g.amount) AS gross FROM dw04.main.dw04_t07 a JOIN dw05.main.dw05_t07 b ON b.id = a.tenant_id JOIN dw06.main.dw06_t07 c ON c.id = b.tenant_id JOIN dw07.main.dw07_t07 d ON d.id = c.tenant_id JOIN dw08.main.dw08_t07 e ON e.id = d.tenant_id JOIN dw09.main.dw09_t07 f ON f.id = e.tenant_id JOIN dw10.main.dw10_t07 g ON g.id = f.tenant_id GROUP BY a.region ORDER BY gross DESC;
 SELECT a.id, j.tenant_id FROM dw05.main.dw05_t08 a JOIN dw06.main.dw06_t08 b ON b.id = a.tenant_id JOIN dw07.main.dw07_t08 c ON c.id = b.tenant_id JOIN dw08.main.dw08_t08 d ON d.id = c.tenant_id JOIN dw09.main.dw09_t08 e ON e.id = d.tenant_id JOIN dw10.main.dw10_t08 f ON f.id = e.tenant_id JOIN dw11.main.dw11_t08 g ON g.id = f.tenant_id JOIN dw12.main.dw12_t08 h ON h.id = g.tenant_id JOIN dw13.main.dw13_t08 i ON i.id = h.tenant_id JOIN dw14.main.dw14_t08 j ON j.id = i.tenant_id WHERE a.tenant_id = 2026;
 SELECT a.region, COUNT(*) AS hits, SUM(h.amount) AS gross FROM dw11.main.dw11_t09 a JOIN dw12.main.dw12_t09 b ON b.id = a.tenant_id JOIN dw13.main.dw13_t09 c ON c.id = b.tenant_id JOIN dw14.main.dw14_t09 d ON d.id = c.tenant_id JOIN dw15.main.dw15_t09 e ON e.id = d.tenant_id JOIN dw16.main.dw16_t09 f ON f.id = e.tenant_id JOIN dw17.main.dw17_t09 g ON g.id = f.tenant_id JOIN dw18.main.dw18_t09 h ON h.id = g.tenant_id GROUP BY a.region ORDER BY gross DESC;`,
+	pg_antipattern_rewrites: `-- 1 · CORRELATED_SUBQUERY: correlated scalar + IN (SELECT ...)
+SELECT o.order_id, c.email,
+       (SELECT COUNT(*) FROM order_items oi WHERE oi.order_id = o.order_id) AS item_count
+FROM orders o
+JOIN customers c ON c.customer_id = o.customer_id
+WHERE o.status = 'PAID'
+  AND o.order_id IN (SELECT oi2.order_id FROM order_items oi2 WHERE oi2.product_id = 5005);
+
+-- 2 · REDUNDANT_JOIN: 10-table join, five joined tables never referenced
+SELECT o.order_id, o.total_cents, c.email, s.carrier
+FROM orders o
+JOIN customers c ON c.customer_id = o.customer_id
+JOIN addresses a ON a.customer_id = c.customer_id
+JOIN merchants m ON o.merchant_id = m.merchant_id
+JOIN promotions pr ON o.promotion_id = pr.promotion_id
+JOIN order_items oi ON oi.order_id = o.order_id
+JOIN products p ON oi.product_id = p.product_id
+JOIN categories cat ON p.category_id = cat.category_id
+JOIN warehouses w ON oi.warehouse_id = w.warehouse_id
+JOIN shipments s ON s.order_id = o.order_id
+WHERE o.status = 'PAID' AND c.country = 'US';
+
+-- 3 · REPEATED_SUBQUERY_SCAN: the same CTE is scanned by the outer query and AVG()
+WITH active_orders AS (
+  SELECT order_id, total_cents FROM orders WHERE status = 'PAID'
+)
+SELECT order_id, total_cents
+FROM active_orders
+WHERE total_cents > (SELECT AVG(total_cents) FROM active_orders);
+
+-- 4 · UNGUARDED_UPSERT: ON CONFLICT DO UPDATE without IS DISTINCT FROM
+INSERT INTO order_items (order_item_id, order_id, product_id, quantity, unit_price, discount_cents)
+VALUES (991, 5001, 2002, 2, 49.99, 0)
+ON CONFLICT (order_item_id) DO UPDATE
+SET quantity = EXCLUDED.quantity,
+    unit_price = EXCLUDED.unit_price,
+    discount_cents = EXCLUDED.discount_cents;`,
 	pg_enterprise_multi_query: `-- 10-table join + correlated scalar subquery + IN (SELECT ...)
 SELECT o.order_id, c.email, o.total_cents, s.carrier,
        (SELECT COUNT(*) FROM order_items oi2 WHERE oi2.order_id = o.order_id) AS item_count

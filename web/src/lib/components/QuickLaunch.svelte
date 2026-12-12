@@ -15,6 +15,7 @@
 		duckdb_event_warehouse: '1.9B fact rows · star-schema aggregate & zone maps',
 		sqlite_sensor_log: '900M readings · write-heavy telemetry',
 		tsql_orders_year: '1.8B orders · non-SARGable date filter',
+		pg_antipattern_rewrites: '10-table schema · 4 antipattern queries · rewrite verdicts',
 		pg_enterprise_multi_query: '10-table schema · 12-query batch · top-K PlanSummary',
 		duckdb_20db_800tables: '20 DBs · 800 tables · 12-query cross-DB batch',
 		warehouse: '3-DB federation · Postgres OLTP + DuckDB warehouse + Parquet lake'
@@ -29,9 +30,15 @@
 		duckdb_event_warehouse: 'FULL SCAN OK',
 		sqlite_sensor_log: 'WRITE AMPLIFICATION',
 		tsql_orders_year: 'NON-SARGABLE',
+		pg_antipattern_rewrites: 'CORRELATED SUBQUERY · REDUNDANT JOIN · REPEATED SCAN · UNGUARDED UPSERT',
 		pg_enterprise_multi_query: 'MIXED · JOIN / POINT / SCAN',
-		duckdb_20db_800tables: 'FULL SCAN · CROSS-DB',
+		duckdb_20db_800tables: 'REDUNDANT · MISSING INDEX · NON-SARGABLE',
 		warehouse: 'MISSING INDEX'
+	};
+
+	// Badge override for presets whose shape is not a database count.
+	const presetBadge: Record<string, string> = {
+		pg_antipattern_rewrites: 'REWRITE · POSTGRES'
 	};
 </script>
 
@@ -42,7 +49,7 @@
 			<button class="preset" onclick={() => onLaunchPreset(preset.name)}>
 				<span class="preset-top">
 					<span class="preset-name">{preset.display_name ?? preset.name}</span>
-					<span class="badge">[{facts.badge}]</span>
+					<span class="badge">[{presetBadge[preset.name] ?? facts.badge}]</span>
 				</span>
 				<span class="preset-outcome" title="Expected outcome for this preset's example query">
 					EXPECTED · {presetOutcome[preset.name] ?? 'MIXED'}
