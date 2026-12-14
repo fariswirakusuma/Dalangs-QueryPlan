@@ -87,6 +87,33 @@ func TestChatStreamsSSEToDone(t *testing.T) {
 	}
 }
 
+func TestUpstreamErrorBodyNeverLeaksTheServerKey(t *testing.T) {
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// A provider that echoes the request's credential in its error must not
+		// have that echoed text relayed back to the browser.
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = w.Write([]byte(`{"error":"invalid key Bearer ` + r.Header.Get("Authorization") + `"}`))
+	}))
+	defer provider.Close()
+
+	cfg := testConfig()
+	cfg.UpstreamURL = provider.URL
+	app := New(cfg)
+
+	resp, body := call(t, app, http.MethodPost, "/api/chat",
+		`{"messages":[{"role":"user","content":"hi"}]}`, map[string]string{"Origin": testOrigin})
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("status: %d (%s)", resp.StatusCode, body)
+	}
+	if strings.Contains(body, "server-side-key") {
+		t.Fatalf("upstream error body leaked the server key: %s", body)
+	}
+	if !strings.Contains(body, "[redacted]") {
+		t.Fatalf("expected a redacted marker, got: %s", body)
+	}
+}
+
 func TestMissingCredentialFailsClosedBeforeUpstream(t *testing.T) {
 	calls := atomic.Int32{}
 	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

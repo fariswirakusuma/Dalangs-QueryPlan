@@ -209,9 +209,10 @@
 		<form onsubmit={save}>
 			<h2 id="settings-title">Inference</h2>
 			<p class="detail">
-				The default router holds the server key. BYOK stores the visitor's key and endpoints in this origin's
-				localStorage so the profile survives a reload: keys never enter sly_data, telemetry, peer requests, or
-				logs, and the delete controls below remove them from this browser.
+				The default router holds the server key. BYOK keeps the visitor's key in this tab's memory only,
+				cleared on reload; its endpoints and models persist in this origin's localStorage so the profile
+				survives. Keys never enter sly_data, telemetry, peer requests, or logs, and the delete controls
+				below clear them.
 			</p>
 
 			<fieldset class="modes">
@@ -314,7 +315,7 @@
 					<p class="hint warn">This looks like a Groq key. Select Groq above, or the provider will reject it.</p>
 				{/if}
 				<div class="field">
-					<label for="byok-key">API key (stored in this origin's localStorage)</label>
+					<label for="byok-key">API key (this tab's memory only; cleared on reload)</label>
 					<input id="byok-key" type="password" autocomplete="off" spellcheck="false" bind:value={form.byokKey} />
 				</div>
 			{/if}
@@ -370,7 +371,7 @@
 								</div>
 								{#if form.agents[agent].mode === 'byok'}
 									<div class="field">
-										<label for={`slot-key-${agent}`}>API key (stored in this origin's localStorage)</label>
+										<label for={`slot-key-${agent}`}>API key (this tab's memory only; cleared on reload)</label>
 										<input
 											id={`slot-key-${agent}`}
 											type="password"

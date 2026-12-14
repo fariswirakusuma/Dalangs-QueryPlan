@@ -12,6 +12,7 @@
 
 import type { JsonSchema } from '#lib/types/agent';
 import { frameData, splitSSE } from '#lib/agents/inference';
+import { parseUntrustedJson } from '#lib/agents/json-safety';
 import { validateMcpUrl } from '#lib/agents/peerUrl';
 import { parseIntrospectPayload, parseExplainPayload } from './catalog';
 import type { BatchDatabase } from '#lib/types/plan';
@@ -350,14 +351,14 @@ function parseResponse(text: string, contentType: string, id: number): RpcMessag
 			const data = frameData(frame);
 			if (!data) continue;
 			try {
-				messages.push(JSON.parse(data));
+				messages.push(parseUntrustedJson(data));
 			} catch {
 				// A notification may carry non-JSON data; ignore it.
 			}
 		}
 	} else if (text.trim() !== '') {
 		try {
-			const parsed = JSON.parse(text);
+			const parsed = parseUntrustedJson(text);
 			if (Array.isArray(parsed)) messages.push(...parsed);
 			else messages.push(parsed);
 		} catch {

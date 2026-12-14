@@ -71,6 +71,9 @@ A BYOK key is attached only as the request's `Authorization: Bearer …` header
 by `streamChat()` in `web/src/lib/agents/inference.ts`. The key is never placed
 in a message, the catalog block, the prompt, the trace, or a telemetry record,
 and the default-router path keeps the key in the proxy rather than the browser.
+The key lives in the active tab's memory only (`credential_storage: memory_only`
+in the manifest) and is dropped on reload; only the endpoint/model profile
+persists.
 Assistant turns emit no agent-loop telemetry and are not written to the export
 bundle's `audit_receipt.json`.
 

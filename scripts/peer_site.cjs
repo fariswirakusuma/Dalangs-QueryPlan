@@ -40,8 +40,20 @@ const server = http.createServer((req, res) => {
 			res.end('not found');
 			return;
 		}
+		let body = data;
+		// A real deployment declares its own origin; this site serves the published
+		// bundle from another port, so the manifest must say where it is actually
+		// served or the caller's origin check (Profile 0.3) rightly refuses it.
+		if (url.pathname === '/agent-manifest.json') {
+			const doc = JSON.parse(data.toString());
+			if (doc.network && typeof doc.network === 'object') {
+				doc.network.origin = `http://localhost:${port}`;
+				doc.network.manifest_url = `http://localhost:${port}/agent-manifest.json`;
+			}
+			body = Buffer.from(JSON.stringify(doc));
+		}
 		res.writeHead(200, { 'Content-Type': types[path.extname(file)] || 'application/octet-stream' });
-		res.end(data);
+		res.end(body);
 	});
 });
 

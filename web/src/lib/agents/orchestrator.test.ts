@@ -462,6 +462,7 @@ describe('peer boundary', () => {
 				: {
 						network: {
 							name: 'dba_policy',
+							origin: 'https://peer.example',
 							front_agent: 'peer_front',
 							network_definition: 'network.json'
 						},
@@ -548,6 +549,7 @@ describe('peer boundary', () => {
 						network: {
 							name: 'sql_advisor',
 							id: 'peer.sql_advisor',
+							origin: 'https://peer.example',
 							front_agent: 'advisor_front',
 							network_definition: '/agents/sql_advisor/network.json'
 						}
@@ -625,6 +627,7 @@ describe('peer boundary', () => {
 					JSON.stringify({
 						network: {
 							id: 'dba_policy',
+							origin: 'https://peer.example',
 							front_agent: 'advisor_front',
 							network_definition: '/network.json'
 						}
@@ -685,6 +688,7 @@ describe('peer boundary', () => {
 					JSON.stringify({
 						network: {
 							id: 'peer.cyclic',
+							origin: 'https://peer.example',
 							front_agent: 'a',
 							network_definition: '/network.json'
 						}

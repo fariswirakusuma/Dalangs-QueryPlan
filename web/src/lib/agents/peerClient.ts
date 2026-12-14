@@ -20,7 +20,7 @@ import {
 	type PeerReference,
 	type PeerResult
 } from './peerUrl';
-import { selectPeerNetwork } from './peerManifest';
+import { originProblem, selectPeerNetwork } from './peerManifest';
 import { PeerTransport } from './peerTransport';
 import { clampLimits, validatePeerNetwork } from './validator';
 
@@ -298,6 +298,13 @@ export class PeerClient {
 		if ('error' in selected) {
 			this.#metrics.record('operation_outcome_status', 'failed');
 			return { outcome: 'refused', source: 'peer_validation', detail: selected.error, keySent: false };
+		}
+		// The manifest must belong to the origin it was served from, or a
+		// malicious document could borrow another site's identity.
+		const originError = originProblem(manifest, manifestUrl);
+		if (originError) {
+			this.#metrics.record('operation_outcome_status', 'failed');
+			return { outcome: 'refused', source: 'peer_validation', detail: originError, keySent: false };
 		}
 		const { definitionRef, declaredFront, peerId } = selected;
 
