@@ -1,5 +1,15 @@
 <script lang="ts">
+	import { onMount } from 'svelte';
+	import { dev } from '$app/env';
+
 	let { children } = $props();
+
+	// The worker only buys an offline boot; a plan still computes without it, so
+	// a failed registration must never block the app.
+	onMount(() => {
+		if (dev || !('serviceWorker' in navigator)) return;
+		navigator.serviceWorker.register('/service-worker.js', { type: 'module' }).catch(() => undefined);
+	});
 </script>
 
 {@render children()}
