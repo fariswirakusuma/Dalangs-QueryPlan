@@ -924,6 +924,7 @@ export class PlaygroundSession {
 		this.#stage('consent', 'done');
 		this.#stage('wasm grounding', 'active');
 		this.#telemetry.reset();
+		this.#refreshMetrics();
 		this.#beginRunCounters();
 
 		const meter = new LongTaskMeter();
@@ -1095,6 +1096,7 @@ export class PlaygroundSession {
 		this.#resetStages();
 		this.#stage('discovery', 'done');
 		this.#telemetry.reset();
+		this.#refreshMetrics();
 		this.#beginRunCounters();
 
 		const meter = new LongTaskMeter();
@@ -1738,6 +1740,8 @@ export class PlaygroundSession {
 				if (status === 'active') startedAt[agent] = performance.now();
 				else delete startedAt[agent];
 				this.agentStartedAt = startedAt;
+				// Stage boundaries are the only in-run emission points, so snapshot there.
+				this.#refreshMetrics();
 			}
 		});
 	}
