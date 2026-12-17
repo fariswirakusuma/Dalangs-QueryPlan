@@ -10,6 +10,7 @@
 		busy = false,
 		canApply = false,
 		onAllow,
+		onOauth,
 		onDeny,
 		onCall,
 		onApply,
@@ -30,6 +31,7 @@
 		busy?: boolean;
 		canApply?: boolean;
 		onAllow: (url: string, token?: string) => void | Promise<void>;
+		onOauth: (url: string) => void | Promise<void>;
 		onDeny: (url: string) => void;
 		onCall: (server: string, tool: string, args: unknown) => void | Promise<void>;
 		onApply?: () => void;
@@ -62,6 +64,18 @@
 		void onAllow(raw, token.trim() || undefined);
 	}
 
+	function oauth() {
+		localError = '';
+		const raw = url.trim();
+		try {
+			validateMcpUrl(raw);
+		} catch (error) {
+			localError = error instanceof Error ? error.message : String(error);
+			return;
+		}
+		void onOauth(raw);
+	}
+
 	function deny() {
 		localError = '';
 		onDeny(url.trim());
@@ -92,7 +106,9 @@
 		<p class="detail">
 			Third-party MCP discovery and calls require explicit consent before any network contact. Invalid
 			endpoints and denied requests fail closed; an authorization token is scoped to the exact endpoint and
-			never reaches the LLM router, a peer site, telemetry, or a log.
+			never reaches the LLM router, a peer site, telemetry, or a log. Interactive sign-in uses OAuth 2.1
+			authorization code + PKCE; tokens are kept in this tab’s memory, endpoint-scoped, and never sent to
+			the router, a peer, telemetry, or a log.
 		</p>
 		<p class="scope">
 			Metadata-only bridge: the closed tool allowlist is <code>introspect_catalog</code> and
@@ -152,6 +168,9 @@
 			<div class="actions">
 				<button type="button" class="ghost" onclick={onClose}>Close</button>
 				<button type="button" class="deny" onclick={deny} disabled={busy}>Deny</button>
+				<button type="button" class="ghost" onclick={oauth} disabled={busy}>
+					Sign in with OAuth
+				</button>
 				<button type="submit" class="allow" disabled={busy}>
 					{busy ? 'Working…' : 'Allow & discover'}
 				</button>

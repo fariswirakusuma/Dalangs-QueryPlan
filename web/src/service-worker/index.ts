@@ -3,30 +3,24 @@
 /// <reference lib="webworker" />
 import { self } from '$app/service-worker';
 import { version } from '$app/env';
-import { immutable, prerendered } from '$app/manifest';
+import { assets, immutable, prerendered } from '$app/manifest';
 
 // Offline shell for the deterministic path: the workbench, its assets and the
 // Wasm binaries boot without a network. /api/chat and /healthz are never
 // intercepted, so an offline app still fails closed instead of pretending the
 // router is up.
 
-const shell = [...immutable.map(({ path }) => path), ...prerendered.map(({ path }) => path)].map(
-	(path) => (path.startsWith('/') ? path : `/${path}`)
+const staticAssets = [...immutable, ...prerendered, ...assets].map(({ path }) =>
+	path.startsWith('/') ? path : `/${path}`
 );
+
+const precache = [...new Set(['/', '/200.html', ...staticAssets])];
 
 // The cache name is the build's content hash: `immutable` holds Vite's hashed
-// filenames, so any new build yields a new cache and no one has to bump a
-// version by hand. `version` covers a build that changed nothing hashed.
-const CACHE = `dalangs-shell-${hash([...shell].sort().join('|') + version)}`;
-
-const FONTS = ['inter-400', 'inter-500', 'inter-600', 'inter-700', 'jetbrains-mono-400', 'jetbrains-mono-500', 'jetbrains-mono-600'].map(
-	(name) => `/fonts/${name}.woff2`
-);
-
-// The batch validator fetches these lazily on the first run, so an install that
-// went offline before ever running would otherwise reject its first batch.
-// Network-first at runtime keeps a precached copy from going stale.
-const SCHEMAS = ['/schemas/batch-request.schema.json', '/schemas/plan-summary.schema.json'];
+// filenames and `assets` every static file, so any new build yields a new cache
+// and no one has to bump a version by hand. `version` covers a build that
+// changed nothing hashed.
+const CACHE = `dalangs-shell-${hash([...precache].sort().join('|') + version)}`;
 
 const TIMEOUT_MS = 3500;
 
@@ -67,26 +61,38 @@ function store(event: FetchEvent, key: string, response: Response): void {
 }
 
 async function cacheFirst(request: Request, event: FetchEvent): Promise<Response> {
-	const cache = await caches.open(CACHE);
 	const key = cacheKey(request);
-	const hit = await cache.match(key);
-	if (hit) return hit;
-	const response = await fetch(request);
-	if (response.ok) store(event, key, response.clone());
-	return response;
+	try {
+		const cache = await caches.open(CACHE);
+		const hit = await cache.match(key);
+		if (hit) return hit;
+	} catch {
+		// A cache failure must fall through to the network, not reject.
+	}
+	try {
+		const response = await fetch(request);
+		if (response.ok) store(event, key, response.clone());
+		return response;
+	} catch {
+		return Response.error();
+	}
 }
 
 async function networkFirst(request: Request, event: FetchEvent): Promise<Response> {
-	const cache = await caches.open(CACHE);
 	const key = cacheKey(request);
 	try {
 		const response = await fetchWithin(request);
 		if (response.ok) store(event, key, response.clone());
 		return response;
-	} catch (error) {
-		const hit = await cache.match(key);
-		if (hit) return hit;
-		throw error;
+	} catch {
+		try {
+			const cache = await caches.open(CACHE);
+			const hit = await cache.match(key);
+			if (hit) return hit;
+		} catch {
+			// No usable cache entry: fall through to Response.error().
+		}
+		return Response.error();
 	}
 }
 
@@ -95,19 +101,27 @@ async function navigation(request: Request): Promise<Response> {
 	try {
 		return await fetchWithin(request);
 	} catch {
-		const cache = await caches.open(CACHE);
-		return (await cache.match('/')) ?? (await cache.match('/200.html')) ?? Response.error();
+		try {
+			const cache = await caches.open(CACHE);
+			return (await cache.match('/')) ?? (await cache.match('/200.html')) ?? Response.error();
+		} catch {
+			return Response.error();
+		}
 	}
 }
 
 self.addEventListener('install', (event) => {
 	event.waitUntil(
 		(async () => {
-			const cache = await caches.open(CACHE);
+			let cache: Cache | undefined;
+			try {
+				cache = await caches.open(CACHE);
+			} catch {
+				// A broken cache must not abort the install.
+			}
+			// Without the static assets a clean offline reload logs errors for /favicon.svg and the Wasm artifact.
 			// One missing file must not abort the whole install.
-			await Promise.all(
-				['/', ...shell, ...FONTS, ...SCHEMAS].map((url) => cache.add(url).catch(() => undefined))
-			);
+			if (cache) await Promise.all(precache.map((url) => cache.add(url).catch(() => undefined)));
 			await self.skipWaiting();
 		})()
 	);

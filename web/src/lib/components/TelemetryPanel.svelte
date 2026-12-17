@@ -1,6 +1,6 @@
 <script lang="ts">
 	import type { MetricDefinition, MetricValue } from '#lib/types/telemetry';
-import { formatDuration } from '#lib/format';
+	import { formatDuration } from '#lib/format';
 
 	let {
 		rows,
@@ -14,8 +14,8 @@ import { formatDuration } from '#lib/format';
 	let group = $state<Group>('all');
 
 	function show(value: MetricValue | undefined): string {
-		// 'n/a' rather than a dash: the row exists, this run just did not measure it.
-		if (value === undefined) return 'n/a';
+		// An em dash marks a metric this run did not measure.
+		if (value === undefined) return '—';
 		if (typeof value === 'number') {
 			return Number.isInteger(value) ? value.toLocaleString('en-US') : value.toFixed(2);
 		}
@@ -74,7 +74,7 @@ import { formatDuration } from '#lib/format';
 		const pages = measured('wasm_linear_memory_pages');
 		const bytesDetail = (name: string) => {
 			const value = measured(name);
-			return value === undefined ? 'n/a' : fmtMb(value);
+			return value === undefined ? '—' : fmtMb(value);
 		};
 		return {
 			budget,
@@ -82,7 +82,7 @@ import { formatDuration } from '#lib/format';
 				{
 					label: 'Wasm linear',
 					bytes: pages === undefined ? 0 : pages * 65536,
-					detail: pages === undefined ? 'n/a' : `${pages.toLocaleString('en-US')} pages · ${fmtMb(pages * 65536)}`,
+					detail: pages === undefined ? '—' : `${pages.toLocaleString('en-US')} pages, ${fmtMb(pages * 65536)}`,
 					color: '#0D9488'
 				},
 				{ label: 'Wasm heap', bytes: measured('wasm_heap_alloc_bytes') ?? 0, detail: bytesDetail('wasm_heap_alloc_bytes'), color: '#14B8A6' },
@@ -118,7 +118,7 @@ import { formatDuration } from '#lib/format';
 	<section class="viz-card">
 		<div class="viz-head">
 			<h3>Execution Latency Breakdown</h3>
-			<span class="viz-total num" title="agent_loop_total_ms">{total === undefined ? 'n/a' : fmtMs(total)}</span>
+			<span class="viz-total num" title="agent_loop_total_ms">{total === undefined ? '—' : fmtMs(total)}</span>
 		</div>
 		<div class="bar-track" role="img" aria-label="Execution latency breakdown">
 			{#each latency.parts as p}
@@ -142,12 +142,14 @@ import { formatDuration } from '#lib/format';
 			<h3>Batch Analysis</h3>
 			<span class="viz-total">as emitted by the module</span>
 		</div>
-		<dl class="facts">
-			<div><dt>Statements</dt><dd class="num">{show(valueOf('batch_statements_count'))}</dd></div>
-			<div><dt>PlanSummary bytes</dt><dd class="num">{show(valueOf('plan_summary_bytes'))}</dd></div>
-			<div><dt>Import files</dt><dd class="num">{show(valueOf('catalog_import_files_count'))}</dd></div>
-			<div><dt>Import databases</dt><dd class="num">{show(valueOf('catalog_import_databases_count'))}</dd></div>
-		</dl>
+		<table class="kv">
+			<tbody>
+				<tr><th>Statements</th><td class="num">{show(valueOf('batch_statements_count'))}</td></tr>
+				<tr><th>PlanSummary bytes</th><td class="num">{show(valueOf('plan_summary_bytes'))}</td></tr>
+				<tr><th>Import files</th><td class="num">{show(valueOf('catalog_import_files_count'))}</td></tr>
+				<tr><th>Import databases</th><td class="num">{show(valueOf('catalog_import_databases_count'))}</td></tr>
+			</tbody>
+		</table>
 	</section>
 
 	<section class="viz-card">
@@ -155,11 +157,13 @@ import { formatDuration } from '#lib/format';
 			<h3>MCP &amp; Safety</h3>
 			<span class="viz-total">events that happened</span>
 		</div>
-		<dl class="facts">
-			<div><dt>MCP calls</dt><dd class="num">{show(valueOf('mcp_calls_count'))}</dd></div>
-			<div><dt>Destructive blocked</dt><dd class="num">{show(valueOf('destructive_statements_blocked_count'))}</dd></div>
-			<div><dt>Export receipt</dt><dd>{show(valueOf('export_receipt_status'))}</dd></div>
-		</dl>
+		<table class="kv">
+			<tbody>
+				<tr><th>MCP calls</th><td class="num">{show(valueOf('mcp_calls_count'))}</td></tr>
+				<tr><th>Destructive blocked</th><td class="num">{show(valueOf('destructive_statements_blocked_count'))}</td></tr>
+				<tr><th>Export receipt</th><td class="num">{show(valueOf('export_receipt_status'))}</td></tr>
+			</tbody>
+		</table>
 	</section>
 
 	<section class="viz-card">
@@ -184,7 +188,7 @@ import { formatDuration } from '#lib/format';
 
 <div class="filters" role="tablist" aria-label="Telemetry phase filter">
 	{#each groups as g}
-		<button class="pill" class:active={group === g.id} role="tab" aria-selected={group === g.id} onclick={() => (group = g.id)}>{g.label}</button>
+		<button class="filter" class:active={group === g.id} role="tab" aria-selected={group === g.id} onclick={() => (group = g.id)}>{g.label}</button>
 	{/each}
 </div>
 
@@ -222,8 +226,8 @@ import { formatDuration } from '#lib/format';
 </div>
 
 <p class="callout">
-	n/a = this run produced no such measurement: deterministic mode has no LLM call, and a run that opens no
-	proxy request or consent prompt has nothing to report for those rows.
+	An em dash (—) marks a metric this run did not measure: deterministic mode makes no LLM call, and a run
+	with no proxy request or consent prompt has nothing to report for those rows.
 </p>
 
 {#if unknown.length > 0}
@@ -231,40 +235,41 @@ import { formatDuration } from '#lib/format';
 {/if}
 
 <style>
-	.viz-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: 0.75rem; margin-bottom: 0.85rem; }
-	.viz-card { box-sizing: border-box; min-width: 0; border: 1px solid var(--border-crisp); border-radius: 8px; background: var(--bg-subtle); padding: 0.7rem 0.8rem; }
-	.viz-head { display: flex; justify-content: space-between; gap: 0.5rem; align-items: baseline; margin-bottom: 0.45rem; }
-	.viz-head h3 { margin: 0; font-size: 11px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-muted); }
-	.viz-total { font-size: 11px; color: var(--text-muted); }
+	.viz-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: 1rem; margin-bottom: 0.85rem; }
+	.viz-card { box-sizing: border-box; min-width: 0; border: 0; border-radius: 0; background: transparent; padding: 0; }
+	.viz-head { display: flex; justify-content: space-between; gap: 0.5rem; align-items: baseline; margin-bottom: 0.45rem; padding-bottom: 0.35rem; border-bottom: 1px solid var(--border-crisp); }
+	.viz-head h3 { margin: 0; font-size: 13px; font-weight: 600; letter-spacing: normal; text-transform: none; color: var(--text-primary); }
+	.viz-total { font-size: 11.5px; color: var(--text-muted); }
 	.bar-track { display: flex; width: 100%; height: 12px; border-radius: 6px; overflow: hidden; background: #E2E8F0; }
 	.seg { height: 100%; min-width: 0; transition: width 200ms ease; }
-	.legend { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 0.4rem; margin-top: 0.55rem; color: #334155; font-size: 12.5px; overflow-x: auto; }
-	.legend-item { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 0.45rem; border: 1px solid var(--border-crisp); border-radius: 6px; background: var(--bg-surface); padding: 0.3rem 0.45rem; min-width: 0; min-height: 2rem; }
+	.legend { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 0; margin-top: 0.35rem; color: #334155; font-size: 12px; overflow-x: auto; }
+	.legend-item { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 0.45rem; border: 0; border-bottom: 1px solid var(--border-crisp); border-radius: 0; background: transparent; padding: 0.32rem 0.1rem; min-width: 0; }
 	.legend-item i { width: 9px; height: 9px; border-radius: 2px; display: inline-block; flex: none; }
 	.legend-label { white-space: nowrap; }
 	.legend-item .num { white-space: nowrap; text-align: right; }
-	.facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 0.4rem; margin: 0; }
-	.facts div { border: 1px solid var(--border-crisp); border-radius: 6px; background: var(--bg-surface); padding: 0.35rem 0.45rem; }
-	.facts dt { color: var(--text-muted); font-size: 10.5px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; }
-	.facts dd { margin: 0.2rem 0 0; color: #1e293b; font-size: 13px; }
+	.kv { width: 100%; border-collapse: collapse; }
+	.kv th, .kv td { border: 0; border-bottom: 1px solid var(--border-crisp); padding: 0.34rem 0.1rem; font-size: 12px; text-align: left; white-space: normal; }
+	.kv tr:last-child th, .kv tr:last-child td { border-bottom: 0; }
+	.kv th { background: transparent; color: var(--text-muted); font-weight: 500; letter-spacing: normal; text-transform: none; }
+	.kv td { text-align: right; color: var(--text-primary); }
+	.kv td.num { text-align: right; }
 	.num { font-family: var(--mono); font-variant-numeric: tabular-nums; }
 
-	.filters { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-bottom: 0.65rem; }
-	.pill { border: 1px solid var(--border-crisp); background: var(--bg-surface); color: var(--text-muted); border-radius: 999px; padding: 0.3rem 0.65rem; font-size: 11px; font-weight: 600; box-shadow: none; cursor: pointer; }
-	.pill.active { color: #0F766E; background: #F0FDFA; border-color: #99F6E4; }
+	.filters { display: flex; flex-wrap: wrap; gap: 0.75rem; margin-bottom: 0.65rem; border-bottom: 1px solid var(--border-crisp); }
+	.filter { border: 0; border-bottom: 1px solid transparent; border-radius: 0; background: transparent; box-shadow: none; color: var(--text-muted); padding: 0.3rem 0; font-family: var(--sans); font-size: 12px; font-weight: 500; cursor: pointer; }
+	.filter.active { color: #0F766E; font-weight: 600; border-bottom-color: #0F766E; }
 
-	.table-scroll { overflow-x: auto; border: 1px solid var(--border-crisp); border-radius: 6px; }
-	table { width: 100%; min-width: 680px; border-collapse: collapse; font-size: 13px; }
-	th, td { border-bottom: 1px solid var(--border-crisp); padding: 0.35rem 0.5rem; text-align: left; white-space: nowrap; }
-	tbody tr:last-child td { border-bottom: 0; }
-	th { background: var(--bg-subtle); color: #334155; font-size: 10.5px; font-weight: 700; letter-spacing: 0.07em; text-transform: uppercase; }
-	.num { text-align: right; }
-	td.num, th.num { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+	.table-scroll { overflow-x: auto; }
+	.table-scroll table { width: 100%; min-width: 680px; border-collapse: collapse; font-size: 12.5px; }
+	.table-scroll th, .table-scroll td { border-bottom: 1px solid var(--border-crisp); padding: 0.35rem 0.5rem; text-align: left; white-space: nowrap; }
+	.table-scroll tbody tr:last-child td { border-bottom: 0; }
+	.table-scroll th { background: transparent; color: var(--text-muted); font-size: 12px; font-weight: 500; letter-spacing: normal; text-transform: none; }
+	td.num, th.num { text-align: right; font-family: var(--mono); font-variant-numeric: tabular-nums; }
 	.metric { font-family: var(--mono); white-space: normal; min-width: 220px; }
 	.metric-name { display: block; }
 	.metric-hint { display: block; margin-top: 0.12rem; color: #475569; font-family: var(--sans, inherit); font-size: 11.5px; line-height: 1.4; }
-	.dim { color: #334155; font-size: 12.5px; }
+	.dim { color: #334155; font-size: 12px; }
 	.empty { text-align: center; padding: 0.8rem; }
-	.callout { margin: 0.6rem 0 0; border: 1px solid var(--border-crisp); border-left: 3px solid #0D9488; border-radius: 6px; background: #F8FAFC; padding: 0.55rem 0.7rem; color: #334155; font-size: 12.5px; line-height: 1.55; }
+	.callout { margin: 0.6rem 0 0; padding: 0; color: var(--text-muted); font-size: 12px; line-height: 1.55; }
 	.error { color: var(--danger); font-family: var(--mono); font-size: 12px; white-space: pre-wrap; }
 </style>

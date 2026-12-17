@@ -126,10 +126,6 @@
 	:global(body) {
 		min-height: 100dvh;
 		background-color: var(--bg-canvas);
-		background-image:
-			linear-gradient(rgba(15, 23, 42, 0.032) 1px, transparent 1px),
-			linear-gradient(90deg, rgba(15, 23, 42, 0.032) 1px, transparent 1px);
-		background-size: 28px 28px;
 		color: var(--text-primary);
 		font-family: var(--sans);
 		font-size: 14px;
@@ -167,10 +163,10 @@
 		display: block;
 		margin-bottom: 0.35rem;
 		color: #475569;
-		font-size: 11px;
-		font-weight: 600;
-		letter-spacing: 0.06em;
-		text-transform: uppercase;
+		font-size: 12px;
+		font-weight: 500;
+		letter-spacing: normal;
+		text-transform: none;
 	}
 
 	/* Base controls: components add variants and layout only. */
@@ -310,13 +306,17 @@
 	}
 	:global(.panel-head h2) {
 		color: #0F172A !important;
-		font-size: 11.5px !important;
-		letter-spacing: 0.06em !important;
+		font-size: 13px !important;
+		font-weight: 600 !important;
+		letter-spacing: normal !important;
+		text-transform: none !important;
 	}
 	:global(thead th) {
-		background: #F1F5F9 !important;
-		color: #334155 !important;
-		border-color: #E2E8F0 !important;
+		background: transparent !important;
+		color: var(--text-muted) !important;
+		border-color: var(--border-crisp) !important;
+		letter-spacing: normal !important;
+		text-transform: none !important;
 	}
 	:global(tbody td) {
 		background: #FFFFFF;
@@ -327,18 +327,18 @@
 		background: #F8FAFC;
 	}
 	:global(.tag) {
-		background: #F1F5F9 !important;
-		border-color: #CBD5E1 !important;
-		color: #334155 !important;
+		background: transparent !important;
+		border-color: transparent !important;
+		color: var(--text-muted) !important;
 	}
 	:global(.tag.mode.llm) {
-		background: #EEF2FF !important;
-		border-color: #C7D2FE !important;
+		background: transparent !important;
+		border-color: transparent !important;
 		color: #4338CA !important;
 	}
 	:global(.tag.mode.det) {
-		background: #FEF3C7 !important;
-		border-color: #FCD34D !important;
+		background: transparent !important;
+		border-color: transparent !important;
 		color: #B45309 !important;
 	}
 	:global(.backdrop) {

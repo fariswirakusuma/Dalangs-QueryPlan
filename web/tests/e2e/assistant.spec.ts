@@ -27,7 +27,7 @@ test('SQL Assistant answers with catalog SQL and loads it into the editor', asyn
 	await dialog.locator('#byok-endpoint').fill(ENDPOINT);
 	await dialog.locator('#byok-key').fill(KEY);
 	await dialog.getByRole('button', { name: 'Save' }).click();
-	await expect(page.getByText('inference · byok')).toBeVisible();
+	await expect(page.getByText('inference (byok)')).toBeVisible();
 
 	await page.locator('details.assistant summary').click();
 	await page.getByRole('textbox', { name: 'Ask the SQL assistant' }).fill('Buat query testing untuk catalog ini');

@@ -303,7 +303,7 @@
 					BYOK spends your own key over HTTPS directly from this tab, so any model id your provider accepts
 					is allowed here — the proxy's free-tier gate does not apply. The key must belong to the provider
 					above; the endpoint and model stay editable for any OpenAI-compatible service. A blank key makes
-					no model call: the header shows <code>deterministic · no credential</code> and the run stays
+					no model call: the header shows <code>deterministic (no credential)</code> and the run stays
 					local.
 				</p>
 				{#if form.byokKey.trim().startsWith('sk-or-v1-') && byokProvider !== 'openrouter'}

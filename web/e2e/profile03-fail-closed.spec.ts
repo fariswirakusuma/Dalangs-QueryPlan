@@ -83,7 +83,7 @@ test('fails closed when the invocation budget is exhausted', async ({ page }) =>
 	);
 
 	await ready(page);
-	await expect(page.getByText('inference · router')).toBeVisible();
+	await expect(page.getByText('inference (router)')).toBeVisible();
 	await mockAgentStream(page, '**/api/chat', { auth: [], bodies: [] });
 
 	await page.getByRole('button', { name: 'Run Agentic Reasoning' }).click();

@@ -57,14 +57,15 @@ test('runs the 10-table multi-query preset as a batch with zero main-thread bloc
 	// The preset has exactly 12 statements in its PRESET_QUERIES batch.
 	await expect(page.getByText(/Batch:\s*12 statement\(s\)/)).toBeVisible();
 
-	await page.getByRole('tab', { name: 'WASM & BATCH TELEMETRY' }).click();
-	const telemetry = panel(page, 'Wasm & Batch telemetry');
+	await page.getByRole('tab', { name: 'Telemetry' }).click();
+	const telemetry = panel(page, 'Telemetry');
 	await expect(telemetry.getByRole('heading', { name: /batch analysis/i })).toBeVisible();
-	const statements = telemetry.locator('dl.facts > div').filter({ hasText: 'Statements' });
-	await expect(statements.locator('dd')).toHaveText('12');
+	const statements = telemetry.locator('table.kv tr').filter({ hasText: 'Statements' });
+	await expect(statements.locator('td')).toHaveText('12');
 
 	// The Wasm work runs in the worker, so the UI thread reports no long task.
 	const blocking = telemetry
+		.locator('.table-scroll')
 		.getByRole('row')
 		.filter({ hasText: 'main_thread_blocking_ms' });
 	await expect(blocking.locator('td').last()).toHaveText(/^0(\.00)?$/);
@@ -95,13 +96,14 @@ test('runs the 20-DB / 800-table DuckDB mesh as a cross-database batch', async (
 	await expect(page.getByRole('alert')).toHaveCount(0);
 	await expect(page.getByText(/Batch:\s*12 statement\(s\)/)).toBeVisible();
 
-	await page.getByRole('tab', { name: 'WASM & BATCH TELEMETRY' }).click();
-	const telemetry = panel(page, 'Wasm & Batch telemetry');
+	await page.getByRole('tab', { name: 'Telemetry' }).click();
+	const telemetry = panel(page, 'Telemetry');
 	await expect(telemetry.getByRole('heading', { name: /batch analysis/i })).toBeVisible();
-	const statements = telemetry.locator('dl.facts > div').filter({ hasText: 'Statements' });
-	await expect(statements.locator('dd')).toHaveText('12');
+	const statements = telemetry.locator('table.kv tr').filter({ hasText: 'Statements' });
+	await expect(statements.locator('td')).toHaveText('12');
 
 	const blocking = telemetry
+		.locator('.table-scroll')
 		.getByRole('row')
 		.filter({ hasText: 'main_thread_blocking_ms' });
 	// The 800-table preset serializes its catalog once on the main thread. The

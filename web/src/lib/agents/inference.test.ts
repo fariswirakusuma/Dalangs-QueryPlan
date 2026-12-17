@@ -29,8 +29,8 @@ describe('buildApiUrl', () => {
 
 describe('endpointLabel', () => {
 	it('never returns the deployment URL', () => {
-		expect(endpointLabel('router')).toBe('Default Proxy (/api/chat · Origin-Locked)');
-		expect(endpointLabel('byok')).toBe('Custom BYOK Endpoint');
+		expect(endpointLabel('router')).toBe('Default proxy (/api/chat, origin-locked)');
+		expect(endpointLabel('byok')).toBe('Custom BYOK endpoint');
 	});
 });
 

@@ -73,6 +73,7 @@
 	.preset {
 		display: grid;
 		gap: 0.2rem;
+		align-content: start;
 		text-align: left;
 		padding: 0.6rem 0.8rem;
 		transition:
@@ -84,17 +85,19 @@
 		box-shadow: var(--shadow-panel);
 	}
 	.preset-top {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: baseline;
-		justify-content: space-between;
-		gap: 0.35rem;
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) auto;
+		align-items: start;
+		gap: 0.5rem;
 	}
 	.preset-name {
+		min-width: 0;
+		overflow-wrap: anywhere;
 		font-weight: 600;
 		font-size: 13px;
 	}
 	.badge {
+		justify-self: end;
 		color: #0f766e;
 		font-family: var(--mono);
 		font-size: 9.5px;

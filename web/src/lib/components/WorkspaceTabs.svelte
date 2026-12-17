@@ -49,10 +49,10 @@
 		box-shadow: none;
 		padding: 0.5rem 0.85rem;
 		color: #475569;
-		font-size: 12px;
-		font-weight: 600;
-		letter-spacing: 0.04em;
-		text-transform: uppercase;
+		font-size: 12.5px;
+		font-weight: 500;
+		letter-spacing: normal;
+		text-transform: none;
 		white-space: nowrap;
 		flex: 0 0 auto;
 		transition:
@@ -97,8 +97,8 @@
 		.tabs button {
 			min-height: 44px;
 			padding: 0.45rem 0.35rem;
-			font-size: 10.5px;
-			letter-spacing: 0.03em;
+			font-size: 12px;
+			letter-spacing: normal;
 			white-space: normal;
 			text-align: center;
 			line-height: 1.25;

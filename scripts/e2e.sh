@@ -9,8 +9,11 @@
 #   ./scripts/e2e.sh --grep consent
 set -euo pipefail
 cd "$(dirname "$0")/.." || exit 1
+# Absolute compose path: cleanup runs from web/ after the cd below, so a
+# relative -f would silently fail and leave the stack running.
+ROOT_DIR="$(pwd)"
 
-compose=(docker compose -f deploy/docker-compose.yml --profile full)
+compose=(docker compose -f "$ROOT_DIR/deploy/docker-compose.yml" --profile full)
 base="${DALANGS_E2E_BASE:-}"
 started=0
 

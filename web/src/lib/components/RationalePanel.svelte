@@ -30,10 +30,8 @@
 	);
 </script>
 
-<Panel
-	title="Architectural Rationale & Trade-Offs"
-	info="The orchestrator's synthesis of accepted and rejected index candidates, with the verification steps it recommends."
->
+<Panel title="Architectural Rationale & Trade-Offs">
+
 	<div class="rationale">
 		<div class="mode" class:llm={result.mode !== 'deterministic'}>{modeLabel}</div>
 		<h3>Executive diagnosis</h3>

@@ -8,7 +8,7 @@ test.skip(() => !process.env.DALANGS_E2E_ABORT, 'needs the slow stub router');
 
 test('aborts an inference run mid-stream', async ({ page }) => {
 	await ready(page);
-	await expect(page.getByText('inference · router')).toBeVisible();
+	await expect(page.getByText('inference (router)')).toBeVisible();
 
 	await page.getByRole('button', { name: 'Run Agentic Reasoning' }).click();
 	await expect(page.getByRole('button', { name: 'Stop Run' })).toBeVisible();

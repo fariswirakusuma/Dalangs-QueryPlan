@@ -17,7 +17,7 @@
 				? session.inference.routerIsDefault
 					? ROUTER_LABEL
 					: 'Custom router endpoint'
-				: 'No credential · deterministic'
+				: 'no credential (deterministic)'
 	);
 
 	// Status comes from values this session emitted: an unobserved check stays
@@ -54,11 +54,8 @@
 	}
 </script>
 
-<Panel
-	as="article"
-	title="Active inference & agent models"
-	info="The router the browser called, the concrete model the proxy resolved, and the model each agent actually used."
->
+<Panel as="article" title="Active inference & agent models">
+
 	<dl class="inference">
 		<div><dt>Router endpoint</dt><dd><code>{routerLabel}</code></dd></div>
 		<div><dt>Mode</dt><dd>{session.inferenceTarget}</dd></div>
@@ -79,23 +76,11 @@
 	</table>
 </Panel>
 
-<Panel
-	title="Wasm &amp; Batch telemetry"
-	tag="declared by telemetry.json · values as emitted"
-	info="Metrics emitted by the Go Wasm worker and the browser runtime for this run. LLM Inference includes a turn that ended in a timeout. n/a means the contract declares it but this run did not measure it."
->
-	<p class="panel-sub">
-		<b>Local (WebAssembly):</b> SQL parse, plan cost, index projection — milliseconds, no network.
-		<b>Network (SSE):</b> LLM tokens.
-	</p>
+<Panel title="Telemetry" tag="declared by telemetry.json">
 	<TelemetryPanel rows={session.rows} unknown={session.unknownMetrics} />
 </Panel>
 
-<Panel
-	title="MVP interoperability checks"
-	tag={checkSummary(checks)}
-	info="Each check passes only when this session observed it. Unknown means the session has not exercised that path yet, not that it is broken."
->
+<Panel title="MVP interoperability checks" tag={checkSummary(checks)}>
 	<table class="checks stack">
 		<thead>
 			<tr><th>check</th><th>status</th><th>observed evidence</th></tr>
@@ -112,18 +97,14 @@
 	</table>
 	{#if mcpConsent}
 		<p class="facts-line">
-			MCP consent <code>{mcpConsent.kind}</code> · <code>{mcpConsent.decision}</code> for
+			MCP consent <code>{mcpConsent.kind}</code>, <code>{mcpConsent.decision}</code> for
 			<span class="target">{mcpConsent.target}</span>
 		</p>
 	{/if}
 </Panel>
 
 <div class="audit">
-	<Panel
-		as="article"
-		title="sly_data"
-		info="Private context policy: which fields may cross to a peer or upstream. Deny-by-default; local_only never leaves this tab."
-	>
+	<Panel as="article" title="sly_data">
 		<p class="facts-line">policy <code>{session.network?.sly_data.policy}</code></p>
 		<table class="stack">
 			<thead>
@@ -141,12 +122,7 @@
 		</p>
 	</Panel>
 
-	<Panel
-		as="article"
-		title="Consent audit"
-		tag={`${session.consentLog.length} decision(s)`}
-		info="Every explicit consent decision taken in this tab, newest first, with the target and wait time recorded in telemetry."
-	>
+	<Panel as="article" title="Consent audit" tag={`${session.consentLog.length} decision(s)`}>
 		{#if session.consentLog.length === 0}
 			<p class="muted small">No consent decision has been taken in this tab.</p>
 		{:else}
@@ -167,7 +143,7 @@
 			</table>
 		{/if}
 		<p class="facts-line">
-			last consent decision <code>{session.metric('consent_decision') ?? '—'}</code> · wait
+			last consent decision <code>{session.metric('consent_decision') ?? '—'}</code>, wait
 			<code>{consentWait}</code>
 		</p>
 		<p class="facts-line">
@@ -210,11 +186,11 @@
 		padding: 0.5rem 0.65rem;
 	}
 	.inference dt {
-		color: #334155;
-		font-size: 10.5px;
-		font-weight: 700;
-		letter-spacing: 0.06em;
-		text-transform: uppercase;
+		color: var(--text-muted);
+		font-size: 12px;
+		font-weight: 500;
+		letter-spacing: normal;
+		text-transform: none;
 	}
 	.inference dd {
 		margin: 0.2rem 0 0;
@@ -235,16 +211,11 @@
 		text-align: left;
 	}
 	.models th {
-		color: #334155;
-		font-size: 10.5px;
-		letter-spacing: 0.06em;
-		text-transform: uppercase;
-	}
-	.panel-sub {
-		margin: 0 0 0.7rem;
-		color: #334155;
-		font-size: 12.5px;
-		line-height: 1.55;
+		color: var(--text-muted);
+		font-size: 12px;
+		font-weight: 500;
+		letter-spacing: normal;
+		text-transform: none;
 	}
 	.audit {
 		display: grid;
@@ -266,13 +237,14 @@
 	}
 	th {
 		color: var(--text-muted);
-		font-size: 10.5px;
-		font-weight: 700;
-		letter-spacing: 0.07em;
-		text-transform: uppercase;
+		font-size: 12px;
+		font-weight: 500;
+		letter-spacing: normal;
+		text-transform: none;
 	}
 	.mono {
 		font-family: var(--mono);
+		font-variant-numeric: tabular-nums;
 	}
 	.target {
 		font-family: var(--mono);
@@ -312,27 +284,19 @@
 	}
 	.badge {
 		display: inline-block;
-		border-radius: 999px;
-		padding: 0.1rem 0.45rem;
-		font-size: 10.5px;
-		font-weight: 700;
-		letter-spacing: 0.04em;
-		text-transform: uppercase;
+		font-size: 11.5px;
+		font-weight: 600;
+		letter-spacing: normal;
+		text-transform: none;
 	}
 	.badge.pass {
 		color: #0f766e;
-		background: #f0fdfa;
-		border: 1px solid #99f6e4;
 	}
 	.badge.unknown {
-		color: #475569;
-		background: #f8fafc;
-		border: 1px solid var(--border-crisp);
+		color: var(--text-muted);
 	}
 	.badge.fail {
 		color: var(--danger);
-		background: #fef2f2;
-		border: 1px solid #fecaca;
 	}
 
 	/* Phones: every table becomes one card per row, so evidence and targets wrap. */
@@ -372,10 +336,10 @@
 			display: block;
 			margin-bottom: 0.15rem;
 			color: var(--text-muted);
-			font-size: 9.5px;
-			font-weight: 700;
-			letter-spacing: 0.07em;
-			text-transform: uppercase;
+			font-size: 11.5px;
+			font-weight: 500;
+			letter-spacing: normal;
+			text-transform: none;
 		}
 		.stack.checks tr {
 			display: grid;

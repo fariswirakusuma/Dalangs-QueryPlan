@@ -1,5 +1,5 @@
 <script lang="ts">
-	// App bar: identity, the live network/inference badges, and the two
+	// App bar: identity, the live network/inference readouts, and the two
 	// cross-cutting actions (inference settings, MCP discovery).
 	import DalangsLogo from './DalangsLogo.svelte';
 
@@ -20,7 +20,6 @@
 	<div class="shell header-inner h-14 flex items-center justify-between">
 		<div class="flex items-center gap-3">
 			<DalangsLogo />
-			<span class="pulse" aria-hidden="true"></span>
 			<span class="text-base font-semibold tracking-tight text-[#F8FAFC]">Dalangs QueryPlan</span>
 			<span
 				class="header-subtitle hidden lg:inline-block text-xs font-mono text-[#94A3B8] border-l border-[#334155] pl-3"
@@ -28,20 +27,10 @@
 			>
 		</div>
 		<div class="flex items-center gap-3">
-			<span
-				class="readout status-readout border font-mono
-					{status === 'ready'
-					? 'border-[#10B981] bg-[#10B981]/15 text-[#34D399]'
-					: status === 'error'
-						? 'border-[#EF4444] bg-[#EF4444]/15 text-[#F87171]'
-						: 'border-[#334155] bg-[#1E293B] text-[#94A3B8]'}"
-			>
+			<span class="readout status-readout" class:error={status === 'error'}>
 				{status === 'ready' ? 'network validated' : status}
 			</span>
-			<span
-				class="readout runtime-readout runtime-badge border border-[#334155] bg-[#1E293B] font-mono text-[#E2E8F0]"
-			>
-				<span class="runtime-dot" class:on={runtimeLabel.startsWith('inference')} aria-hidden="true"></span>
+			<span class="readout runtime-readout runtime-badge">
 				{runtimeLabel}
 			</span>
 			<span class="readout-sep" aria-hidden="true"></span>
@@ -97,37 +86,24 @@
 		margin-inline: auto;
 		padding-inline: clamp(0.75rem, 2vw, 1.5rem);
 	}
-	.runtime-dot {
-		width: 5px;
-		height: 5px;
-		border-radius: 1px;
-		background: #64748b;
-		transition: background-color 160ms ease, box-shadow 160ms ease;
-	}
-	.runtime-dot.on {
-		background: #34d399;
-		box-shadow: 0 0 0 3px rgba(52, 211, 153, 0.16);
-		animation: runtime-pulse 1.8s ease-in-out infinite;
-	}
-	@keyframes runtime-pulse {
-		50% {
-			opacity: 0.55;
-		}
-	}
-	/* Readouts are instruments, not pills: square corners, tabular label voice. */
+	/* Flat monochrome readouts: no chip, no dot, no glow. */
 	.readout {
 		display: inline-flex;
 		align-items: center;
-		border-radius: 3px;
-		padding: 0.28rem 0.55rem;
-		font-size: 10.5px;
-		font-weight: 600;
-		letter-spacing: 0.07em;
-		text-transform: uppercase;
+		border: 0;
+		border-radius: 0;
+		background: transparent;
+		padding: 0;
+		color: #CBD5E1;
+		font-family: var(--mono);
+		font-size: 12px;
+		font-weight: 400;
+		letter-spacing: normal;
+		text-transform: none;
 		white-space: nowrap;
 	}
-	.runtime-readout {
-		gap: 0.35rem;
+	.status-readout.error {
+		color: #F87171;
 	}
 	.readout-sep {
 		width: 1px;
@@ -168,19 +144,6 @@
 	.header-btn:active:not(:disabled) {
 		transform: translateY(1px);
 		box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
-	}
-	.pulse {
-		width: 8px;
-		height: 8px;
-		border-radius: 50%;
-		background: #10B981;
-		box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.18);
-		animation: status-pulse 1.8s ease-in-out infinite;
-	}
-	@keyframes status-pulse {
-		50% {
-			opacity: 0.45;
-		}
 	}
 	@media (max-width: 768px) {
 		.header-inner {

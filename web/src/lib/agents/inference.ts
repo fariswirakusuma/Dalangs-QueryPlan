@@ -82,8 +82,8 @@ export interface StreamResult {
 }
 
 /** Abstract labels: the deployment URL never reaches the DOM. */
-export const ROUTER_LABEL = 'Default Proxy (/api/chat · Origin-Locked)';
-export const BYOK_LABEL = 'Custom BYOK Endpoint';
+export const ROUTER_LABEL = 'Default proxy (/api/chat, origin-locked)';
+export const BYOK_LABEL = 'Custom BYOK endpoint';
 
 export function endpointLabel(mode: InferenceMode): string {
 	return mode === 'byok' ? BYOK_LABEL : ROUTER_LABEL;
