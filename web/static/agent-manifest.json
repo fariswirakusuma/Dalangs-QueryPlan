@@ -46,8 +46,8 @@
     "protocol": "https_sse",
     "byok": {
       "supported": true,
-      "credential_storage": "origin_scoped_local_storage",
-      "wipe": "delete_control"
+      "credential_storage": "memory_only",
+      "wipe": "page_unload_and_manual_clear"
     },
     "model_policy": {
       "tool_calling": true,

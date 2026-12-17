@@ -9,6 +9,7 @@
     "static",
     "build",
     "node_modules",
+    "src/service-worker",
     "e2e",
     "playwright.config.ts",
     "test-results",

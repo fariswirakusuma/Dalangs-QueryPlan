@@ -222,7 +222,9 @@ export class BatchClient {
 }
 
 async function loadPublishedSchema(path: string): Promise<unknown> {
-	const response = await fetch(path, { cache: 'no-store' });
+	// no-cache revalidates online and still reaches the SW offline; no-store
+	// makes Firefox bypass the Service Worker, which breaks the offline shell.
+	const response = await fetch(path, { cache: 'no-cache' });
 	if (!response.ok) throw new Error(`${path}: HTTP ${response.status}`);
 	return response.json();
 }

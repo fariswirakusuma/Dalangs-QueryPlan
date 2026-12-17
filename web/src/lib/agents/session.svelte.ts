@@ -924,6 +924,7 @@ export class PlaygroundSession {
 		this.#stage('consent', 'done');
 		this.#stage('wasm grounding', 'active');
 		this.#telemetry.reset();
+		this.#refreshMetrics();
 		this.#beginRunCounters();
 
 		const meter = new LongTaskMeter();
@@ -1095,6 +1096,7 @@ export class PlaygroundSession {
 		this.#resetStages();
 		this.#stage('discovery', 'done');
 		this.#telemetry.reset();
+		this.#refreshMetrics();
 		this.#beginRunCounters();
 
 		const meter = new LongTaskMeter();
@@ -1738,6 +1740,8 @@ export class PlaygroundSession {
 				if (status === 'active') startedAt[agent] = performance.now();
 				else delete startedAt[agent];
 				this.agentStartedAt = startedAt;
+				// Stage boundaries are the only in-run emission points, so snapshot there.
+				this.#refreshMetrics();
 			}
 		});
 	}
@@ -1767,7 +1771,9 @@ function mcpFunctionName(server: McpServer, tool: string): string {
 }
 
 async function getJson<T>(url: string): Promise<T> {
-	const response = await fetch(url, { cache: 'no-store' });
+	// no-cache revalidates online and still reaches the SW offline; no-store
+	// makes Firefox bypass the Service Worker, which breaks the offline shell.
+	const response = await fetch(url, { cache: 'no-cache' });
 	if (!response.ok) throw new Error(`${url}: ${response.status}`);
 	return (await response.json()) as T;
 }

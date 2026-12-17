@@ -183,6 +183,15 @@ loaded.
 `validateInferenceEndpoint()` rejects non-HTTPS endpoints, embedded URL
 credentials, and placeholder text before a request is built.
 
+The shipped manifest declares `credential_storage: memory_only` with
+`wipe: page_unload_and_manual_clear`. A BYOK key is held only in the active tab's
+memory: `inferenceStore.svelte.ts` writes `byokKey: ''` and `agents[*].key: ''`
+on every `persist()` and drops stale keys on `restore()`, so no credential
+reaches `localStorage`, `IndexedDB`, or Cache Storage. The key travels only in
+the request's `Authorization: Bearer …` header. The profile without the secret
+(mode, endpoint, model, per-agent slot) may persist in origin-scoped
+`localStorage`.
+
 `runAgentic()` then calls `preflightModel(policy, slots)` before the first Wasm
 or model call. It refuses a router model absent from `supported_models`, a BYOK
 slot when `*byok*` is not listed, and a known context window below

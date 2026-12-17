@@ -69,3 +69,26 @@ export function selectPeerNetwork(manifest: unknown, requestedName?: string): Se
 	if (single) return build(single, typeof single.id === 'string' ? single.id : undefined);
 	return { error: 'peer manifest publishes no network' };
 }
+
+function originOf(value: string): string | null {
+	try {
+		return new URL(value).origin;
+	} catch {
+		return null;
+	}
+}
+
+/** A cross-origin manifest must declare the origin it was actually served from. */
+export function originProblem(manifest: unknown, manifestUrl: string): string | null {
+	// A relative URL is the same-origin demo bundle: we serve it, so it cannot
+	// claim someone else's origin.
+	if (manifestUrl.startsWith('/')) return null;
+	const declared = isRecord(manifest) && isRecord(manifest.network) ? manifest.network.origin : undefined;
+	if (typeof declared !== 'string' || declared.trim() === '') {
+		return 'peer agent-manifest.json declares no network.origin; a cross-origin peer must name the origin it is served from';
+	}
+	const actual = originOf(manifestUrl);
+	const claimed = originOf(declared);
+	if (actual !== null && claimed === actual) return null;
+	return `peer agent-manifest.json declares network.origin ${declared}, but it was fetched from ${actual ?? manifestUrl}`;
+}

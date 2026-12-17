@@ -6,6 +6,7 @@
 
 import links from '../../../static/links.json';
 import type { NetworkDefinition } from '#lib/types/agent';
+import { parseUntrustedJson } from './json-safety';
 import { parsePeerReference } from './peerUrl';
 
 export const LINK_OVERRIDES_KEY = 'dalangs.links.overrides.v1';
@@ -28,7 +29,7 @@ function validLink(url: unknown): url is string {
 export function readLinkOverrides(storage: Pick<Storage, 'getItem'> = localStorage): LinkMap {
 	let parsed: unknown;
 	try {
-		parsed = JSON.parse(storage.getItem(LINK_OVERRIDES_KEY) ?? 'null');
+		parsed = parseUntrustedJson(storage.getItem(LINK_OVERRIDES_KEY) ?? 'null');
 	} catch {
 		return {};
 	}

@@ -14,6 +14,11 @@ import { ready } from './support';
 
 const BASE = (process.env.DALANGS_E2E_BASE ?? 'http://localhost:3030').replace(/\/+$/, '');
 
+// These proofs inject a mutated contract with page.route, and a service worker's
+// own fetches bypass route interception. Blocking the worker keeps the published
+// document the one the app reads; the PWA spec covers the worker separately.
+test.use({ serviceWorkers: 'block' });
+
 const read = (path: string) => JSON.parse(readFileSync(new URL(`../static/${path}`, import.meta.url), 'utf8'));
 
 async function serve(page: Page, path: string, body: unknown): Promise<void> {

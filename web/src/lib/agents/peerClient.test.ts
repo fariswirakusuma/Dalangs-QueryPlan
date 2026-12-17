@@ -45,7 +45,12 @@ function stubPeerFetch(): void {
 			if (target.pathname.endsWith('/agent-manifest.json')) {
 				return new Response(
 					JSON.stringify({
-						network: { id: 'dba_policy', front_agent: 'advisor_front', network_definition: '/network.json' }
+						network: {
+							id: 'dba_policy',
+							origin: target.origin,
+							front_agent: 'advisor_front',
+							network_definition: '/network.json'
+						}
 					}),
 					{ status: 200, headers: { 'Content-Type': 'application/json' } }
 				);

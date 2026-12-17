@@ -60,7 +60,12 @@ export interface SeenInference {
 }
 
 /** Answers an OpenAI-compatible SSE endpoint by agent, never a real provider. */
-export async function mockAgentStream(page: Page, endpointGlob: string, seen: SeenInference): Promise<void> {
+export async function mockAgentStream(
+	page: Page,
+	endpointGlob: string,
+	seen: SeenInference,
+	hold?: (agent: 'orchestrator' | 'detector' | 'projector') => Promise<void>
+): Promise<void> {
 	await page.route(endpointGlob, async (route: Route) => {
 		const request = route.request();
 		seen.auth.push(request.headers()['authorization'] ?? '');
@@ -71,11 +76,24 @@ export async function mockAgentStream(page: Page, endpointGlob: string, seen: Se
 		const system = String(messages.find((m) => m.role === 'system')?.content ?? '');
 		const hasToolResult = messages.some((m) => m.role === 'tool');
 
+		let agent: 'orchestrator' | 'detector' | 'projector';
 		let payload: string;
-		if (system.includes('"bottleneck"')) payload = frame(DETECTOR);
-		else if (system.includes('"recommended_indexes"')) payload = frame(PROJECTOR);
-		else if (hasToolResult) payload = frame(ORCHESTRATOR);
-		else payload = TOOL_TURN;
+		if (system.includes('"bottleneck"')) {
+			agent = 'detector';
+			payload = frame(DETECTOR);
+		} else if (system.includes('"recommended_indexes"')) {
+			agent = 'projector';
+			payload = frame(PROJECTOR);
+		} else if (hasToolResult) {
+			agent = 'orchestrator';
+			payload = frame(ORCHESTRATOR);
+		} else {
+			agent = 'orchestrator';
+			payload = TOOL_TURN;
+		}
+
+		// A test can hold one agent's turn open to observe a mid-run snapshot.
+		await hold?.(agent);
 
 		await route.fulfill({
 			status: 200,

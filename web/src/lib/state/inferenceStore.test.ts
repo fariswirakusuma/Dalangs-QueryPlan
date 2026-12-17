@@ -89,7 +89,7 @@ describe('failedModels', () => {
 });
 
 describe('origin-scoped persistence', () => {
-	it('restores a saved BYOK profile from localStorage', () => {
+	it('persists the BYOK profile but never the key', () => {
 		vi.stubGlobal('localStorage', new MemoryStorage());
 		const first = new InferenceStore();
 		first.settings.mode = 'byok';
@@ -100,11 +100,11 @@ describe('origin-scoped persistence', () => {
 		const second = new InferenceStore();
 		second.restore();
 		expect(second.settings.mode).toBe('byok');
-		expect(second.settings.byokKey).toBe('sk-or-v1-test');
+		expect(second.settings.byokKey).toBe('');
 		expect(second.settings.byokModel).toBe('openai/gpt-4o-mini');
 	});
 
-	it('restores per-agent slots without dropping their keys', () => {
+	it('restores per-agent slots without their keys', () => {
 		vi.stubGlobal('localStorage', new MemoryStorage());
 		const first = new InferenceStore();
 		first.settings.agents = {
@@ -118,8 +118,25 @@ describe('origin-scoped persistence', () => {
 			mode: 'byok',
 			endpoint: '',
 			model: 'm',
-			key: 'sk-slot'
+			key: ''
 		});
+	});
+
+	it('does not resurrect keys an older build left in storage', () => {
+		const storage = new MemoryStorage();
+		storage.setItem(
+			'dalangs.queryplan.inference.v1',
+			JSON.stringify({
+				mode: 'byok',
+				byokKey: 'sk-stale',
+				agents: { plan_detector: { mode: 'byok', endpoint: '', model: 'm', key: 'sk-stale-slot' } }
+			})
+		);
+		vi.stubGlobal('localStorage', storage);
+		const store = new InferenceStore();
+		store.restore();
+		expect(store.settings.byokKey).toBe('');
+		expect(store.settings.agents.plan_detector.key).toBe('');
 	});
 
 	it('the delete control removes the persisted keys', () => {

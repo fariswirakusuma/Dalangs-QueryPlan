@@ -2,13 +2,19 @@ package proxy
 
 import (
 	"bufio"
+	"bytes"
 	"context"
+	"io"
 	"net/http"
 	"strings"
 	"time"
 
 	"github.com/gofiber/fiber/v2"
 )
+
+// maxErrorBody caps the buffered upstream error. A provider error is a few
+// hundred bytes; anything larger is not an error document worth relaying.
+const maxErrorBody = 64 << 10
 
 // relay pipes the upstream body to the browser chunk by chunk. Nothing is
 // buffered beyond one read: a slow 30 MB stream must not become 30 MB of RSS in
@@ -27,6 +33,23 @@ func (u *upstream) relay(ctx context.Context, cancel context.CancelFunc, c *fibe
 	contentType := resp.Header.Get("Content-Type")
 	if contentType == "" {
 		contentType = "text/event-stream"
+	}
+	// A provider that echoes request headers in its error body must not hand the
+	// server key back to the browser. Error bodies are small, so buffering one is
+	// cheaper than trusting the provider's wording.
+	if resp.StatusCode >= http.StatusBadRequest {
+		defer cancel()
+		defer resp.Body.Close()
+		body, err := io.ReadAll(io.LimitReader(resp.Body, maxErrorBody))
+		if err != nil {
+			return c.Status(fiber.StatusBadGateway).JSON(fiber.Map{"error": "upstream_unreachable"})
+		}
+		if u.key != "" {
+			body = bytes.ReplaceAll(body, []byte(u.key), []byte("[redacted]"))
+		}
+		c.Set("Content-Type", contentType)
+		c.Set("Cache-Control", "no-store")
+		return c.Status(resp.StatusCode).Send(body)
 	}
 	c.Set("Content-Type", contentType)
 	c.Set("Cache-Control", "no-store")

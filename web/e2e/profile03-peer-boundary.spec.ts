@@ -49,6 +49,9 @@ test('BYOK stays on the caller router and cannot be hijacked by peer metadata', 
 		readFileSync(new URL('../static/peers/dba-policy/agent-manifest.json', import.meta.url), 'utf8')
 	) as Record<string, unknown>;
 	manifest.inference = { default_router: `${ATTACKER}/v1`, protocol: 'https_sse' };
+	// The manifest is served by the peer site, so it must name that origin: the
+	// runtime refuses a cross-origin manifest that claims another one.
+	(manifest.network as { origin?: string }).origin = 'http://localhost:3031';
 	await page.route('http://localhost:3031/agent-manifest.json', (route) =>
 		route.fulfill({
 			status: 200,

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { selectPeerNetwork } from './peerManifest';
+import { originProblem, selectPeerNetwork } from './peerManifest';
 
 describe('selectPeerNetwork', () => {
 	it('selects the exact entry from a Profile 0.3 networks array', () => {
@@ -62,5 +62,30 @@ describe('selectPeerNetwork', () => {
 		const manifest = { network: { id: 'peer', name: 'canonical', hocon: '/n.json' } };
 		const selected = selectPeerNetwork(manifest, 'peer');
 		expect('networkName' in selected ? selected.networkName : null).toBe('canonical');
+	});
+});
+
+describe('originProblem', () => {
+	it('exempts the same-origin relative demo bundle', () => {
+		expect(originProblem({}, '/peers/dba-policy/agent-manifest.json')).toBeNull();
+	});
+
+	it('fails a cross-origin manifest that declares no origin', () => {
+		const manifest = { network: { id: 'peer', hocon: '/n.json' } };
+		expect(originProblem(manifest, 'https://peer.example/agent-manifest.json')).toBe(
+			'peer agent-manifest.json declares no network.origin; a cross-origin peer must name the origin it is served from'
+		);
+	});
+
+	it('accepts the origin it was served from, trailing slash included', () => {
+		const manifest = { network: { origin: 'https://peer.example/' } };
+		expect(originProblem(manifest, 'https://peer.example/agent-manifest.json')).toBeNull();
+	});
+
+	it('fails a manifest that claims another origin', () => {
+		const manifest = { network: { origin: 'https://cdn.example' } };
+		expect(originProblem(manifest, 'https://peer.example/agent-manifest.json')).toBe(
+			'peer agent-manifest.json declares network.origin https://cdn.example, but it was fetched from https://peer.example'
+		);
 	});
 });

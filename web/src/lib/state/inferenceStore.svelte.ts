@@ -1,9 +1,10 @@
 // Inference state: the default router, the visitor's BYOK slot, and the
 // per-agent overrides.
 //
-// BYOK profiles persist in origin-scoped localStorage so a visitor does not
-// retype them; the Settings dialog can delete them. A key is never put in
-// sly_data, telemetry, peer requests, or logs.
+// The profile (endpoints, models, modes) persists in origin-scoped localStorage
+// so a visitor does not retype it; a BYOK key lives in this tab's memory only
+// and is dropped on reload. A key is never put in sly_data, telemetry, peer
+// requests, or logs.
 
 import {
 	buildApiUrl,
@@ -135,7 +136,7 @@ export class InferenceStore {
 		return out;
 	}
 
-	/** Drops every key from memory and from this origin's stored profile. */
+	/** Drops every key from memory. */
 	wipeKeys(): void {
 		const clearedAgents: InferenceSettings['agents'] = {};
 		for (const [name, slot] of Object.entries(this.settings.agents ?? {})) {
@@ -165,12 +166,17 @@ export class InferenceStore {
 		}
 	}
 
-	/** Writes the profile to origin-scoped localStorage. Never logs the key. */
+	/** Writes the profile to origin-scoped localStorage, never the key. */
 	persist(): void {
 		const store = browserStorage();
 		if (!store) return;
+		const agents: InferenceSettings['agents'] = {};
+		for (const [name, slot] of Object.entries(this.settings.agents ?? {})) {
+			agents[name] = { ...slot, key: '' };
+		}
 		try {
-			store.setItem(STORAGE_KEY, JSON.stringify(this.settings));
+			// The key stays tab-scoped: a reload drops it instead of rehydrating it.
+			store.setItem(STORAGE_KEY, JSON.stringify({ ...this.settings, byokKey: '', agents }));
 		} catch {
 			// Private mode or a full quota: the in-memory slot still works.
 		}
@@ -222,7 +228,8 @@ function restoreSettings(raw: Partial<InferenceSettings>): InferenceSettings {
 			mode: slot.mode === 'router' || slot.mode === 'byok' ? slot.mode : 'inherit',
 			endpoint: typeof slot.endpoint === 'string' ? slot.endpoint : '',
 			model: typeof slot.model === 'string' ? slot.model : '',
-			key: typeof slot.key === 'string' ? slot.key : ''
+			// Older builds stored keys; a stale entry must not resurrect a secret.
+			key: ''
 		};
 	}
 	return {
@@ -240,7 +247,7 @@ function restoreSettings(raw: Partial<InferenceSettings>): InferenceSettings {
 			typeof raw.byokModel === 'string' && raw.byokModel.trim() !== ''
 				? raw.byokModel
 				: DEFAULT_SETTINGS.byokModel,
-		byokKey: typeof raw.byokKey === 'string' ? raw.byokKey : '',
+		byokKey: '',
 		agents
 	};
 }

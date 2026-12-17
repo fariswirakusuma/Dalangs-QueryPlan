@@ -7,6 +7,7 @@
 
 import type { MetricsSink } from '#lib/types/telemetry';
 import { isAbort } from './errors';
+import { parseUntrustedJson } from './json-safety';
 import type { PeerResult } from './peerUrl';
 
 export interface PeerTransportOptions {
@@ -83,7 +84,7 @@ export class PeerTransport {
 						}
 					};
 				}
-				const data = await response.json();
+				const data: unknown = parseUntrustedJson(await response.text());
 				return { data };
 			}
 			this.#metrics.record('operation_outcome_status', 'refused');
@@ -124,11 +125,11 @@ export class PeerTransport {
 		try {
 			const response = await fetch(url, { headers: { Accept: 'application/json' } });
 			if (!response.ok) return { outcome: 'unreachable', source: 'demo_fallback', detail: `${response.status}` };
-			const body = (await response.json()) as {
+			const body = parseUntrustedJson<{
 				network?: { id?: string };
 				sly_data?: { accepts?: string[] };
 				policy?: unknown;
-			};
+			}>(await response.text());
 			return {
 				outcome: 'answered',
 				source: 'demo_fallback',
