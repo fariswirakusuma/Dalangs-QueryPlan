@@ -9,11 +9,14 @@
 #   ./scripts/e2e-inference.sh
 set -euo pipefail
 cd "$(dirname "$0")/.." || exit 1
+# Absolute compose path: cleanup runs from web/ after the cd below, so a
+# relative -f would silently fail and leave the stack running.
+ROOT_DIR="$(pwd)"
 
 command -v docker >/dev/null || { echo "e2e-inference: docker required" >&2; exit 1; }
 command -v node >/dev/null || { echo "e2e-inference: node required" >&2; exit 1; }
 
-compose=(docker compose -f deploy/docker-compose.yml --profile full)
+compose=(docker compose -f "$ROOT_DIR/deploy/docker-compose.yml" --profile full)
 mock_port="${SMOKE_MOCK_PORT:-18098}"
 mock_log="$(mktemp)"
 mock_pid=""
