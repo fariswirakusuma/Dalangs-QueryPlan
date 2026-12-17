@@ -39,14 +39,17 @@ function hash(value: string): string {
 	return (h >>> 0).toString(16);
 }
 
-/** One cache entry per artifact: the Wasm build id travels as ?v=<hash>. */
-function cacheKey(request: Request): Request {
+/**
+ * Cache keys are plain URLs, never the page's Request: Firefox marks the
+ * event request disturbed after fetch(), so cache.put(event.request) rejects
+ * and kills the Worker mid-response. The Wasm build id travels as ?v=<hash>,
+ * so one entry per artifact needs the search stripped.
+ */
+function cacheKey(request: Request): string {
 	const url = new URL(request.url);
 	if (url.pathname === '/dalangs_cost.wasm') url.search = '';
-	return url.href === request.url ? request : new Request(url.href, { method: 'GET' });
+	return url.href;
 }
-
-
 
 async function fetchWithin(request: Request): Promise<Response> {
 	const controller = new AbortController();
@@ -58,12 +61,18 @@ async function fetchWithin(request: Request): Promise<Response> {
 	}
 }
 
+/** A full cache must never fail a response that already arrived. */
+function store(event: FetchEvent, key: string, response: Response): void {
+	event.waitUntil(caches.open(CACHE).then((cache) => cache.put(key, response)).catch(() => undefined));
+}
+
 async function cacheFirst(request: Request, event: FetchEvent): Promise<Response> {
 	const cache = await caches.open(CACHE);
-	const hit = await cache.match(request);
+	const key = cacheKey(request);
+	const hit = await cache.match(key);
 	if (hit) return hit;
 	const response = await fetch(request);
-	if (response.ok) event.waitUntil(cache.put(request, response.clone()));
+	if (response.ok) store(event, key, response.clone());
 	return response;
 }
 
@@ -72,7 +81,7 @@ async function networkFirst(request: Request, event: FetchEvent): Promise<Respon
 	const key = cacheKey(request);
 	try {
 		const response = await fetchWithin(request);
-		if (response.ok) event.waitUntil(cache.put(key, response.clone()));
+		if (response.ok) store(event, key, response.clone());
 		return response;
 	} catch (error) {
 		const hit = await cache.match(key);

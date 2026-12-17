@@ -14,7 +14,9 @@ export class Telemetry implements MetricsSink {
 	}
 
 	static async load(url = '/telemetry.json'): Promise<Telemetry> {
-		const response = await fetch(url, { cache: 'no-store' });
+	// no-cache revalidates online and still reaches the SW offline; no-store
+	// makes Firefox bypass the Service Worker, which breaks the offline shell.
+		const response = await fetch(url, { cache: 'no-cache' });
 		if (!response.ok) throw new Error(`telemetry.json: ${response.status}`);
 		return Telemetry.fromFile((await response.json()) as TelemetryFile);
 	}

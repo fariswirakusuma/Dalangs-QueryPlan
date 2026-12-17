@@ -8,15 +8,21 @@ import { panel, ready, runPlan } from './support';
 // answered from the cache (a cached healthz would claim the router is up).
 
 test.describe('pwa offline', () => {
-	/** Waits for activation, reloads once, then proves the page is controlled. */
+	/** Waits for activation, reloads, then proves the page is controlled. */
 	async function controlled(page: Page) {
-		await page.waitForFunction(() =>
-			navigator.serviceWorker.getRegistration().then((registration) => Boolean(registration?.active))
-		);
+		await page.waitForFunction(async () => {
+			const registration = await navigator.serviceWorker.getRegistration();
+			return registration?.active?.state === 'activated';
+		});
 		// A fresh profile has no controller on the very first load; only a
 		// navigation after activation is guaranteed to go through the worker.
-		await page.reload();
-		await page.waitForFunction(() => Boolean(navigator.serviceWorker.controller));
+		// Firefox can land the first reload while activation is still settling,
+		// so retry the reload instead of waiting on a document that will never
+		// gain a controller.
+		for (let attempt = 0; attempt < 3; attempt++) {
+			await page.reload();
+			if (await page.evaluate(() => Boolean(navigator.serviceWorker.controller))) return;
+		}
 		expect(await page.evaluate(() => navigator.serviceWorker.controller !== null)).toBe(true);
 	}
 
