@@ -12,11 +12,16 @@ import { openTab, panel, ready, runPlan } from './support';
 test('loads the published network and reports the inference mode', async ({ page }) => {
 	await ready(page);
 	// The badge mirrors the proxy's /healthz: a configured router yields
-	// "inference · router", otherwise the honest "deterministic · no credential".
+	// "inference (router)", otherwise the honest "deterministic (no credential)".
 	// Both are valid, so branch on the proxy rather than assuming a credential.
 	const configured = await (await page.request.get('http://localhost:9090/healthz')).json().then((b: { upstream?: string }) => b.upstream === 'configured');
-	if (configured) await expect(page.getByText('inference · router')).toBeVisible();
-	else await expect(page.getByText('deterministic · no credential')).toBeVisible();
+	if (configured) await expect(page.getByText('inference (router)')).toBeVisible();
+	else await expect(page.getByText('deterministic (no credential)')).toBeVisible();
+	// The status readout is flat monospace, not a pill or badge.
+	const statusFont = await page
+		.locator('.status-readout')
+		.evaluate((el) => getComputedStyle(el).fontFamily);
+	expect(statusFont).toContain('JetBrains Mono');
 	// Named panels, not a total: the workspace owns the primary ones and the
 	// telemetry tab adds more that stay mounted, so a count is brittle.
 	for (const heading of ['Catalog', 'Query', 'Plan cost', 'Agent loop']) {
@@ -45,7 +50,7 @@ test('static deployment fails closed when no inference router answers healthz', 
 
 	await ready(page);
 	// The probe could not parse JSON, so the honest badge is the no-credential one.
-	await expect(page.getByText('deterministic · no credential')).toBeVisible();
+	await expect(page.getByText('deterministic (no credential)')).toBeVisible();
 
 	await page.getByRole('button', { name: 'Run Agentic Reasoning' }).click();
 	await expect(page.getByRole('button', { name: 'Stop' })).toHaveCount(0);
@@ -90,8 +95,8 @@ test('computes the plan in the worker and projects a missing index', async ({ pa
 	await expect(page.getByRole('heading', { name: 'Architectural Rationale & Trade-Offs', exact: true })).toHaveCount(0);
 
 	// The panel is contract-driven: a wasm_worker metric with a real value.
-	await openTab(page, 'WASM & BATCH TELEMETRY');
-	const execRow = panel(page, 'Wasm & Batch telemetry').getByRole('row', { name: /wasm_exec_duration_ms/ });
+	await openTab(page, 'Telemetry');
+	const execRow = panel(page, 'Telemetry').getByRole('row', { name: /wasm_exec_duration_ms/ });
 	await expect(execRow).toBeVisible();
 	await expect(execRow).not.toContainText('—');
 });
@@ -326,8 +331,8 @@ test('refuses the cross-site peer call when consent is denied', async ({ page })
 	await expect(dialog).toHaveCount(0);
 	await expect(panel(page, 'Query')).toContainText('peer · refused');
 
-	await openTab(page, 'WASM & BATCH TELEMETRY');
-	const consentRow = panel(page, 'Wasm & Batch telemetry').getByRole('row', { name: /consent_decision/ });
+	await openTab(page, 'Telemetry');
+	const consentRow = panel(page, 'Telemetry').getByRole('row', { name: /consent_decision/ });
 	await expect(consentRow).toContainText('denied');
 });
 

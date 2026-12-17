@@ -19,7 +19,7 @@ test('runs the three-agent graph on the default router without a visitor key', a
 	const seen = { auth: [] as string[], bodies: [] as string[] };
 	await mockAgentStream(page, '**/api/chat', seen);
 
-	await expect(page.getByText('inference · router')).toBeVisible();
+	await expect(page.getByText('inference (router)')).toBeVisible();
 	await page.getByRole('button', { name: 'Run Agentic Reasoning' }).click();
 
 	const trace = panel(page, 'Agent loop');

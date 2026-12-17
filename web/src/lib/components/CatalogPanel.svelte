@@ -226,11 +226,8 @@
 	}
 </script>
 
-<Panel
-	title="Catalog"
-	tag={presetName || 'preset'}
-	info="Table statistics and indexes the deterministic Wasm cost model reads; presets are static JSON."
->
+<Panel title="Catalog" tag={presetName || 'preset'}>
+
 	<div class="scope-bar">
 		<div class="scope-counts">
 			<strong>{tree.length}</strong> {tree.length === 1 ? 'Database' : 'Databases'}

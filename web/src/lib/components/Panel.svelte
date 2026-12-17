@@ -9,14 +9,11 @@
 	let {
 		title,
 		tag,
-		info,
 		as = 'section',
 		children
 	}: {
 		title: string;
 		tag?: string;
-		/** One sentence shown in a tooltip from the ⓘ beside the title. */
-		info?: string;
 		as?: 'section' | 'article';
 		children: Snippet;
 	} = $props();
@@ -26,12 +23,6 @@
 	<div class="panel-head">
 		<div class="panel-title">
 			<h2>{title}</h2>
-			{#if info}
-				<details class="info">
-					<summary aria-label={`About ${title}: ${info}`}>i</summary>
-					<div class="info-pop" role="note">{info}</div>
-				</details>
-			{/if}
 		</div>
 		{#if tag}<span class="tag">{tag}</span>{/if}
 	</div>
@@ -65,100 +56,27 @@
 	.panel-title {
 		display: flex;
 		align-items: center;
-		gap: 0.35rem;
 		min-width: 0;
 	}
-	/* A quiet index tick: measurement-ledger heading, no numbered markers. */
-	.panel-title::before {
-		content: '';
-		flex: none;
-		width: 3px;
-		height: 12px;
-		border-radius: 1px;
-		background: #0F766E;
-	}
 	h2 {
-		color: var(--text-muted);
-		font-size: 11px;
-		font-weight: 700;
-		letter-spacing: 0.08em;
-		text-transform: uppercase;
-	}
-	/* A real disclosure: click, keyboard, and touch all show the explanation. */
-	.info {
-		position: relative;
-		display: inline-flex;
-		align-items: center;
-	}
-	.info summary {
-		display: inline-flex;
-		align-items: center;
-		justify-content: center;
-		box-sizing: border-box;
-		width: 14px;
-		height: 14px;
-		padding: 0;
-		list-style: none;
-		border: 1px solid var(--border-strong);
-		border-radius: 50%;
-		background: var(--bg-surface);
-		color: var(--text-muted);
-		font-family: var(--mono);
-		font-size: 9px;
-		font-weight: 700;
-		line-height: 1;
-		text-transform: none;
-		cursor: pointer;
-	}
-	.info summary::-webkit-details-marker {
-		display: none;
-	}
-	.info[open] summary {
-		border-color: var(--accent);
-		background: var(--accent-soft);
-		color: var(--accent-hover);
-	}
-	.info-pop {
-		position: absolute;
-		top: calc(100% + 8px);
-		left: 0;
-		z-index: 30;
-		box-sizing: border-box;
-		width: min(300px, 78vw);
-		border: 1px solid var(--border-strong);
-		border-radius: 6px;
-		background: var(--bg-surface);
-		padding: 0.55rem 0.7rem;
-		box-shadow: var(--shadow-raised);
 		color: var(--text-primary);
-		font-family: var(--sans);
-		font-size: 12px;
-		font-weight: 400;
-		line-height: 1.45;
-		text-align: left;
-		white-space: normal;
-		animation: info-in 140ms var(--ease-out-soft);
-	}
-	@keyframes info-in {
-		from {
-			opacity: 0;
-			transform: translateY(-3px);
-		}
+		font-size: 13px;
+		font-weight: 600;
+		letter-spacing: normal;
+		text-transform: none;
 	}
 	.tag {
-		display: inline-flex;
-		align-items: center;
-		gap: 0.35rem;
 		min-width: 0;
 		max-width: 100%;
 		overflow: hidden;
-		border: 1px solid var(--border-crisp);
-		border-radius: 999px;
-		background: var(--bg-surface);
-		padding: 0.15rem 0.5rem;
+		border: 0;
+		border-radius: 0;
+		background: transparent;
+		padding: 0;
 		color: var(--text-muted);
 		font-family: var(--mono);
-		font-size: 11px;
+		font-size: 11.5px;
+		font-weight: 400;
 		text-overflow: ellipsis;
 		white-space: nowrap;
 	}

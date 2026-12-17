@@ -41,11 +41,21 @@ import { exampleQuery } from './examples';
 import { BatchClient, statementsBatch } from './batchClient';
 import { ModelPolicyError, preflightModel, type ModelSlot } from './modelPolicy';
 import {
+	McpMetadataError,
 	MetadataMcpClient,
 	MCP_ALLOWED_TOOLS,
 	type McpCallResult,
 	type McpServer
 } from '#lib/mcp/client';
+import {
+	McpOAuthStore,
+	buildAuthorizeUrl,
+	createPkce,
+	discoverOAuth,
+	exchangeCode,
+	refreshAccessToken,
+	registerClient
+} from '#lib/mcp/oauth';
 import { flattenCatalog, parseExplainPayload, parseIntrospectPayload } from '#lib/mcp/catalog';
 import { actionReceipt, argsDigest, scriptClassification, validateApplyRequest, type ApplyRequest, type McpActionReceipt, type StatementClass } from '#lib/mcp/apply';
 import { SlyCredentialStore } from './slydataGuard';
@@ -194,7 +204,8 @@ export class PlaygroundSession {
 	#computeController: AbortController | null = null;
 	#assistantController: AbortController | null = null;
 	#credentials = new SlyCredentialStore();
-	#mcp = new MetadataMcpClient({ tokenFor: (endpoint) => this.#credentials.get(endpoint) });
+	#oauth = new McpOAuthStore();
+	#mcp = new MetadataMcpClient({ tokenFor: (endpoint) => this.#mcpTokenFor(endpoint) });
 	#mcpCalls = 0;
 	#destructiveBlocked = 0;
 	/** Counter values when the current run started, so a quiet run reports 0. */
@@ -924,6 +935,15 @@ export class PlaygroundSession {
 		this.#stage('consent', 'done');
 		this.#stage('wasm grounding', 'active');
 		this.#telemetry.reset();
+		// Deterministic local run: no agents, proxy, consent, or sly_data flow, so
+		// these facts are genuinely zero (same convention as the orchestrator fallback).
+		this.#telemetry.record('total_agent_invocations', 0);
+		this.#telemetry.record('delegation_depth', 0);
+		this.#telemetry.record('proxy_sse_chunks', 0);
+		this.#telemetry.record('proxy_bytes_transferred', 0);
+		this.#telemetry.record('sly_data_filtered_fields_count', 0);
+		this.#telemetry.record('user_consent_wait_ms', 0);
+		this.#telemetry.record('consent_decision', 'not_required');
 		this.#refreshMetrics();
 		this.#beginRunCounters();
 
@@ -1359,7 +1379,7 @@ export class PlaygroundSession {
 		this.mcpNote = 'Discovering tools…';
 		const before = this.#mcp.requests;
 		try {
-			const server = await this.#mcp.discover(target);
+			const server = await this.#withMcpAuth(target, () => this.#mcp.discover(target));
 			this.#recordMcpCalls(before);
 			this.mcpServers = [...this.mcpServers.filter((entry) => entry.url !== server.url), server];
 			this.mcpResult = null;
@@ -1376,6 +1396,220 @@ export class PlaygroundSession {
 		} finally {
 			this.#refreshMetrics();
 		}
+	}
+
+	/** OAuth access token when unexpired, else the manual token; exact endpoint only. */
+	#mcpTokenFor(endpoint: string): string | undefined {
+		const entry = this.#oauth.get(endpoint);
+		if (entry && (entry.tokens.expiresAt === undefined || entry.tokens.expiresAt > Date.now())) {
+			return entry.tokens.accessToken;
+		}
+		return this.#credentials.get(endpoint);
+	}
+
+	async #refreshOAuth(endpoint: string): Promise<void> {
+		const entry = this.#oauth.get(endpoint);
+		const refreshToken = entry?.tokens.refreshToken;
+		if (!entry || !refreshToken) {
+			throw new Error('MCP OAuth refresh failed; sign in again');
+		}
+		try {
+			const tokens = await refreshAccessToken({
+				meta: entry.meta,
+				clientId: entry.clientId,
+				refreshToken
+			});
+			this.#oauth.set(endpoint, {
+				...entry,
+				tokens: { ...tokens, refreshToken: tokens.refreshToken ?? refreshToken }
+			});
+		} catch {
+			this.#oauth.clear(endpoint);
+			throw new Error('MCP OAuth refresh failed; sign in again');
+		}
+	}
+
+	/**
+	 * Proactive refresh before expiry plus one refresh-and-retry when the MCP
+	 * server refuses with 401/403. A timeout or unknown outcome never retries.
+	 */
+	async #withMcpAuth<T>(endpoint: string, fn: () => Promise<T>): Promise<T> {
+		if (this.#oauth.needsRefresh(endpoint) && this.#oauth.get(endpoint)?.tokens.refreshToken) {
+			await this.#refreshOAuth(endpoint);
+		}
+		try {
+			return await fn();
+		} catch (error) {
+			if (
+				error instanceof McpMetadataError &&
+				error.code === 'auth' &&
+				error.outcome !== 'unknown_outcome' &&
+				this.#oauth.get(endpoint)?.tokens.refreshToken
+			) {
+				await this.#refreshOAuth(endpoint);
+				return await fn();
+			}
+			throw error;
+		}
+	}
+
+	/**
+	 * Interactive OAuth 2.1 Authorization Code + PKCE sign-in for an MCP server.
+	 * Explicit consent precedes any network contact; the popup opens before the
+	 * metadata awaits so blockers allow it. Tokens stay in this tab's memory,
+	 * scoped to the exact endpoint, and are never logged or placed in a URL
+	 * beyond the short-lived authorization code the static callback strips.
+	 */
+	async authorizeMcpOAuth(rawUrl: string): Promise<void> {
+		let target: string;
+		try {
+			target = validateMcpUrl(rawUrl);
+		} catch (error) {
+			const detail = error instanceof Error ? error.message : String(error);
+			this.#recordConsent('mcp_discovery', '(invalid endpoint)', 'denied');
+			this.mcpNote = `Fail-closed: ${detail}`;
+			this.#refreshMetrics();
+			return;
+		}
+		if (!this.#consent) {
+			this.mcpNote = 'Fail-closed: consent gate unavailable.';
+			this.#refreshMetrics();
+			return;
+		}
+		const origin = new URL(target).origin;
+		const redirectUri = `${location.origin}/mcp-oauth-callback.html`;
+		let decision: ConsentDecision;
+		try {
+			decision = await this.#consent.request({
+				kind: 'mcp_discovery',
+				title: `Sign in to MCP server at ${origin}?`,
+				detail: `Contacts ${origin} and its authorization server for OAuth 2.1 authorization code + PKCE. Tokens stay in this tab’s memory and are attached only to requests to this exact MCP endpoint.`,
+				target: origin,
+				arguments: { endpoint: target, grant: 'oauth2_pkce', redirect_uri: redirectUri }
+			});
+		} catch (error) {
+			this.mcpNote = `Fail-closed: ${error instanceof Error ? error.message : String(error)}`;
+			this.#refreshMetrics();
+			return;
+		}
+		if (decision === 'denied') {
+			this.mcpNote = `Fail-closed: MCP OAuth sign-in denied for ${origin}.`;
+			this.#refreshMetrics();
+			return;
+		}
+
+		let popup: Window | null = null;
+		try {
+			popup = window.open('about:blank', 'dalangs-mcp-oauth', 'width=520,height=640');
+			if (!popup) {
+				this.mcpNote = 'Fail-closed: the sign-in popup was blocked';
+				return;
+			}
+			this.#recordContact(origin, 'MCP OAuth');
+			const meta = await discoverOAuth(target);
+			this.#recordContact(new URL(meta.issuer).origin, 'MCP OAuth');
+			const clientId = await registerClient(meta, redirectUri);
+			const pkce = await createPkce();
+			popup.location.href = buildAuthorizeUrl(meta, clientId, redirectUri, pkce);
+			const code = await this.#awaitOAuthCode(popup, pkce.state);
+			const tokens = await exchangeCode({
+				meta,
+				clientId,
+				redirectUri,
+				code,
+				verifier: pkce.verifier
+			});
+			this.#oauth.set(target, { tokens, clientId, meta });
+			this.mcpNote = `Signed in to ${origin}. Tokens are kept in this tab’s memory.`;
+			// The OAuth consent above already named this origin; discover the server
+			// and its closed metadata tool allowlist without a second prompt.
+			this.#recordContact(origin, 'MCP discovery');
+			this.mcpNote = 'Discovering tools…';
+			const before = this.#mcp.requests;
+			try {
+				const server = await this.#withMcpAuth(target, () => this.#mcp.discover(target));
+				this.#recordMcpCalls(before);
+				this.mcpServers = [...this.mcpServers.filter((entry) => entry.url !== server.url), server];
+				this.mcpResult = null;
+				const count = server.tools.length;
+				this.mcpNote =
+					count === 0
+						? `MCP ${server.name ?? origin} connected, but it exposes neither ${MCP_ALLOWED_TOOLS.join(' nor ')}.`
+						: `MCP ${server.name ?? target}: ${count} metadata tool${count === 1 ? '' : 's'} discovered.`;
+				if (!this.running) await this.#rebuildRuntime();
+			} catch (error) {
+				this.#recordMcpCalls(before);
+				this.mcpNote = `Fail-closed: ${error instanceof Error ? error.message : String(error)}`;
+			}
+		} catch (error) {
+			this.mcpNote = `Fail-closed: ${error instanceof Error ? error.message : String(error)}`;
+		} finally {
+			try {
+				popup?.close();
+			} catch {
+				// A popup already on another origin may refuse close(); nothing else to do.
+			}
+			this.#refreshMetrics();
+		}
+	}
+
+	/** Waits for the same-origin callback message from the popup holding this state. */
+	#awaitOAuthCode(popup: Window, expectedState: string): Promise<string> {
+		return new Promise<string>((resolve, reject) => {
+			let settled = false;
+			let timer: ReturnType<typeof setTimeout> | undefined;
+			let poll: ReturnType<typeof setInterval> | undefined;
+			const cleanup = () => {
+				window.removeEventListener('message', onMessage);
+				if (timer !== undefined) clearTimeout(timer);
+				if (poll !== undefined) clearInterval(poll);
+			};
+			const fail = (message: string) => {
+				if (settled) return;
+				settled = true;
+				cleanup();
+				reject(new Error(message));
+			};
+			const succeed = (code: string) => {
+				if (settled) return;
+				settled = true;
+				cleanup();
+				resolve(code);
+			};
+			const onMessage = (event: MessageEvent) => {
+				if (event.origin !== window.location.origin) return;
+				if (event.source !== popup) return;
+				const data = event.data as {
+					type?: unknown;
+					code?: unknown;
+					state?: unknown;
+					error?: unknown;
+				} | null;
+				if (!data || data.type !== 'dalangs-mcp-oauth') return;
+				if (typeof data.state !== 'string' || data.state !== expectedState) {
+					fail('OAuth state mismatch; sign-in rejected');
+					return;
+				}
+				if (data.error) {
+					const code =
+						String(data.error)
+							.replace(/[^A-Za-z0-9._-]/g, '')
+							.slice(0, 64) || 'unknown';
+					fail(`authorization declined: ${code}`);
+					return;
+				}
+				if (typeof data.code !== 'string' || data.code === '') {
+					fail('OAuth callback carried no authorization code');
+					return;
+				}
+				succeed(data.code);
+			};
+			timer = setTimeout(() => fail('OAuth sign-in timed out'), 120_000);
+			poll = setInterval(() => {
+				if (popup.closed) fail('OAuth sign-in window was closed');
+			}, 500);
+			window.addEventListener('message', onMessage);
+		});
 	}
 
 	/**
@@ -1423,7 +1657,31 @@ export class PlaygroundSession {
 		this.#recordContact(new URL(server.url).origin, 'MCP tool call');
 		this.mcpNote = `Calling ${tool.name}…`;
 		const before = this.#mcp.requests;
-		const result = await this.#mcp.call(server, tool.name, args);
+		// The allowlisted tools are read-only metadata, so a 401/403 refusal may
+		// be retried once after a token refresh. Timeouts and unknown outcomes
+		// still return from call() without throwing and are never retried.
+		let result: McpCallResult;
+		try {
+			result = await this.#withMcpAuth(server.url, async () => {
+				const attempt = await this.#mcp.call(server, tool.name, args);
+				if (attempt.outcome === 'refused' && attempt.code === 'auth') {
+					throw new McpMetadataError(
+						attempt.detail ?? `MCP ${tool.name} requires authorization`,
+						'auth',
+						'refused',
+						attempt.status ?? 0,
+						attempt.requestId
+					);
+				}
+				return attempt;
+			});
+		} catch (error) {
+			result = {
+				outcome: 'refused',
+				detail: error instanceof Error ? error.message : String(error),
+				code: error instanceof McpMetadataError ? error.code : 'auth'
+			};
+		}
 		this.#recordMcpCalls(before);
 		this.mcpResult = { server: server.url, tool: tool.name, ...result };
 		if (result.outcome === 'unknown_outcome') {

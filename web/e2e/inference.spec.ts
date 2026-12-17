@@ -15,7 +15,7 @@ test('completes an inference-mode run through the router', async ({ page }) => {
 
 	// The proxy reports upstream=configured, so the badge must say so instead of
 	// silently running deterministically.
-	await expect(page.getByText('inference · router')).toBeVisible();
+	await expect(page.getByText('inference (router)')).toBeVisible();
 
 	await page.getByRole('button', { name: 'Run Agentic Reasoning' }).click();
 	await expect(page.getByRole('button', { name: 'Stop' })).toHaveCount(0);

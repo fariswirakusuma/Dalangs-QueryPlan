@@ -25,7 +25,7 @@ test('runs all three agents against a mocked BYOK SSE stream', async ({ page }) 
 	await dialog.locator('#byok-endpoint').fill(ENDPOINT);
 	await dialog.locator('#byok-key').fill(KEY);
 	await dialog.getByRole('button', { name: 'Save' }).click();
-	await expect(page.getByText('inference · byok')).toBeVisible();
+	await expect(page.getByText('inference (byok)')).toBeVisible();
 
 	await page.getByRole('button', { name: 'Run Agentic Reasoning' }).click();
 
@@ -46,8 +46,8 @@ test('runs all three agents against a mocked BYOK SSE stream', async ({ page }) 
 	await expect(plan).toContainText(/CREATE INDEX "?idx_orders_total_cents"?/);
 
 	// The SSE frames were counted, so the telemetry proves the stream was read.
-	await openTab(page, 'WASM & BATCH TELEMETRY');
-	const row = panel(page, 'Wasm & Batch telemetry').getByRole('row', { name: /proxy_sse_chunks/ });
-	await expect(row).not.toContainText('n/a');
+	await openTab(page, 'Telemetry');
+	const row = panel(page, 'Telemetry').locator('.table-scroll').getByRole('row', { name: /proxy_sse_chunks/ });
+	await expect(row).not.toContainText('—');
 	await expect(row).toContainText(/[1-9]/);
 });

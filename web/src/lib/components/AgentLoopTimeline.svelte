@@ -56,7 +56,6 @@
 <Panel
 	title="Agent loop"
 	{tag}
-	info="One card per agent: model or fallback mode, depth, tool calls, and the exact provider error when a step degrades."
 >
 	{#if stageNames.length > 0}
 		<AgentPipeline agents={stageNames} status={stages} label="Profile 0.3 run lifecycle" />

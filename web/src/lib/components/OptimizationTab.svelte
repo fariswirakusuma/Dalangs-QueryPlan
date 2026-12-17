@@ -79,11 +79,7 @@
 	</div>
 
 	<div class="grid min-w-0 gap-4 lg:col-span-7">
-		<Panel
-			title="Plan cost"
-			tag={planDuration}
-			info="Deterministic Wasm estimate before and after the proposed indexes, including the chosen access path and page reads."
-		>
+		<Panel title="Plan cost" tag={planDuration}>
 			<PlanDiffView
 				result={session.result}
 				onApplyIndex={(index) => session.applyRecommendedIndex(index)}

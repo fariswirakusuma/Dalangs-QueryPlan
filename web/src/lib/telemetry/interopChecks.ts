@@ -74,7 +74,7 @@ export function interopChecks(o: InteropObservation): InteropCheck[] {
 								? `peer_network_load ${peerConsent[peerConsent.length - 1].decision}`
 								: 'no peer consent recorded',
 							o.peerOutcome ? `outcome ${o.peerOutcome}` : 'no peer call yet'
-						].join(' · ')
+						].join(', ')
 					: 'no peer load or call in this session yet'
 		},
 		{
@@ -107,7 +107,7 @@ export function interopChecks(o: InteropObservation): InteropCheck[] {
 							observed(o.operationOutcome) ? `outcome ${o.operationOutcome}` : 'no outcome reported',
 							observed(o.agentInvocations) ? `${o.agentInvocations} invocation(s)` : 'no invocation count',
 							observed(o.delegationDepth) ? `depth ${o.delegationDepth}` : 'no depth count'
-						].join(' · ')
+						].join(', ')
 		}
 	];
 }
@@ -115,6 +115,6 @@ export function interopChecks(o: InteropObservation): InteropCheck[] {
 export function checkSummary(checks: InteropCheck[]): string {
 	const passed = checks.filter((check) => check.status === 'pass').length;
 	const failed = checks.filter((check) => check.status === 'fail').length;
-	if (failed > 0) return `${passed}/${checks.length} observed · ${failed} failed`;
+	if (failed > 0) return `${passed}/${checks.length} observed, ${failed} failed`;
 	return `${passed}/${checks.length} observed`;
 }

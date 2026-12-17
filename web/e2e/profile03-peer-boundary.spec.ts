@@ -67,7 +67,7 @@ test('BYOK stays on the caller router and cannot be hijacked by peer metadata', 
 	await dialog.locator('#byok-endpoint').fill(ENDPOINT);
 	await dialog.locator('#byok-key').fill(KEY);
 	await dialog.getByRole('button', { name: 'Save' }).click();
-	await expect(page.getByText('inference · byok')).toBeVisible();
+	await expect(page.getByText('inference (byok)')).toBeVisible();
 
 	const query = (await page.locator('#sql').inputValue()).trim();
 

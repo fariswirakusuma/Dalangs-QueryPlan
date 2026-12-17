@@ -38,6 +38,9 @@ export interface McpCallResult {
 	detail?: string;
 	/** JSON-RPC id of the dispatched request, when one was sent. */
 	requestId?: number;
+	/** Failure classification and HTTP status when the call was refused. */
+	code?: McpErrorCode;
+	status?: number;
 }
 
 export const MCP_ALLOWED_TOOLS = ['introspect_catalog', 'explain_plan'] as const;
@@ -202,10 +205,12 @@ export class MetadataMcpClient {
 		} catch (error) {
 			const detail = error instanceof Error ? error.message : String(error);
 			const requestId = error instanceof McpMetadataError ? error.requestId : undefined;
+			const code = error instanceof McpMetadataError ? error.code : undefined;
+			const status = error instanceof McpMetadataError ? error.status : undefined;
 			if (error instanceof McpMetadataError && error.outcome === 'unknown_outcome') {
-				return { outcome: 'unknown_outcome', detail, requestId };
+				return { outcome: 'unknown_outcome', detail, requestId, code, status };
 			}
-			return { outcome: 'refused', detail, requestId };
+			return { outcome: 'refused', detail, requestId, code, status };
 		}
 	}
 

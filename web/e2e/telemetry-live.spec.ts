@@ -26,7 +26,11 @@ async function runAgentic(page: Page) {
 
 /** The value cell of one metric row in the telemetry table. */
 const value = (page: Page, metric: string) =>
-	panel(page, 'Wasm & Batch telemetry').getByRole('row', { name: new RegExp(metric) }).locator('td').last();
+	panel(page, 'Telemetry')
+		.locator('.table-scroll')
+		.getByRole('row', { name: new RegExp(metric) })
+		.locator('td')
+		.last();
 
 /** That cell as a number; the panel formats integers with en-US separators. */
 const number = async (page: Page, metric: string) =>
@@ -44,29 +48,29 @@ test.describe('live telemetry', () => {
 
 		// A complete run fills both rows.
 		await runAgentic(page);
-		await openTab(page, 'WASM & BATCH TELEMETRY');
-		await expect(value(page, 'llm_inference_ms')).not.toHaveText('n/a');
-		await expect(value(page, 'agent_loop_total_ms')).not.toHaveText('n/a');
+		await openTab(page, 'Telemetry');
+		await expect(value(page, 'llm_inference_ms')).not.toHaveText('—');
+		await expect(value(page, 'agent_loop_total_ms')).not.toHaveText('—');
 
 		// The detector turn is held open, so the panel can be read mid-run.
 		holdDetector = true;
 		await openTab(page, 'Query & Batch Workbench');
 		await page.getByRole('button', { name: 'Run Agentic Reasoning' }).click();
-		await openTab(page, 'WASM & BATCH TELEMETRY');
+		await openTab(page, 'Telemetry');
 
 		// Start-of-run reset: this is not the previous run's total.
-		await expect(value(page, 'agent_loop_total_ms')).toHaveText('n/a');
+		await expect(value(page, 'agent_loop_total_ms')).toHaveText('—');
 		// The orchestrator finished before the detector was called, so a stage
 		// boundary published its LLM time while the run is still open.
-		await expect(value(page, 'llm_inference_ms')).not.toHaveText('n/a');
-		await expect(value(page, 'agent_loop_total_ms')).toHaveText('n/a');
+		await expect(value(page, 'llm_inference_ms')).not.toHaveText('—');
+		await expect(value(page, 'agent_loop_total_ms')).toHaveText('—');
 
 		// End of the same run publishes the whole-loop total.
 		await openTab(page, 'Query & Batch Workbench');
 		await expect(page.getByRole('button', { name: 'Stop' })).toHaveCount(0);
 		await expect(page.getByRole('button', { name: 'Run Agentic Reasoning' })).toBeEnabled();
-		await openTab(page, 'WASM & BATCH TELEMETRY');
-		await expect(value(page, 'agent_loop_total_ms')).not.toHaveText('n/a');
+		await openTab(page, 'Telemetry');
+		await expect(value(page, 'agent_loop_total_ms')).not.toHaveText('—');
 	});
 
 	test('a 401 fallback does not leave stale network metrics', async ({ page }) => {
@@ -81,7 +85,7 @@ test.describe('live telemetry', () => {
 
 		// First run succeeds, so the panel holds real LLM numbers.
 		await runAgentic(page);
-		await openTab(page, 'WASM & BATCH TELEMETRY');
+		await openTab(page, 'Telemetry');
 		expect(await number(page, 'llm_inference_ms')).toBeGreaterThan(1500);
 		await expect(value(page, 'proxy_sse_chunks')).not.toHaveText('0');
 
@@ -102,9 +106,9 @@ test.describe('live telemetry', () => {
 		await expect(banner).toBeVisible();
 		await expect(banner).toContainText('HTTP 401');
 
-		await openTab(page, 'WASM & BATCH TELEMETRY');
-		await expect(value(page, 'wasm_exec_duration_ms')).not.toHaveText('n/a');
-		await expect(value(page, 'agent_loop_total_ms')).not.toHaveText('n/a');
+		await openTab(page, 'Telemetry');
+		await expect(value(page, 'wasm_exec_duration_ms')).not.toHaveText('—');
+		await expect(value(page, 'agent_loop_total_ms')).not.toHaveText('—');
 		await expect(value(page, 'proxy_sse_chunks')).toHaveText('0');
 		// A failed turn records its own short wait (orchestrator #recordLlmFailure),
 		// so the previous run's multi-second number must not have survived.

@@ -18,31 +18,31 @@ describe('TelemetryPanel', () => {
 		expect(body).toContain('1.5 s');
 	});
 
-	it('falls back to n/a when no total was emitted', () => {
+	it('falls back to an em dash when no total was emitted', () => {
 		const { body } = render(TelemetryPanel, { props: { rows: [] } });
 		expect(body).not.toContain('LLM TTFT');
-		expect(body).toContain('title="agent_loop_total_ms">n/a</span>');
+		expect(body).toContain('title="agent_loop_total_ms">—</span>');
 	});
 
-	it('shows n/a for unmeasured MCP counts and 0 only when emitted', () => {
+	it('shows an em dash for unmeasured MCP counts and 0 only when emitted', () => {
 		const empty = render(TelemetryPanel, { props: { rows: [] } });
-		expect(empty.body).toMatch(/MCP calls<\/dt><dd class="num[^"]*">n\/a<\/dd>/);
-		expect(empty.body).toMatch(/Destructive blocked<\/dt><dd class="num[^"]*">n\/a<\/dd>/);
+		expect(empty.body).toMatch(/<th[^>]*>MCP calls<\/th><td class="num[^"]*">—<\/td>/);
+		expect(empty.body).toMatch(/<th[^>]*>Destructive blocked<\/th><td class="num[^"]*">—<\/td>/);
 
 		const measured = render(TelemetryPanel, {
 			props: {
 				rows: [row('mcp_calls_count', 0), row('destructive_statements_blocked_count', 0)]
 			}
 		});
-		expect(measured.body).toMatch(/MCP calls<\/dt><dd class="num[^"]*">0<\/dd>/);
-		expect(measured.body).toMatch(/Destructive blocked<\/dt><dd class="num[^"]*">0<\/dd>/);
+		expect(measured.body).toMatch(/<th[^>]*>MCP calls<\/th><td class="num[^"]*">0<\/td>/);
+		expect(measured.body).toMatch(/<th[^>]*>Destructive blocked<\/th><td class="num[^"]*">0<\/td>/);
 	});
 
-	it('shows import counts with the same n/a rule and the receipt status verbatim', () => {
+	it('shows import counts with the same em dash rule and the receipt status verbatim', () => {
 		const empty = render(TelemetryPanel, { props: { rows: [] } });
-		expect(empty.body).toMatch(/Import files<\/dt><dd class="num[^"]*">n\/a<\/dd>/);
-		expect(empty.body).toMatch(/Import databases<\/dt><dd class="num[^"]*">n\/a<\/dd>/);
-		expect(empty.body).toMatch(/Export receipt<\/dt><dd[^>]*>n\/a<\/dd>/);
+		expect(empty.body).toMatch(/<th[^>]*>Import files<\/th><td class="num[^"]*">—<\/td>/);
+		expect(empty.body).toMatch(/<th[^>]*>Import databases<\/th><td class="num[^"]*">—<\/td>/);
+		expect(empty.body).toMatch(/<th[^>]*>Export receipt<\/th><td class="num[^"]*">—<\/td>/);
 
 		const measured = render(TelemetryPanel, {
 			props: {
@@ -56,9 +56,9 @@ describe('TelemetryPanel', () => {
 				]
 			}
 		});
-		expect(measured.body).toMatch(/Import files<\/dt><dd class="num[^"]*">3<\/dd>/);
-		expect(measured.body).toMatch(/Import databases<\/dt><dd class="num[^"]*">0<\/dd>/);
+		expect(measured.body).toMatch(/<th[^>]*>Import files<\/th><td class="num[^"]*">3<\/td>/);
+		expect(measured.body).toMatch(/<th[^>]*>Import databases<\/th><td class="num[^"]*">0<\/td>/);
 		// Raw status, never translated into a pass/fail badge.
-		expect(measured.body).toMatch(/Export receipt<\/dt><dd[^>]*>unknown<\/dd>/);
+		expect(measured.body).toMatch(/<th[^>]*>Export receipt<\/th><td class="num[^"]*">unknown<\/td>/);
 	});
 });

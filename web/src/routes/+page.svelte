@@ -30,14 +30,14 @@
 
 	const runtimeLabel = $derived(
 		session.inferenceTarget === 'none'
-			? 'deterministic · no credential'
-			: `inference · ${session.inferenceTarget}${session.agentSlotCount > 0 ? ` · ${session.agentSlotCount} slot${session.agentSlotCount === 1 ? '' : 's'}` : ''}`
+			? 'deterministic (no credential)'
+			: `inference (${session.inferenceTarget}${session.agentSlotCount > 0 ? `, ${session.agentSlotCount} slot${session.agentSlotCount === 1 ? '' : 's'}` : ''})`
 	);
 
 	const tabs: { id: Tab; label: string }[] = [
 		{ id: 'overview', label: 'Overview' },
 		{ id: 'optimization', label: 'Query & Batch Workbench' },
-		{ id: 'telemetry', label: 'WASM & BATCH TELEMETRY' }
+		{ id: 'telemetry', label: 'Telemetry' }
 	];
 
 	function launchPreset(name: string) {
@@ -153,6 +153,14 @@
 				mcpBusy = false;
 			}
 		}}
+		onOauth={async (url) => {
+			mcpBusy = true;
+			try {
+				await session.authorizeMcpOAuth(url);
+			} finally {
+				mcpBusy = false;
+			}
+		}}
 		onDeny={(url) => {
 			session.denyMcpDiscovery(url);
 		}}
@@ -221,11 +229,11 @@
 	}
 	.boot-panel h2 {
 		margin-bottom: 0.6rem;
-		color: var(--text-muted);
-		font-size: 11px;
-		font-weight: 700;
-		letter-spacing: 0.08em;
-		text-transform: uppercase;
+		color: var(--text-primary);
+		font-size: 13px;
+		font-weight: 600;
+		letter-spacing: normal;
+		text-transform: none;
 	}
 	.error {
 		color: var(--danger);
