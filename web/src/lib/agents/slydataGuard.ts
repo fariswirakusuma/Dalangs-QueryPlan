@@ -95,10 +95,11 @@ export function stripInboundSlyData(
  * Destination-scoped credential channel for MCP endpoints.
  *
  * `SlyData` deliberately refuses credential-shaped fields, and BYOK keys live in
- * origin-scoped localStorage. An MCP token is different: the profile allows it
- * in sly_data only when it is keyed to the exact destination endpoint. There is
- * no `exportForPeer`, no iteration over values, and `toJSON` yields `{}`, so the
- * secret cannot reach a peer payload, the LLM router, telemetry, or a log.
+ * the active tab's memory only (never localStorage). An MCP token is different:
+ * the profile allows it in sly_data only when it is keyed to the exact
+ * destination endpoint. There is no `exportForPeer`, no iteration over values,
+ * and `toJSON` yields `{}`, so the secret cannot reach a peer payload, the LLM
+ * router, telemetry, or a log.
  */
 export class SlyCredentialStore {
 	#secrets = new Map<string, string>();
