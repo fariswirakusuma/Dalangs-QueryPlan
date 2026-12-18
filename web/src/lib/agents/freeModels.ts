@@ -15,9 +15,7 @@ const CATALOG_URL = 'https://openrouter.ai/api/v1/models';
 
 /** What the picker offers when the catalog cannot be reached. */
 export const FREE_FALLBACK: FreeModelOption[] = [
-	{ id: 'openrouter/free', name: 'OpenRouter free router', contextLength: 0 },
-	{ id: 'deepseek/deepseek-r1-0528:free', name: 'DeepSeek R1 (free)', contextLength: 163840 },
-	{ id: 'meta-llama/llama-3.3-70b-instruct:free', name: 'Llama 3.3 70B Instruct (free)', contextLength: 131072 }
+	{ id: 'openrouter/free', name: 'OpenRouter free router', contextLength: 0 }
 ];
 
 interface CatalogEntry {
