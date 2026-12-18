@@ -494,6 +494,10 @@
 		gap: 0.4rem;
 		margin: 0;
 		padding: 0;
+		/* A jumbo catalog (DuckDB 20-DB/800-table) declares hundreds of indexes;
+		   cap the list so the left column cannot dwarf the plan panel. */
+		max-height: 16rem;
+		overflow-y: auto;
 	}
 
 	.chip {
