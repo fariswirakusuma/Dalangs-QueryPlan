@@ -598,10 +598,12 @@ export class AgentRuntime {
 		slot: InferenceConfig
 	): Promise<unknown> {
 		const limits = this.#limits;
-		// A leaf agent that already received the plan does not need a tool: a
-		// model that keeps calling it would burn max_turns before the fallback.
-		const leafWithPlan = agent.role === 'specialist' && ctx.plan !== undefined;
-		const tools = leafWithPlan ? [] : this.#chatTools(agent);
+		// Every agent turn carries its real tools, even a specialist that already
+		// has the plan: a toolcall-only model (e.g. OpenRouter's
+		// scaledown/toolcall:free) rejects a request without a tools array, and a
+		// leaf that re-grounds by calling run_cost_model is still bounded by
+		// max_turns below.
+		const tools = this.#chatTools(agent);
 		const budget = Math.max(1, Math.min(agent.max_turns ?? limits.max_turns, limits.max_turns));
 		const messages: ChatMessage[] = [
 			{ role: 'system', content: systemPrompt(agent) },
