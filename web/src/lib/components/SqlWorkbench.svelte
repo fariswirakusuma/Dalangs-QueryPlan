@@ -174,34 +174,38 @@
 		</span>
 	</div>
 	<div class="toolbar-actions">
-		<button class="btn-compute" onclick={onCompute} disabled={running}>
-			Compute Plan
-		</button>
-		<button class="btn-agentic" onclick={onRun} disabled={running}>
-			Run Agentic Reasoning
-		</button>
-		<button class="btn-soft" type="button" onclick={() => queryFile?.click()} disabled={running}>
-			Load query .sql
-		</button>
-		<input
-			id="query-file"
-			bind:this={queryFile}
-			type="file"
-			accept=".sql,text/plain"
-			hidden
-			onchange={loadQueryFile}
-		/>
-		{#if running}
-			<button class="btn-stop" onclick={onCancel}>Stop Run</button>
-		{/if}
-		<button class="btn-peer" onclick={askPeer} disabled={running || peerBusy}>
-			{peerBusy ? 'Consulting Peer…' : 'Consult Peer Agent'}
-		</button>
-		<span class="shortcut-hint">Ctrl + Enter runs Compute Plan</span>
+		<div class="toolbar-primary">
+			<button class="btn-compute" onclick={onCompute} disabled={running}>
+				Compute Plan
+			</button>
+			<button class="btn-agentic" onclick={onRun} disabled={running}>
+				Run Agentic Reasoning
+			</button>
+			<button class="btn-soft" type="button" onclick={() => queryFile?.click()} disabled={running}>
+				Load query .sql
+			</button>
+			<input
+				id="query-file"
+				bind:this={queryFile}
+				type="file"
+				accept=".sql,text/plain"
+				hidden
+				onchange={loadQueryFile}
+			/>
+		</div>
+		<div class="toolbar-secondary">
+			{#if running}
+				<button class="btn-stop" onclick={onCancel}>Stop Run</button>
+			{/if}
+			<button class="btn-peer" onclick={askPeer} disabled={running || peerBusy}>
+				{peerBusy ? 'Consulting Peer…' : 'Consult Peer Agent'}
+			</button>
+			<span class="shortcut-hint">Ctrl + Enter runs Compute Plan</span>
+		</div>
 	</div>
 </div>
 
-<label for="sql">SQL -> PLAN SUMMARY (COMPILED IN GO WASM WORKER)</label>
+<label for="sql">SQL query</label>
 <textarea
 	id="sql"
 	value={value}
@@ -237,8 +241,7 @@
 	</p>
 {/if}
 <p class="run-hint">
-	<strong>Compute Plan</strong> runs the deterministic Go Wasm engine locally. <strong>Run Agentic Reasoning</strong>
-	streams the same plan through the three-agent LLM loop.
+	<strong>Compute Plan</strong>: local Wasm. <strong>Run Agentic Reasoning</strong>: 3-agent LLM loop.
 </p>
 {#if running}
 	<div class="run-progress" role="progressbar" aria-label="Agent run in progress"><span></span></div>
@@ -251,7 +254,7 @@
 		type="url"
 		value={peerUrl}
 		oninput={(event) => onPeerUrlInput(event.currentTarget.value)}
-		placeholder="Default: DBA Policy peer · or https://peer.example/agents/network"
+		placeholder="https://peer.example/agents/network"
 		spellcheck="false"
 		disabled={running}
 	/>
@@ -403,8 +406,7 @@
 		border-radius: 6px;
 		background: rgb(241 245 249 / 0.6);
 	}
-	.toolbar-left,
-	.toolbar-actions {
+	.toolbar-left {
 		display: flex;
 		flex-wrap: wrap;
 		align-items: center;
@@ -412,7 +414,19 @@
 		min-width: 0;
 	}
 	.toolbar-actions {
+		display: flex;
+		flex-direction: column;
+		gap: 0.4rem;
 		margin-left: auto;
+		min-width: 0;
+	}
+	.toolbar-primary,
+	.toolbar-secondary {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.4rem;
+		align-items: center;
+		justify-content: flex-end;
 	}
 	.sql-toolbar label {
 		margin-bottom: 0;

@@ -1,5 +1,5 @@
 ---
-description: Owns the telemetry contract, emission points, and the WASM & BATCH TELEMETRY panel
+description: Owns the telemetry contract, emission points, and the Telemetry panel
 mode: subagent
 ---
 
@@ -32,5 +32,5 @@ Panel rendering checklist (regression-prone, check on every panel change):
 - Every count/byte figure the module reports reaches the panel: `batch_statements_count` and `plan_summary_bytes` must show the emitted value after any run, single query or multi-DB batch, never a permanent `n/a`.
 - Show `llm_ttft_ms` next to the stream duration so the first-token latency is visible.
 - Legend rows stay aligned: a detail string such as `47 pages · 2.9 MB` never wraps mid-figure (`white-space: nowrap`) and never crowds the colour dot.
-- A card title names what it covers; the tab reads `WASM & BATCH TELEMETRY` once batch metrics are on the panel.
+- A card title names what it covers; the tab reads `Telemetry` once batch metrics are on the panel.
 - `mcp_calls_count` and `destructive_statements_blocked_count` are counts of events that happened; render `0` only when a run actually completed with none, never as a stand-in for unmeasured.

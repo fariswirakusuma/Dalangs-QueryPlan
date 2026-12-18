@@ -26,7 +26,7 @@ Maps the shipped implementation to the Worldwide Agentic Web MVP (Profile 0.3), 
 
 ![BYOK verified](screenshots/byok-verified.png)
 
-*Captured from a real run: `network validated`, `inference · byok`, and `query_orchestrator`, `plan_detector`, `index_projector` each on `BYOK · openai/gpt-4o-mini`; key not shown.*
+*Captured from a real run: `network validated`, `inference (byok)`, and `query_orchestrator`, `plan_detector`, `index_projector` each on `BYOK (openai/gpt-4o-mini)`; key not shown.*
 
 ## MCP Database Connector
 
