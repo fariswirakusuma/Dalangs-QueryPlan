@@ -30,6 +30,8 @@ go.work.sum
 .env
 .env.*
 !.env.example
+# Public build Config (never a secret): the Vercel production proxy origin.
+!web/.env.production
 
 # Editor/IDE
 # .idea/
