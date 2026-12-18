@@ -104,16 +104,11 @@
 		<p class="kind">mcp tools</p>
 		<h2 id="mcp-title">Discover MCP service</h2>
 		<p class="detail">
-			Third-party MCP discovery and calls require explicit consent before any network contact. Invalid
-			endpoints and denied requests fail closed; an authorization token is scoped to the exact endpoint and
-			never reaches the LLM router, a peer site, telemetry, or a log. Interactive sign-in uses OAuth 2.1
-			authorization code + PKCE; tokens are kept in this tab’s memory, endpoint-scoped, and never sent to
-			the router, a peer, telemetry, or a log.
+			Third-party MCP discovery and calls require explicit consent before any network contact.
 		</p>
 		<p class="scope">
-			Metadata-only bridge: the closed tool allowlist is <code>introspect_catalog</code> and
-			<code>explain_plan</code>. Discovery uses JSON-RPC <code>initialize</code> + <code>tools/list</code>;
-			no raw row data is requested. An authorization token is stored against the exact endpoint only.
+			Read-only metadata bridge: only <code>introspect_catalog</code> and <code>explain_plan</code>. No raw row
+			data is requested.
 		</p>
 
 		<div class="declared">
@@ -131,7 +126,7 @@
 						</li>
 					{/each}
 				</ul>
-				<p class="hint">Connecting still opens the explicit consent dialog naming the origin and allowed tools.</p>
+				<p class="hint">Connecting opens the consent dialog naming the origin and allowed tools.</p>
 			{/if}
 		</div>
 
@@ -141,7 +136,7 @@
 				id="mcp-url"
 				type="url"
 				bind:value={url}
-				placeholder="https://mcp.deepwiki.com/mcp"
+				placeholder="https://your-sql-mcp.example/mcp"
 				autocomplete="off"
 				spellcheck="false"
 			/>
@@ -156,7 +151,7 @@
 				autocomplete="off"
 				spellcheck="false"
 			/>
-			<p class="hint">Kept in destination-scoped memory; never sent to the LLM router, a peer, telemetry, or a log.</p>
+			<p class="hint">Kept in tab memory for this endpoint only; never sent to the router, a peer, telemetry, or a log.</p>
 
 			{#if localError}
 				<p class="status error" role="alert">Fail-closed: {localError}</p>
@@ -168,6 +163,7 @@
 			<div class="actions">
 				<button type="button" class="ghost" onclick={onClose}>Close</button>
 				<button type="button" class="deny" onclick={deny} disabled={busy}>Deny</button>
+				<span class="spacer" aria-hidden="true"></span>
 				<button type="button" class="ghost" onclick={oauth} disabled={busy}>
 					Sign in with OAuth
 				</button>
@@ -366,7 +362,8 @@
 	.hint { margin: 0; color: var(--text-muted); font-size: 12px; }
 	.status { margin: 0.25rem 0 0; font-size: 13px; color: var(--text-muted); }
 	.status.error { color: var(--danger); font-family: var(--mono); font-size: 12px; }
-	.actions { display: flex; justify-content: flex-end; gap: 0.5rem; margin-top: 0.75rem; }
+	.actions { display: flex; align-items: center; gap: 0.5rem; margin-top: 0.75rem; }
+	.spacer { flex: 1; }
 	.ghost, .deny, .allow { padding: 0.45rem 0.8rem; border-radius: 6px; font: inherit; font-size: 13px; cursor: pointer; }
 	.ghost { border: 1px solid var(--border-crisp); background: var(--bg-surface); color: var(--text); }
 	.deny { border: 1px solid var(--danger); border-bottom: 2px solid var(--danger-hover); background: var(--bg-surface); color: var(--danger); font-weight: 600; }
