@@ -65,12 +65,13 @@
 <style>
 	.pipeline {
 		display: flex;
-		flex-wrap: wrap;
+		flex-wrap: nowrap;
+		overflow-x: auto;
 		align-items: flex-start;
-		gap: 0.5rem;
+		gap: 0.4rem;
 		list-style: none;
 		margin: 0 0 0.85rem;
-		padding: 0;
+		padding: 0 0 2px;
 	}
 
 	.node {
@@ -96,10 +97,11 @@
 		border: 1px solid var(--border-crisp);
 		border-radius: 999px;
 		background: var(--bg-surface);
-		padding: 0.15rem 0.5rem;
+		padding: 0.1rem 0.45rem;
 		color: var(--text-muted);
 		font-family: var(--mono);
-		font-size: 11px;
+		font-size: 10px;
+		white-space: nowrap;
 		transition:
 			color 160ms ease,
 			border-color 160ms ease,
@@ -108,7 +110,7 @@
 	}
 
 	.model {
-		max-width: 230px;
+		max-width: 150px;
 		overflow: hidden;
 		padding-left: 0.15rem;
 		color: var(--text-muted);

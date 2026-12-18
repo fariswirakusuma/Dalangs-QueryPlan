@@ -69,7 +69,7 @@
 </script>
 
 {#if trace.length === 0}
-	<p class="empty">Agent invocations appear here, with the mode each one ran in.</p>
+	<p class="empty">No invocations yet.</p>
 {:else}
 	<ol class="trace">
 		{#each trace as step, i (step.agent + ':' + step.depth + ':' + i)}

@@ -67,14 +67,16 @@
 <style>
 	.preset-buttons {
 		display: grid;
-		grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));
+		grid-template-columns: repeat(1, minmax(0, 1fr));
 		gap: 0.5rem;
 	}
 	.preset {
-		display: grid;
-		gap: 0.2rem;
-		align-content: start;
+		display: flex;
+		flex-direction: column;
+		align-items: stretch;
 		text-align: left;
+		gap: 0.25rem;
+		height: 100%;
 		padding: 0.6rem 0.8rem;
 		transition:
 			border-color 120ms ease,
@@ -85,14 +87,14 @@
 		box-shadow: var(--shadow-panel);
 	}
 	.preset-top {
-		display: grid;
-		grid-template-columns: minmax(0, 1fr) auto;
-		align-items: start;
-		gap: 0.5rem;
+		display: flex;
+		flex-direction: column;
+		align-items: flex-start;
+		gap: 0.25rem;
 	}
 	.preset-name {
 		min-width: 0;
-		overflow-wrap: anywhere;
+		overflow-wrap: break-word;
 		font-weight: 600;
 		font-size: 13px;
 	}
@@ -116,15 +118,31 @@
 		letter-spacing: 0.04em;
 	}
 	.preset-facts {
+		display: -webkit-box;
+		-webkit-line-clamp: 2;
+		line-clamp: 2;
+		-webkit-box-orient: vertical;
+		overflow: hidden;
 		color: var(--text-primary);
 		font-family: var(--mono);
 		font-size: 10.5px;
 		overflow-wrap: anywhere;
 	}
 	.preset-cta {
+		margin-top: auto;
 		color: var(--text-muted);
 		font-family: var(--mono);
 		font-size: 10px;
+	}
+	@media (min-width: 768px) {
+		.preset-buttons {
+			grid-template-columns: repeat(2, minmax(0, 1fr));
+		}
+	}
+	@media (min-width: 1024px) {
+		.preset-buttons {
+			grid-template-columns: repeat(3, minmax(0, 1fr));
+		}
 	}
 	@media (max-width: 768px) {
 		.preset {
