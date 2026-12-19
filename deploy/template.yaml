@@ -154,7 +154,10 @@ Resources:
   # need cross the edge. Host is set by CloudFront to the origin domain and the
   # OAC SigV4 signature owns Authorization, so neither viewer Host,
   # Authorization, nor Cookie is forwarded; the proxy keeps no session and
-  # never adopts a visitor Authorization header.
+  # never adopts a visitor Authorization header. x-amz-content-sha256 is
+  # required from the viewer on POST, but X-Amz-* headers are rejected in an
+  # origin request policy; CloudFront OAC forwards it automatically in the
+  # signed origin request.
   ProxyOriginRequestPolicy:
     Type: AWS::CloudFront::OriginRequestPolicy
     Properties:
@@ -173,7 +176,6 @@ Resources:
             - mcp-session-id
             - x-request-id
             - x-dalangs-peer
-            - x-amz-content-sha256
         CookiesConfig:
           CookieBehavior: none
         QueryStringsConfig:

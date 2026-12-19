@@ -37,12 +37,14 @@ that boundary and `scripts/verify.sh` keeps both Dockerfiles honest.
   CloudFront Origin Access Control (OAC, SigV4). A direct browser request to the
   raw Function URL returns 403. The distribution forwards only an explicit
   header allowlist: CORS headers, `Content-Type`, `Accept`, MCP protocol/session
-  headers, `X-Request-Id`, `X-Dalangs-Peer`, and `x-amz-content-sha256`. It does
-  not forward viewer `Host`, `Authorization`, or `Cookie` (CloudFront sets Host
-  to the origin domain and owns the OAC SigV4 Authorization).
+  headers, `X-Request-Id`, and `X-Dalangs-Peer`. It does not forward viewer
+  `Host`, `Authorization`, or `Cookie` (CloudFront sets Host to the origin
+  domain and owns the OAC SigV4 Authorization).
 - OAC POSTs require the browser to send `x-amz-content-sha256` (lowercase
-  SHA-256 hex of the body). The proxy's strict header guard accepts it, CORS
-  allows it on preflight, and the origin request policy forwards it.
+  SHA-256 hex of the body). The proxy's strict header guard accepts it and CORS
+  allows it on preflight. It is not listed in the origin request policy:
+  CloudFront rejects `X-Amz-*` headers there, and OAC forwards the viewer's
+  hash automatically in the signed origin request.
 - Function-level CORS is intentionally disabled. The Fiber origin guard is the
   only CORS authority.
 - The frontend image builds with `node:24-alpine` and serves from nginx with

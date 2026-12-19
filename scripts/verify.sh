@@ -166,8 +166,9 @@ if [ -f deploy/template.yaml ] && [ -f web/static/agent-manifest.json ]; then
     fail_one "deploy/template.yaml OAC must sign every origin request"
   grep -qE '^[[:space:]]+SigningProtocol: sigv4$' deploy/template.yaml ||
     fail_one "deploy/template.yaml OAC must sign with SigV4"
-  grep -qF 'x-amz-content-sha256' deploy/template.yaml ||
-    fail_one "deploy/template.yaml origin request policy must forward x-amz-content-sha256"
+  if grep -qE '^[[:space:]]+- x-amz-content-sha256$' deploy/template.yaml; then
+    fail_one "deploy/template.yaml must not whitelist x-amz-content-sha256: CloudFront rejects X-Amz-* headers in an OriginRequestPolicy (OAC forwards it automatically)"
+  fi
   grep -qF '4135ea2d-6df8-44a3-9df3-4b5a84be39ad' deploy/template.yaml ||
     fail_one "deploy/template.yaml CloudFront behavior must use CachingDisabled for SSE"
   if [ -f deploy/waf.yaml ]; then
