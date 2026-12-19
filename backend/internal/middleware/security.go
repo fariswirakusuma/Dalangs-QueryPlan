@@ -46,7 +46,7 @@ func CORS(allowed []string) fiber.Handler {
 	return cors.New(cors.Config{
 		AllowOrigins:  strings.Join(allowed, ","),
 		AllowMethods:  "GET,POST,OPTIONS",
-		AllowHeaders:  "Content-Type,Authorization,X-Dalangs-Peer,X-Request-Id,MCP-Protocol-Version,Mcp-Session-Id",
+		AllowHeaders:  "Content-Type,Authorization,X-Dalangs-Peer,X-Request-Id,MCP-Protocol-Version,Mcp-Session-Id,X-Amz-Content-Sha256",
 		ExposeHeaders: "X-Resolved-Model,X-Request-Id",
 		MaxAge:        600,
 	})

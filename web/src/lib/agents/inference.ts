@@ -9,6 +9,7 @@
 import type { JsonSchema } from '#lib/types/agent';
 import { stripReasoning } from './outputNormalizer';
 import { parseJsonLoose } from './jsonRepair';
+import { sha256Hex } from './proxyPayload';
 
 export interface ToolCall {
 	id: string;
@@ -320,6 +321,20 @@ async function streamChatOnce(
 					max_tokens: options.maxTokens ?? ROUTER_MAX_TOKENS
 				};
 
+	const body = JSON.stringify(payload);
+	if (config.mode === 'router') {
+		// CloudFront OAC rejects an unsigned POST to the Function URL, so the
+		// default proxy path signs the exact body bytes it sends.
+		try {
+			headers['x-amz-content-sha256'] = await sha256Hex(body);
+		} catch (error) {
+			throw new InferenceError(
+				`cannot hash router request body: ${error instanceof Error ? error.message : String(error)}`,
+				0
+			);
+		}
+	}
+
 	const started = performance.now();
 	const response = await fetch(config.endpoint, {
 		method: 'POST',
@@ -329,7 +344,7 @@ async function streamChatOnce(
 		// the proxy's strict header guard rejects it. Omit ambient credentials.
 		credentials: 'omit',
 		signal: options.signal,
-		body: JSON.stringify(payload)
+		body
 	});
 
 	if (!response.ok) {
