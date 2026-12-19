@@ -134,8 +134,10 @@ jobs:
           pipx inject aws-sam-cli cfn-lint
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
-      - name: Lambda template is valid
-        run: AWS_DEFAULT_REGION=us-east-1 sam validate --lint --template deploy/template.yaml
+      - name: Lambda and WAF templates are valid
+        run: |
+          AWS_DEFAULT_REGION=us-east-1 sam validate --lint --template deploy/template.yaml
+          AWS_DEFAULT_REGION=us-east-1 sam validate --lint --template deploy/waf.yaml
 
   # Registers the production URL as a GitHub Deployment once the gate is green.
   # It records provenance for the exact commit that passed; it does not deploy

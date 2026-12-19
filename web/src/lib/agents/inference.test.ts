@@ -11,6 +11,7 @@ import {
 	validateInferenceEndpoint,
 	type ChatMessage
 } from './inference';
+import { sha256Hex } from './proxyPayload';
 
 afterEach(() => {
 	vi.unstubAllGlobals();
@@ -75,6 +76,18 @@ function sseResponse(chunks: string[]): Response {
 	});
 	return new Response(stream, { status: 200, headers: { 'Content-Type': 'text/event-stream' } });
 }
+
+describe('sha256Hex', () => {
+	it('matches the known SHA-256 test vectors', async () => {
+		expect(await sha256Hex('')).toBe('e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855');
+		expect(await sha256Hex('abc')).toBe('ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad');
+	});
+
+	it('fails closed when WebCrypto SubtleCrypto is unavailable', async () => {
+		vi.stubGlobal('crypto', {});
+		await expect(sha256Hex('abc')).rejects.toThrow(/SubtleCrypto/);
+	});
+});
 
 describe('validateInferenceEndpoint', () => {
 	it('accepts relative paths, https URLs, and localhost http', () => {
@@ -159,6 +172,30 @@ describe('streamChat', () => {
 		expect(JSON.parse(result.toolCalls[0].function.arguments)).toEqual({ params: {} });
 	});
 
+	it('signs the exact router request body for CloudFront OAC', async () => {
+		const spy = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => sseResponse(['data: [DONE]\n\n']));
+		vi.stubGlobal('fetch', spy);
+
+		await streamChat({ mode: 'router', endpoint: '/api/chat', model: 'm' }, messages, []);
+		const init = spy.mock.calls[0][1];
+		const body = String(init?.body);
+		expect(body).toBe('{"model":"m","messages":[{"role":"user","content":"plan this"}],"max_tokens":700}');
+		expect((init?.headers as Record<string, string>)['x-amz-content-sha256']).toBe(
+			'b3b89e876e893c37acb68e904031836edbff6e468f73a748ae28a81c232c2300'
+		);
+	});
+
+	it('fails closed instead of sending an unsigned router POST', async () => {
+		const spy = vi.fn();
+		vi.stubGlobal('fetch', spy);
+		vi.stubGlobal('crypto', {});
+
+		await expect(
+			streamChat({ mode: 'router', endpoint: '/api/chat', model: 'm' }, messages, [])
+		).rejects.toBeInstanceOf(InferenceError);
+		expect(spy).not.toHaveBeenCalled();
+	});
+
 	it('never sends an Authorization header through the default router', async () => {
 		const spy = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => sseResponse(['data: [DONE]\n\n']));
 		vi.stubGlobal('fetch', spy);
@@ -205,8 +242,12 @@ describe('streamChat', () => {
 		vi.stubGlobal('fetch', spy);
 
 		await streamChat({ mode: 'byok', endpoint: 'https://example.test/v1', model: 'm', key: 'k' }, messages, []);
-		const body = JSON.parse(String(spy.mock.calls[0][1]?.body)) as Record<string, unknown>;
+		const init = spy.mock.calls[0][1];
+		const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
 		expect(Object.keys(body).sort()).toEqual(['messages', 'model', 'stream']);
+		// CloudFront OAC signing is only for the default proxy; a third-party
+		// endpoint would reject the extra CORS-preflight header.
+		expect((init?.headers as Record<string, string>)['x-amz-content-sha256']).toBeUndefined();
 	});
 
 	it('sends the BYOK key only to the visitor endpoint', async () => {

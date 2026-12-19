@@ -12,6 +12,7 @@
 
 import type { JsonSchema } from '#lib/types/agent';
 import { frameData, splitSSE } from '#lib/agents/inference';
+import { sha256Hex } from '#lib/agents/proxyPayload';
 import { parseUntrustedJson } from '#lib/agents/json-safety';
 import { validateMcpUrl } from '#lib/agents/peerUrl';
 import { parseIntrospectPayload, parseExplainPayload } from './catalog';
@@ -61,7 +62,8 @@ export type McpErrorCode =
 	| 'protocol'
 	| 'timeout'
 	| 'network'
-	| 'too_large';
+	| 'too_large'
+	| 'hash';
 
 export class McpMetadataError extends Error {
 	constructor(
@@ -80,6 +82,8 @@ export class McpMetadataError extends Error {
 export interface MetadataClientOptions {
 	/** Reads the token for one exact endpoint. A different endpoint gets nothing. */
 	tokenFor?: (endpoint: string) => string | undefined;
+	/** True only for the default proxy's `/api/mcp`: it needs CloudFront OAC POST signing. */
+	requiresPayloadHash?: (endpoint: string) => boolean;
 	timeoutMs?: number;
 	fetchImpl?: typeof fetch;
 }
@@ -277,6 +281,12 @@ export class MetadataMcpClient {
 		const timer = setTimeout(() => controller.abort('mcp timeout'), timeoutMs);
 		const id = withId ? ++this.#seq : undefined;
 		try {
+			const body = JSON.stringify({
+				jsonrpc: '2.0',
+				...(id !== undefined ? { id } : {}),
+				method,
+				...(params !== undefined ? { params } : {})
+			});
 			const headers: Record<string, string> = {
 				'Content-Type': 'application/json',
 				Accept: 'application/json, text/event-stream'
@@ -287,17 +297,25 @@ export class MetadataMcpClient {
 			// ever appears in this header. It is not threaded through params.
 			const token = this.#options.tokenFor?.(url);
 			if (token) headers.Authorization = `Bearer ${token}`;
+			if (this.#options.requiresPayloadHash?.(url)) {
+				try {
+					headers['x-amz-content-sha256'] = await sha256Hex(body);
+				} catch (error) {
+					throw new McpMetadataError(
+						`MCP ${method} cannot hash request body: ${error instanceof Error ? error.message : String(error)}`,
+						'hash',
+						'refused',
+						0,
+						id
+					);
+				}
+			}
 			this.#requests++;
 			const response = await this.#fetch(url, {
 				method: 'POST',
 				headers,
 				credentials: 'omit',
-				body: JSON.stringify({
-					jsonrpc: '2.0',
-					...(id !== undefined ? { id } : {}),
-					method,
-					...(params !== undefined ? { params } : {})
-				}),
+				body,
 				signal: controller.signal
 			});
 			const nextSession = response.headers.get('mcp-session-id') ?? sessionId;
