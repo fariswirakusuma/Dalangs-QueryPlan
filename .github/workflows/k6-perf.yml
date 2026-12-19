@@ -1,0 +1,62 @@
+name: Perf Smoke Test (k6)
+
+on:
+  pull_request:
+    paths:
+      - 'backend/**'
+      - 'scripts/k6/**'
+      - '.github/workflows/k6-perf.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  k6-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version: "1.26"
+          cache-dependency-path: backend/go.sum
+
+      - name: Build the proxy
+        working-directory: backend
+        run: go build -o server ./cmd/server
+
+      - name: Start the proxy
+        working-directory: backend
+        run: |
+          ./server &
+          echo "SERVER_PID=$!" >> "$GITHUB_ENV"
+          for _ in $(seq 1 40); do
+            curl -fsS http://localhost:8080/healthz >/dev/null 2>&1 && break
+            sleep 0.25
+          done
+          curl -fsS http://localhost:8080/healthz >/dev/null 2>&1 ||
+            { echo "k6: proxy did not answer /healthz"; exit 1; }
+
+      - uses: grafana/setup-k6-action@c47136d33d365efbeb9ae7266908b5dcf98cdece # v1
+
+      - uses: grafana/run-k6-action@54385d2a25c222a08b4a3aec6b653b8fb370a1ed # v1
+        with:
+          path: scripts/k6/healthz.js
+
+      - name: Publish summary
+        if: always()
+        run: cat k6-summary.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload raw report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: k6-report
+          path: k6-summary.json
+          retention-days: 7
+
+      - name: Stop the proxy
+        if: always()
+        run: kill "$SERVER_PID" >/dev/null 2>&1 || true
