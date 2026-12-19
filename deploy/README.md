@@ -95,6 +95,12 @@ Follow this order to avoid downtime or breaking inference. Never print or commit
 `NoEcho` and the template default `""` would clear it and make `/api/chat`
 answer 503).
 
+**Prerequisite for new AWS accounts:** AWS blocks the first CloudFront
+distribution with `Your account must be verified before you can add new
+CloudFront resources`. Contact AWS Support (Support Center case, include the
+account ID and that error message) to complete CloudFront verification before
+Phase 1. Other stack resources deploy without it.
+
 ### Phase 0 — WAF in `us-east-1`
 
 ```bash
