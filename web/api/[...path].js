@@ -68,16 +68,18 @@ function rateLimited(ip) {
 }
 
 // Vercel's bracket filename does not always expose query.path; the request URL
-// is authoritative. Only the two fixed routes are ever accepted.
+// is authoritative. Only the three fixed routes are ever accepted.
 function apiPath(req) {
 	try {
-		const match = /^\/api\/(chat|mcp)\/?$/.exec(new URL(req.url || '', 'http://localhost').pathname);
+		const match = /^\/(?:api\/)?(chat|mcp|healthz)\/?$/.exec(
+			new URL(req.url || '', 'http://localhost').pathname
+		);
 		if (match) return match[1];
 	} catch {
 		// fall through to query.path
 	}
 	const raw = Array.isArray(req.query?.path) ? req.query.path.join('/') : req.query?.path;
-	return raw === 'chat' || raw === 'mcp' ? raw : '';
+	return raw === 'chat' || raw === 'mcp' || raw === 'healthz' ? raw : '';
 }
 
 function send(res, status, payload, origin) {
@@ -95,6 +97,40 @@ export default async function handler(req, res) {
 	const path = apiPath(req);
 	if (!path) {
 		send(res, 404, { error: 'not_found' });
+		return;
+	}
+
+	// The SvelteKit boot probe calls /healthz through the Vercel rewrite. Proxy
+	// the Lambda probe without the secret so the UI can tell configured from
+	// missing proxy env; missing Vercel env must still say not configured.
+	if (path === 'healthz') {
+		if (req.method !== 'GET') {
+			send(res, 405, { error: 'method_not_allowed' });
+			return;
+		}
+		const upstream = process.env.PROXY_UPSTREAM;
+		if (!upstream || !process.env.PROXY_SECRET) {
+			send(res, 503, { error: 'proxy_not_configured' });
+			return;
+		}
+		const controller = new AbortController();
+		const timer = setTimeout(() => controller.abort(), 5000);
+		try {
+			const health = await fetch(`${upstream.replace(/\/+$/, '')}/healthz`, {
+				method: 'GET',
+				headers: { accept: 'application/json' },
+				signal: controller.signal
+			});
+			const body = await health.text();
+			res.statusCode = health.status;
+			res.setHeader('content-type', health.headers.get('content-type') || 'application/json; charset=utf-8');
+			res.setHeader('cache-control', 'no-store');
+			res.end(body);
+		} catch {
+			send(res, 502, { error: 'upstream_unreachable' });
+		} finally {
+			clearTimeout(timer);
+		}
 		return;
 	}
 

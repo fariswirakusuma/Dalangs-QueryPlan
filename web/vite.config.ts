@@ -66,7 +66,7 @@ export default defineConfig({
 	// configured per origin (the SvelteKit site itself is static).
 	// strictPort: a silent move to the next free port would break the proxy's
 	// origin allowlist, so fail instead.
-	server: { port: webPort, strictPort: true, proxy: { '/api': proxyURL } },
+	server: { port: webPort, strictPort: true, proxy: { '/api': proxyURL, '/healthz': proxyURL } },
 	// The wasm bridge lives in a module worker so the Go shim can be loaded with
 	// a dynamic import instead of importScripts.
 	worker: { format: 'es' },

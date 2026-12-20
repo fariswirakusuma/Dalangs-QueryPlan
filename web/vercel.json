@@ -6,6 +6,12 @@
       "maxDuration": 300
     }
   },
+  "rewrites": [
+    {
+      "source": "/healthz",
+      "destination": "/api/healthz"
+    }
+  ],
   "headers": [
     {
       "source": "/service-worker.js",
