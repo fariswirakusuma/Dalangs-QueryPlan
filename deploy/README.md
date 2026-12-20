@@ -37,10 +37,9 @@ that boundary and `scripts/verify.sh` keeps both Dockerfiles honest.
 - The frontend image builds with `node:24-alpine` and serves from nginx with
   `application/wasm` and a `200.html` fallback. In the full compose profile the
   browser calls same-origin `/api/chat` and nginx forwards it to the proxy.
-- `VITE_API_BASE` is a build argument for the proxy origin when the frontend is
-  served elsewhere. `VITE_*` values are public client-side config (they ship in
-  the bundle), so store them as Vercel Config, never as Secrets. `UPSTREAM_KEY`
-  never goes in a `VITE_*` variable.
+- The browser calls same-origin `/api/chat`; `web/api/[...path].js` injects
+  `X-Proxy-Secret` from `PROXY_SECRET` server-side. Never put the Function URL
+  or secret in a `VITE_*` variable.
 
 ## Edge limits
 

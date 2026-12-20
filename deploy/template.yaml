@@ -45,6 +45,15 @@ Parameters:
     Description: >
       Server-side inference credential. Leave empty to keep /api/chat closed
       (503) so visitors must bring their own key.
+  ProxySecret:
+    Type: String
+    NoEcho: true
+    Default: ""
+    Description: >
+      Shared secret the server-side edge proxy sends as X-Proxy-Secret. When
+      set, /api/chat and /api/mcp without it are rejected 401 before the body
+      is decoded. Empty disables the check for local development only;
+      production must set it.
   RateLimitRpm:
     Type: Number
     Default: 30
@@ -57,6 +66,18 @@ Parameters:
       Server-side completion cap on the default router. The proxy injects it
       when max_tokens is omitted and clamps a larger value down to it; a
       smaller visitor value is kept unchanged.
+  ReservedConcurrency:
+    Type: Number
+    Default: 0
+    MinValue: 0
+    Description: >
+      Reserved concurrent executions for the proxy function. 0 omits the
+      reservation because this account's default quota is 10 unreserved
+      (request an increase for L-B99A9384 before setting this above 0; the
+      reservation must leave at least 100 unreserved for other functions).
+
+Conditions:
+  HasReservedConcurrency: !Not [!Equals [!Ref ReservedConcurrency, 0]]
 
 Globals:
   Function:
@@ -77,6 +98,10 @@ Resources:
     Properties:
       PackageType: Image
       ImageUri: !Ref ImageUri
+      ReservedConcurrentExecutions: !If
+        - HasReservedConcurrency
+        - !Ref ReservedConcurrency
+        - !Ref "AWS::NoValue"
       Environment:
         Variables:
           ALLOWED_ORIGINS: !Join [",", !Ref AllowedOrigins]
@@ -85,6 +110,7 @@ Resources:
           ALLOWED_MODELS: !Ref AllowedModels
           OPENROUTER_FREE_ONLY: !Ref FreeOnly
           UPSTREAM_KEY: !Ref UpstreamKey
+          PROXY_SECRET: !Ref ProxySecret
           RATE_LIMIT_RPM: !Sub "${RateLimitRpm}"
           MAX_BODY_BYTES: "1048576"
           MAX_TOKENS_CAP: !Sub "${MaxTokensCap}"
@@ -92,6 +118,8 @@ Resources:
       # and fails closed. Two CORS layers would duplicate headers and could
       # answer a preflight the proxy would have refused.
       FunctionUrlConfig:
+        # Public URL gated by X-Proxy-Secret (ProxySecret): only the Vercel
+        # server-side proxy holding the secret can reach /api/chat or /api/mcp.
         AuthType: NONE
         # RESPONSE_STREAM is what keeps /api/chat an SSE passthrough: the Go
         # runtime hands Lambda each frame as cmd/lambda reads it. In BUFFERED

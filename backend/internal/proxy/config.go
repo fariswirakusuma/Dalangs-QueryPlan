@@ -42,6 +42,11 @@ type Config struct {
 	// FreeOnly refuses any model that could bill the server key. It is scoped
 	// to OpenRouter: a self-hosted or mock provider keeps its own model rules.
 	FreeOnly bool
+	// ProxySecret is the shared secret a server-side edge proxy sends as
+	// X-Proxy-Secret. The Lambda host rejects a /api/chat or /api/mcp request
+	// without it before reading the body. Empty disables the check for local
+	// development; production sets it (deploy/template.yaml ProxySecret).
+	ProxySecret string
 	// Client is the outbound HTTP client. Nil means the streaming default from
 	// upstream.go, which has no overall timeout on purpose.
 	Client *http.Client
@@ -76,6 +81,7 @@ func FromEnv() (Config, error) {
 		Port:          envInt("PORT", defaultPort),
 		MaxTokensCap:  envInt("MAX_TOKENS_CAP", defaultMaxTokensCap),
 		FreeOnly:      freeOnly,
+		ProxySecret:   env("PROXY_SECRET", ""),
 	}
 
 	// Fail closed, never silently paid: a paid model on a free-only OpenRouter
@@ -182,6 +188,9 @@ func (c Config) validate() error {
 	}
 	if c.MaxTokensCap <= 0 {
 		return fmt.Errorf("MAX_TOKENS_CAP must be positive")
+	}
+	if c.ProxySecret != "" && len(c.ProxySecret) < 16 {
+		return fmt.Errorf("PROXY_SECRET must be at least 16 characters")
 	}
 	return nil
 }
