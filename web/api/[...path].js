@@ -45,6 +45,19 @@ function rateLimited(ip) {
 	return bucket.count > RPM;
 }
 
+// Vercel's bracket filename does not always expose query.path; the request URL
+// is authoritative. Only the two fixed routes are ever accepted.
+function apiPath(req) {
+	try {
+		const match = /^\/api\/(chat|mcp)\/?$/.exec(new URL(req.url || '', 'http://localhost').pathname);
+		if (match) return match[1];
+	} catch {
+		// fall through to query.path
+	}
+	const raw = Array.isArray(req.query?.path) ? req.query.path.join('/') : req.query?.path;
+	return raw === 'chat' || raw === 'mcp' ? raw : '';
+}
+
 function send(res, status, payload, origin) {
 	res.statusCode = status;
 	res.setHeader('content-type', 'application/json; charset=utf-8');
@@ -57,8 +70,8 @@ function send(res, status, payload, origin) {
 }
 
 export default async function handler(req, res) {
-	const path = Array.isArray(req.query?.path) ? req.query.path.join('/') : req.query?.path;
-	if (path !== 'chat' && path !== 'mcp') {
+	const path = apiPath(req);
+	if (!path) {
 		send(res, 404, { error: 'not_found' });
 		return;
 	}
