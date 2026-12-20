@@ -88,6 +88,29 @@ describe('Vercel server-side inference proxy', () => {
 		expect(fetchMock).not.toHaveBeenCalled();
 	});
 
+	it('proxies /healthz without Origin so the app knows the router is configured', async () => {
+		process.env.PROXY_UPSTREAM = 'https://lambda.example';
+		process.env.PROXY_SECRET = '0123456789abcdef0123456789abcdef';
+		const fetchMock = vi.fn(
+			async () =>
+				new Response(JSON.stringify({ status: 'ok', upstream: 'configured' }), {
+					status: 200,
+					headers: { 'content-type': 'application/json' }
+				})
+		);
+		vi.stubGlobal('fetch', fetchMock);
+		const res = mockRes();
+		await handler(request('healthz', {}, '', 'GET'), res);
+		expect(res.statusCode).toBe(200);
+		expect(res.headers['content-type']).toContain('application/json');
+		expect(res.headers['cache-control']).toBe('no-store');
+		expect(res.chunks.join('')).toContain('configured');
+		expect(fetchMock).toHaveBeenCalledWith(
+			'https://lambda.example/healthz',
+			expect.objectContaining({ method: 'GET' })
+		);
+	});
+
 	it('answers CORS preflight for an allowed origin and refuses others', async () => {
 		const fetchMock = stubUpstream();
 		const res = mockRes();
