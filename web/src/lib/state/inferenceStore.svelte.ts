@@ -219,25 +219,43 @@ function browserStorage(): Storage | null {
 	}
 }
 
+/**
+ * Older builds persisted the direct Lambda Function URL as the router default.
+ * That URL is now rotated and unauthenticated direct requests are forbidden;
+ * migrate it to the same-origin `/api/chat` proxy on restore.
+ */
+function isLegacyLambdaFunctionUrl(endpoint: string): boolean {
+	try {
+		return /\.lambda-url\.[^.]+\.on\.aws$/i.test(new URL(endpoint, 'https://local.invalid').hostname);
+	} catch {
+		return false;
+	}
+}
+
 function restoreSettings(raw: Partial<InferenceSettings>): InferenceSettings {
 	const agents: InferenceSettings['agents'] = {};
 	const stored = raw.agents && typeof raw.agents === 'object' ? raw.agents : {};
 	for (const [name, slot] of Object.entries(stored)) {
 		if (!slot || typeof slot !== 'object') continue;
+		const endpoint = typeof slot.endpoint === 'string' ? slot.endpoint : '';
 		agents[name] = {
 			mode: slot.mode === 'router' || slot.mode === 'byok' ? slot.mode : 'inherit',
-			endpoint: typeof slot.endpoint === 'string' ? slot.endpoint : '',
+			// A per-agent endpoint on the retired Function URL inherits the default.
+			endpoint: isLegacyLambdaFunctionUrl(endpoint) ? '' : endpoint,
 			model: typeof slot.model === 'string' ? slot.model : '',
 			// Older builds stored keys; a stale entry must not resurrect a secret.
 			key: ''
 		};
 	}
+	const routerEndpoint =
+		typeof raw.routerEndpoint === 'string' && raw.routerEndpoint.trim() !== ''
+			? raw.routerEndpoint
+			: DEFAULT_SETTINGS.routerEndpoint;
 	return {
 		mode: raw.mode === 'byok' ? 'byok' : 'router',
-		routerEndpoint:
-			typeof raw.routerEndpoint === 'string' && raw.routerEndpoint.trim() !== ''
-				? raw.routerEndpoint
-				: DEFAULT_SETTINGS.routerEndpoint,
+		routerEndpoint: isLegacyLambdaFunctionUrl(routerEndpoint)
+			? DEFAULT_SETTINGS.routerEndpoint
+			: routerEndpoint,
 		routerModel: typeof raw.routerModel === 'string' ? raw.routerModel : '',
 		byokEndpoint:
 			typeof raw.byokEndpoint === 'string' && raw.byokEndpoint.trim() !== ''
