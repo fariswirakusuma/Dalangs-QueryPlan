@@ -76,9 +76,6 @@ var allowedRequestHeaders = map[string]bool{
 	"user-agent":                     true,
 	"x-dalangs-peer":                 true,
 	"x-request-id":                   true,
-	// CloudFront OAC requires the viewer to send the lowercase SHA-256 hex of
-	// the body on POST; the Lambda shim replays it and this guard must accept it.
-	"x-amz-content-sha256": true,
 	// MCP streamable-HTTP headers. The browser client sends the protocol
 	// version on every call after initialize, and the session id when the
 	// server returns one; rejecting them breaks discovery at the second hop.
