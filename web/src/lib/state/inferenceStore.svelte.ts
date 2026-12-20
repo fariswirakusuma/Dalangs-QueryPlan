@@ -17,10 +17,10 @@ import {
 
 export type InferenceTarget = InferenceMode | 'none';
 
-// Where the inference router lives. Empty means same-origin (the Vite dev proxy),
-// which is the default. A static deployment sets VITE_API_BASE to the proxy
-// origin. VITE_* is public by design: it is a Config value, never a secret.
-const apiBase = import.meta.env.VITE_API_BASE ?? '';
+// The inference router is always same-origin: Vite/nginx forward /api/chat to
+// the Go proxy locally, and the Vercel Function injects the Lambda secret in
+// production. The browser never learns the Lambda Function URL.
+const apiBase = '';
 
 const STORAGE_KEY = 'dalangs.queryplan.inference.v1';
 

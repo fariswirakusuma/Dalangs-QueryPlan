@@ -153,6 +153,17 @@ if [ -f deploy/template.yaml ] && [ -f web/static/agent-manifest.json ]; then
     fail_one "deploy/template.yaml must cap the function at MemorySize: 256"
   grep -qE '^[[:space:]]+InvokeMode: RESPONSE_STREAM$' deploy/template.yaml ||
     fail_one "deploy/template.yaml Function URL must use InvokeMode: RESPONSE_STREAM or /api/chat stops streaming"
+  grep -qE '^[[:space:]]+PROXY_SECRET: !Ref ProxySecret$' deploy/template.yaml ||
+    fail_one "deploy/template.yaml must pass ProxySecret to the function as PROXY_SECRET"
+  if [ -f web/.env.production ] && grep -q 'lambda-url' web/.env.production; then
+    fail_one "web/.env.production must not publish a direct Lambda Function URL"
+  fi
+  if [ -f 'web/api/[...path].js' ]; then
+    grep -qF 'x-proxy-secret' 'web/api/[...path].js' ||
+      fail_one "web/api/[...path].js must inject x-proxy-secret server-side"
+  else
+    fail_one "web/api/[...path].js same-origin proxy function is missing"
+  fi
 else
   skip "no deploy/template.yaml or agent-manifest.json"
 fi

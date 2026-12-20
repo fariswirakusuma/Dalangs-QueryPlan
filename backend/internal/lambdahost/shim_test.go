@@ -282,6 +282,72 @@ func TestChatStreamsFramesBeforeUpstreamFinishes(t *testing.T) {
 // A warm container serves every visitor, so the rate limiter must key on the
 // Function URL source IP, not on the loopback peer. A spoofed x-forwarded-for
 // header must lose to the event's sourceIp.
+// The public Function URL must reject a request without the server-side proxy's
+// shared secret before decoding or parsing the body. Malformed JSON proves the
+// rejection happens ahead of body handling.
+func TestProxySecretRejectsBeforeBodyParsing(t *testing.T) {
+	cfg := shimConfig("http://127.0.0.1:1/v1/chat/completions")
+	cfg.ProxySecret = "0123456789abcdef0123456789abcdef"
+	s := testShim(t, cfg)
+
+	for name, headers := range map[string]map[string]string{
+		"missing": {"origin": testOrigin, "content-type": "application/json"},
+		"wrong":   {"origin": testOrigin, "content-type": "application/json", "x-proxy-secret": "wrong-secret-value-000000000000"},
+		"empty":   {"origin": testOrigin, "content-type": "application/json", "x-proxy-secret": ""},
+		"on mcp":  {"origin": testOrigin, "content-type": "application/json"},
+	} {
+		path := "/api/chat"
+		if name == "on mcp" {
+			path = "/api/mcp"
+		}
+		resp, err := s.Handle(context.Background(), urlEvent(http.MethodPost, path, headers, `{not json`))
+		if err != nil {
+			t.Fatalf("%s: handle: %v", name, err)
+		}
+		status, _, body := readResponse(t, resp)
+		if status != http.StatusUnauthorized || !strings.Contains(body, `"error":"unauthorized"`) {
+			t.Fatalf("%s: status %d body %q, want 401 unauthorized", name, status, body)
+		}
+	}
+}
+
+func TestProxySecretAcceptsOnlyTheExactSecret(t *testing.T) {
+	cfg := shimConfig("http://127.0.0.1:1/v1/chat/completions")
+	cfg.ProxySecret = "0123456789abcdef0123456789abcdef"
+	s := testShim(t, cfg)
+
+	// A valid secret passes the gate and reaches body validation; a non-secret
+	// header would be rejected earlier as unexpected, so invalid_body proves the
+	// platform header was stripped by InboundHeaders.
+	for _, key := range []string{"x-proxy-secret", "X-Proxy-Secret"} {
+		resp, err := s.Handle(context.Background(), urlEvent(http.MethodPost, "/api/chat", map[string]string{
+			"origin":       testOrigin,
+			"content-type": "application/json",
+			key:            cfg.ProxySecret,
+		}, `{not json`))
+		if err != nil {
+			t.Fatalf("handle: %v", err)
+		}
+		if status, _, body := readResponse(t, resp); status != http.StatusBadRequest || !strings.Contains(body, `"error":"invalid_body"`) {
+			t.Fatalf("%s: status %d body %q, want 400 invalid_body", key, status, body)
+		}
+	}
+}
+
+func TestProxySecretLeavesHealthzProbeOpen(t *testing.T) {
+	cfg := shimConfig("http://127.0.0.1:1/v1/chat/completions")
+	cfg.ProxySecret = "0123456789abcdef0123456789abcdef"
+	s := testShim(t, cfg)
+
+	resp, err := s.Handle(context.Background(), urlEvent(http.MethodGet, "/healthz", nil, ""))
+	if err != nil {
+		t.Fatalf("handle: %v", err)
+	}
+	if status, _, body := readResponse(t, resp); status != http.StatusOK {
+		t.Fatalf("status %d body %q, want 200", status, body)
+	}
+}
+
 func TestRateLimitKeysOnForwardedSourceIP(t *testing.T) {
 	cfg := shimConfig("http://127.0.0.1:1/v1/chat/completions")
 	cfg.RateLimitRPM = 1
