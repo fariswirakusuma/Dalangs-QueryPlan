@@ -303,8 +303,9 @@ export class AgentRuntime {
 
 	/** Cancels the active run. Every awaited fetch and worker call observes it. */
 	cancel(): void {
+		// Keep #controller set until run() unwinds: clearing it here would let a
+		// new run start while the old one is still finishing its finally block.
 		this.#controller?.abort('cancelled by the visitor');
-		this.#controller = null;
 	}
 
 	async run(input: RunInput): Promise<RunResult> {
@@ -417,7 +418,7 @@ export class AgentRuntime {
 			this.#metrics.record('total_agent_invocations', ctx.invocations);
 			this.#metrics.record('tool_call_count', ctx.toolCalls);
 			this.#metrics.record('delegation_depth', ctx.maxDepth);
-			this.#controller = null;
+			if (this.#controller === controller) this.#controller = null;
 		}
 	}
 

@@ -46,10 +46,12 @@ that boundary and `scripts/verify.sh` keeps both Dockerfiles honest.
 The in-container rate limiter is per warm Lambda container and resets on cold
 start. `cmd/lambda` overwrites `X-Forwarded-For` with the Function URL
 `sourceIp`, and the proxy trusts that header only over loopback, so a browser
-cannot spoof its key. That is a best-effort backstop, not a global quota: put a
-CloudFront/WAF rate-based rule and a Lambda concurrency cap in front when the
-deployment needs a hard per-IP or global limit.
+cannot spoof its key. The Vercel Function's Origin check is only a browser
+filter (Origin is spoofable) and its limiter is per-instance; add a Vercel WAF
+rule/bot check when available. Until then, rely on the OpenRouter hard cap.
 
+- **Lambda secret:** `PROXY_SECRET` is required on Lambda; the host fails to
+  boot without it. It is injected only by the server-side Vercel Function.
 - **Spend cap:** reserved concurrency bounds Lambda execution, not upstream token
   spend. Set a monthly or daily credit limit on the upstream provider key, and
   keep the default free-tier model allow-list small while the demo URL is public.
@@ -74,9 +76,11 @@ sam deploy --guided --region ap-southeast-3   # AllowedOrigins=..., UpstreamKey=
 #     -f deploy/Dockerfile.lambda -t <ecr>/dalangs-proxy:<sha> --push .
 #   aws lambda update-function-code --function-name <fn> --image-uri <ecr>:<sha>
 
-# 2. Frontend: Vercel Root Directory = web/, build variable
-#    VITE_API_BASE=https://<function-url>   (public Config, never a Secret)
-#    (the same origin must be in AllowedOrigins)
+# 2. Frontend: Vercel Root Directory = web/. Set server-side env vars:
+#    PROXY_UPSTREAM=https://<rotated-function-url>
+#    PROXY_SECRET=<same value as ProxySecret>   (Sensitive)
+#    ALLOWED_ORIGINS=<comma-separated exact frontend origins>
+#    Optional RATE_LIMIT_RPM=30. Never put the URL or secret in VITE_*.
 
 # 3. Static contracts are readable cross-origin: web/vercel.json sends
 #    Access-Control-Allow-Origin: * for /agent-manifest.json, /dalangs_network.json,
@@ -93,11 +97,11 @@ sam deploy --guided --region ap-southeast-3   # AllowedOrigins=..., UpstreamKey=
 Prove the deployed pair, not only the local one:
 
 ```bash
-curl -sI -H 'Origin: <frontend origin>' https://<function-url>/healthz
-curl -s -o /dev/null -w '%{http_code}\n' -X OPTIONS \
-  -H 'Origin: <frontend origin>' -H 'Access-Control-Request-Method: POST' \
-  https://<function-url>/api/chat                       # expect 204
-curl -s -o /dev/null -w '%{http_code}\n' -X OPTIONS \
-  -H 'Origin: https://example.invalid' https://<function-url>/api/chat   # expect 403
+curl -s -o /dev/null -w '%{http_code}\n' -X POST \
+  -H 'Origin: <frontend origin>' -H 'Content-Type: application/json' \
+  -d '{}' https://<rotated-function-url>/api/chat        # expect 401 without secret
+curl -s -o /dev/null -w '%{http_code}\n' -X POST \
+  -H 'Origin: <frontend origin>' -H 'Content-Type: application/json' \
+  -d '{}' https://<frontend origin>/api/chat             # expect 400/503, not proxy_not_configured
 curl -sI https://<frontend origin>/agent-manifest.json | grep -i access-control-allow-origin
 ```

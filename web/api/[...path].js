@@ -11,7 +11,19 @@ const DEFAULT_ORIGINS = [
 ];
 const MAX_BODY_BYTES = 1024 * 1024;
 const WINDOW_MS = 60_000;
-const RPM = Number(process.env.RATE_LIMIT_RPM || 30);
+const MAX_BUCKETS = 10_000;
+
+/** Parse the build/runtime limit once; a bad value must not silently disable it. */
+export function parseRateLimitRpm(raw) {
+	if (raw === undefined || raw === null || String(raw).trim() === '') return 30;
+	const value = Number(raw);
+	if (!Number.isFinite(value) || !Number.isInteger(value) || value < 1) {
+		throw new Error(`RATE_LIMIT_RPM must be a positive integer, got ${JSON.stringify(String(raw))}`);
+	}
+	return value;
+}
+
+const RPM = parseRateLimitRpm(process.env.RATE_LIMIT_RPM);
 
 // shortcut: per-instance memory only; Vercel WAF rate limiting is the durable
 // per-region limit, and Lambda reserved concurrency bounds total spend.
@@ -32,10 +44,20 @@ function clientIp(req) {
 	return req.socket?.remoteAddress || 'unknown';
 }
 
+function pruneExpired(now) {
+	for (const [ip, bucket] of buckets) {
+		if (now - bucket.start >= WINDOW_MS) buckets.delete(ip);
+	}
+}
+
 function rateLimited(ip) {
-	if (!Number.isFinite(RPM) || RPM <= 0) return false;
 	const now = Date.now();
-	if (buckets.size > 10_000) buckets.clear();
+	if (buckets.size >= MAX_BUCKETS) {
+		pruneExpired(now);
+		// Fail closed when the table is full of live buckets instead of clearing
+		// every visitor's quota (which would reset an attacker's own bucket).
+		if (buckets.size >= MAX_BUCKETS) return true;
+	}
 	const bucket = buckets.get(ip);
 	if (!bucket || now - bucket.start >= WINDOW_MS) {
 		buckets.set(ip, { start: now, count: 1 });
