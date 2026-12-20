@@ -122,10 +122,8 @@ if [ "${VERIFY_CONTAINERS:-0}" = "1" ] && command -v docker >/dev/null; then
   if command -v sam >/dev/null; then
     AWS_DEFAULT_REGION=us-east-1 sam validate --lint --template deploy/template.yaml >/dev/null ||
       fail_one "sam validate deploy/template.yaml"
-    AWS_DEFAULT_REGION=us-east-1 sam validate --lint --template deploy/waf.yaml >/dev/null ||
-      fail_one "sam validate deploy/waf.yaml"
   else
-    skip "sam CLI not installed; deploy templates unchecked"
+    skip "sam CLI not installed; deploy/template.yaml unchecked"
   fi
 else
   skip "set VERIFY_CONTAINERS=1 (needs a docker daemon)"
@@ -155,31 +153,16 @@ if [ -f deploy/template.yaml ] && [ -f web/static/agent-manifest.json ]; then
     fail_one "deploy/template.yaml must cap the function at MemorySize: 256"
   grep -qE '^[[:space:]]+InvokeMode: RESPONSE_STREAM$' deploy/template.yaml ||
     fail_one "deploy/template.yaml Function URL must use InvokeMode: RESPONSE_STREAM or /api/chat stops streaming"
-  grep -qE '^[[:space:]]+AuthType: AWS_IAM$' deploy/template.yaml ||
-    fail_one "deploy/template.yaml Function URL must use AuthType: AWS_IAM behind CloudFront OAC"
-  if grep -qE '^[[:space:]]+AuthType: NONE$' deploy/template.yaml; then
-    fail_one "deploy/template.yaml must not leave the Function URL public (AuthType: NONE)"
+  grep -qE '^[[:space:]]+PROXY_SECRET: !Ref ProxySecret$' deploy/template.yaml ||
+    fail_one "deploy/template.yaml must pass ProxySecret to the function as PROXY_SECRET"
+  if [ -f web/.env.production ] && grep -q 'lambda-url' web/.env.production; then
+    fail_one "web/.env.production must not publish a direct Lambda Function URL"
   fi
-  grep -qE '^[[:space:]]+OriginAccessControlOriginType: lambda$' deploy/template.yaml ||
-    fail_one "deploy/template.yaml must declare a Lambda origin access control"
-  grep -qE '^[[:space:]]+SigningBehavior: always$' deploy/template.yaml ||
-    fail_one "deploy/template.yaml OAC must sign every origin request"
-  grep -qE '^[[:space:]]+SigningProtocol: sigv4$' deploy/template.yaml ||
-    fail_one "deploy/template.yaml OAC must sign with SigV4"
-  if grep -qE '^[[:space:]]+- x-amz-content-sha256$' deploy/template.yaml; then
-    fail_one "deploy/template.yaml must not whitelist x-amz-content-sha256: CloudFront rejects X-Amz-* headers in an OriginRequestPolicy (OAC forwards it automatically)"
-  fi
-  grep -qF '4135ea2d-6df8-44a3-9df3-4b5a84be39ad' deploy/template.yaml ||
-    fail_one "deploy/template.yaml CloudFront behavior must use CachingDisabled for SSE"
-  if [ -f deploy/waf.yaml ]; then
-    grep -qE '^[[:space:]]+Scope: CLOUDFRONT$' deploy/waf.yaml ||
-      fail_one "deploy/waf.yaml WebACL must use Scope: CLOUDFRONT (deployed in us-east-1)"
-    grep -qF 'RateBasedStatement' deploy/waf.yaml ||
-      fail_one "deploy/waf.yaml must include a rate-based rule"
-    grep -qF 'AWSManagedRulesCommonRuleSet' deploy/waf.yaml ||
-      fail_one "deploy/waf.yaml must include the AWS managed common rule set"
+  if [ -f 'web/api/[...path].js' ]; then
+    grep -qF 'x-proxy-secret' 'web/api/[...path].js' ||
+      fail_one "web/api/[...path].js must inject x-proxy-secret server-side"
   else
-    fail_one "deploy/waf.yaml is missing"
+    fail_one "web/api/[...path].js same-origin proxy function is missing"
   fi
 else
   skip "no deploy/template.yaml or agent-manifest.json"

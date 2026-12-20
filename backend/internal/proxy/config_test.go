@@ -14,6 +14,7 @@ func TestFromEnvDefaultsAreUsable(t *testing.T) {
 	t.Setenv("RATE_LIMIT_RPM", "")
 	t.Setenv("PORT", "")
 	t.Setenv("MAX_TOKENS_CAP", "")
+	t.Setenv("PROXY_SECRET", "")
 
 	cfg, err := FromEnv()
 	if err != nil {
@@ -56,6 +57,7 @@ func TestFromEnvFailsFast(t *testing.T) {
 		"port out of range":             {"PORT": "70000"},
 		"zero token cap":                {"MAX_TOKENS_CAP": "0"},
 		"negative token cap":            {"MAX_TOKENS_CAP": "-5"},
+		"short proxy secret":            {"PROXY_SECRET": "too-short"},
 	}
 	for name, env := range cases {
 		t.Run(name, func(t *testing.T) {

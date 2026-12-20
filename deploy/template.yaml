@@ -4,10 +4,7 @@ Description: >
   Dalangs QueryPlan stateless inference proxy. This function holds no database,
   no session, and no SQL cost engine: the deterministic WebAssembly engine ships
   to the browser from the SvelteKit static root, and deploy/Dockerfile.lambda
-  copies only backend/cmd/lambda plus backend/internal/proxy. The Lambda
-  Function URL requires AWS_IAM and is reachable only through CloudFront
-  Origin Access Control; WAFv2 (deploy/waf.yaml, us-east-1) can be attached via
-  WebAclArn.
+  copies only backend/cmd/lambda plus backend/internal/proxy.
 
 Parameters:
   ImageUri:
@@ -48,6 +45,15 @@ Parameters:
     Description: >
       Server-side inference credential. Leave empty to keep /api/chat closed
       (503) so visitors must bring their own key.
+  ProxySecret:
+    Type: String
+    NoEcho: true
+    Default: ""
+    Description: >
+      Shared secret the server-side edge proxy sends as X-Proxy-Secret. When
+      set, /api/chat and /api/mcp without it are rejected 401 before the body
+      is decoded. Empty disables the check for local development only;
+      production must set it.
   RateLimitRpm:
     Type: Number
     Default: 30
@@ -60,12 +66,6 @@ Parameters:
       Server-side completion cap on the default router. The proxy injects it
       when max_tokens is omitted and clamps a larger value down to it; a
       smaller visitor value is kept unchanged.
-  WebAclArn:
-    Type: String
-    Default: ""
-    Description: >
-      ARN of the us-east-1 CLOUDFRONT-scope WebACL from deploy/waf.yaml.
-      Empty leaves the distribution without a web ACL.
   ReservedConcurrency:
     Type: Number
     Default: 0
@@ -73,19 +73,11 @@ Parameters:
     Description: >
       Reserved concurrent executions for the proxy function. 0 omits the
       reservation because this account's default quota is 10 unreserved
-      (request an increase for L-B99A9384 before setting this above 0).
-  AlertEmail:
-    Type: String
-    Default: ""
-    Description: >
-      Optional email for SNS alarms on Lambda throttles and errors. Empty
-      creates no alarm resources. The monthly budget lives in deploy/waf.yaml
-      (us-east-1) because AWS Budgets is only available in a few regions.
+      (request an increase for L-B99A9384 before setting this above 0; the
+      reservation must leave at least 100 unreserved for other functions).
 
 Conditions:
-  HasWebAcl: !Not [!Equals [!Ref WebAclArn, ""]]
   HasReservedConcurrency: !Not [!Equals [!Ref ReservedConcurrency, 0]]
-  HasAlertEmail: !Not [!Equals [!Ref AlertEmail, ""]]
 
 Globals:
   Function:
@@ -94,9 +86,9 @@ Globals:
     # Must stay above MAX_TURN_MS (120 s) in the browser, or Lambda truncates
     # a stream the client was still reading.
     Timeout: 120
-    # Reserved concurrency is opt-in (ReservedConcurrency > 0). The account's
-    # default quota is 10 unreserved, so a reservation fails at deploy until a
-    # quota increase for L-B99A9384 is approved.
+    # Reserved concurrency is omitted: this account's total concurrency is at
+    # the 10-unreserved minimum, so a reservation fails at deploy. Add
+    # ReservedConcurrentExecutions: 3 after a quota increase.
     Architectures:
       - x86_64
 
@@ -118,6 +110,7 @@ Resources:
           ALLOWED_MODELS: !Ref AllowedModels
           OPENROUTER_FREE_ONLY: !Ref FreeOnly
           UPSTREAM_KEY: !Ref UpstreamKey
+          PROXY_SECRET: !Ref ProxySecret
           RATE_LIMIT_RPM: !Sub "${RateLimitRpm}"
           MAX_BODY_BYTES: "1048576"
           MAX_TOKENS_CAP: !Sub "${MaxTokensCap}"
@@ -125,10 +118,9 @@ Resources:
       # and fails closed. Two CORS layers would duplicate headers and could
       # answer a preflight the proxy would have refused.
       FunctionUrlConfig:
-        # AWS_IAM + OAC: the raw Function URL returns 403 to browsers; only
-        # CloudFront may sign and invoke it. Without OAC a public Function URL
-        # would let anyone bypass the edge rate limit and WAF.
-        AuthType: AWS_IAM
+        # Public URL gated by X-Proxy-Secret (ProxySecret): only the Vercel
+        # server-side proxy holding the secret can reach /api/chat or /api/mcp.
+        AuthType: NONE
         # RESPONSE_STREAM is what keeps /api/chat an SSE passthrough: the Go
         # runtime hands Lambda each frame as cmd/lambda reads it. In BUFFERED
         # mode the browser would get one blob after the model finished.
@@ -137,163 +129,7 @@ Resources:
       Dockerfile: deploy/Dockerfile.lambda
       DockerContext: ../
 
-  # CloudFront signs origin requests with SigV4 on behalf of the distribution.
-  # Names are lowercase alphanumeric because CloudFront rejects punctuation in
-  # policy names.
-  ProxyOriginAccessControl:
-    Type: AWS::CloudFront::OriginAccessControl
-    Properties:
-      OriginAccessControlConfig:
-        Name: !Sub "dalangsoac${AWS::AccountId}"
-        Description: SigV4 OAC for the proxy Lambda Function URL.
-        OriginAccessControlOriginType: lambda
-        SigningBehavior: always
-        SigningProtocol: sigv4
-
-  # Explicit allowlist: only the headers the Fiber proxy and CORS/MCP contract
-  # need cross the edge. Host is set by CloudFront to the origin domain and the
-  # OAC SigV4 signature owns Authorization, so neither viewer Host,
-  # Authorization, nor Cookie is forwarded; the proxy keeps no session and
-  # never adopts a visitor Authorization header. x-amz-content-sha256 is
-  # required from the viewer on POST, but X-Amz-* headers are rejected in an
-  # origin request policy; CloudFront OAC forwards it automatically in the
-  # signed origin request.
-  ProxyOriginRequestPolicy:
-    Type: AWS::CloudFront::OriginRequestPolicy
-    Properties:
-      OriginRequestPolicyConfig:
-        Name: !Sub "dalangspolicy${AWS::AccountId}"
-        Comment: Forward browser CORS, MCP, request-id and OAC body-hash headers only.
-        HeadersConfig:
-          HeaderBehavior: whitelist
-          Headers:
-            - origin
-            - access-control-request-method
-            - access-control-request-headers
-            - content-type
-            - accept
-            - mcp-protocol-version
-            - mcp-session-id
-            - x-request-id
-            - x-dalangs-peer
-        CookiesConfig:
-          CookieBehavior: none
-        QueryStringsConfig:
-          QueryStringBehavior: none
-
-  ProxyDistribution:
-    Type: AWS::CloudFront::Distribution
-    Properties:
-      DistributionConfig:
-        Enabled: true
-        Comment: Dalangs QueryPlan stateless proxy (Lambda Function URL via OAC).
-        Origins:
-          - Id: lambdaFunctionUrl
-            # FunctionUrl is https://<host>/; Split index 2 is the host.
-            DomainName: !Select [2, !Split ['/', !GetAtt ProxyFunctionUrl.FunctionUrl]]
-            OriginAccessControlId: !GetAtt ProxyOriginAccessControl.Id
-            CustomOriginConfig:
-              OriginProtocolPolicy: https-only
-              OriginSSLProtocols:
-                - TLSv1.2
-              # CloudFront's maximum origin read timeout; SSE heartbeats keep
-              # an active stream from idling out.
-              OriginReadTimeout: 60
-        DefaultCacheBehavior:
-          TargetOriginId: lambdaFunctionUrl
-          ViewerProtocolPolicy: https-only
-          AllowedMethods:
-            - GET
-            - HEAD
-            - OPTIONS
-            - POST
-          CachedMethods:
-            - GET
-            - HEAD
-            - OPTIONS
-          # CachingDisabled managed policy: /api/chat is per-request SSE and
-          # /api/mcp is a POST; caching either would leak or corrupt responses.
-          CachePolicyId: 4135ea2d-6df8-44a3-9df3-4b5a84be39ad
-          OriginRequestPolicyId: !Ref ProxyOriginRequestPolicy
-          # SSE must stream through unbuffered; gzip would delay frames.
-          Compress: false
-        WebACLId: !If [HasWebAcl, !Ref WebAclArn, !Ref "AWS::NoValue"]
-
-  # AWS OAC requires both permissions as of Oct 2025: InvokeFunctionUrl with
-  # AWS_IAM auth and InvokeFunction, both scoped to this distribution's ARN.
-  ProxyFunctionUrlCloudFrontPermission:
-    Type: AWS::Lambda::Permission
-    Properties:
-      FunctionName: !Ref ProxyFunction
-      Action: lambda:InvokeFunctionUrl
-      Principal: cloudfront.amazonaws.com
-      SourceArn: !Sub arn:aws:cloudfront::${AWS::AccountId}:distribution/${ProxyDistribution}
-      FunctionUrlAuthType: AWS_IAM
-
-  ProxyFunctionCloudFrontPermission:
-    Type: AWS::Lambda::Permission
-    Properties:
-      FunctionName: !Ref ProxyFunction
-      Action: lambda:InvokeFunction
-      Principal: cloudfront.amazonaws.com
-      SourceArn: !Sub arn:aws:cloudfront::${AWS::AccountId}:distribution/${ProxyDistribution}
-
-  AlertTopic:
-    Type: AWS::SNS::Topic
-    Condition: HasAlertEmail
-    Properties:
-      TopicName: !Sub "${AWS::StackName}-alerts"
-      Subscription:
-        - Protocol: email
-          Endpoint: !Ref AlertEmail
-
-  ProxyThrottlesAlarm:
-    Type: AWS::CloudWatch::Alarm
-    Condition: HasAlertEmail
-    Properties:
-      AlarmName: !Sub "${AWS::StackName}-lambda-throttles"
-      AlarmDescription: Proxy Lambda is throttling; concurrency or upstream latency is saturated.
-      Namespace: AWS/Lambda
-      MetricName: Throttles
-      Dimensions:
-        - Name: FunctionName
-          Value: !Ref ProxyFunction
-      Statistic: Sum
-      Period: 300
-      EvaluationPeriods: 1
-      Threshold: 5
-      ComparisonOperator: GreaterThanOrEqualToThreshold
-      TreatMissingData: notBreaching
-      AlarmActions:
-        - !Ref AlertTopic
-
-  ProxyErrorsAlarm:
-    Type: AWS::CloudWatch::Alarm
-    Condition: HasAlertEmail
-    Properties:
-      AlarmName: !Sub "${AWS::StackName}-lambda-errors"
-      AlarmDescription: Proxy Lambda is returning handler errors.
-      Namespace: AWS/Lambda
-      MetricName: Errors
-      Dimensions:
-        - Name: FunctionName
-          Value: !Ref ProxyFunction
-      Statistic: Sum
-      Period: 300
-      EvaluationPeriods: 1
-      Threshold: 5
-      ComparisonOperator: GreaterThanOrEqualToThreshold
-      TreatMissingData: notBreaching
-      AlarmActions:
-        - !Ref AlertTopic
-
 Outputs:
   ProxyUrl:
-    Description: CloudFront URL the SvelteKit app uses as its /api/chat router.
-    Value: !Sub https://${ProxyDistribution.DomainName}
-  FunctionUrl:
-    Description: Raw Lambda Function URL (AWS_IAM; direct browser requests get 403).
+    Description: Function URL the SvelteKit app uses as its /api/chat router.
     Value: !GetAtt ProxyFunctionUrl.FunctionUrl
-  ProxyDistributionId:
-    Description: CloudFront distribution id.
-    Value: !Ref ProxyDistribution

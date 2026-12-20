@@ -9,11 +9,13 @@ package lambdahost
 import (
 	"bytes"
 	"context"
+	"crypto/subtle"
 	"encoding/base64"
 	"fmt"
 	"log"
 	"net"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/aws/aws-lambda-go/events"
@@ -34,6 +36,7 @@ var framingHeaders = map[string]bool{
 
 type host struct {
 	base     string
+	secret   string
 	client   *http.Client
 	shutdown func() error
 }
@@ -53,7 +56,8 @@ func New(cfg proxy.Config) (*host, error) {
 		}
 	}()
 	return &host{
-		base: "http://" + ln.Addr().String(),
+		base:   "http://" + ln.Addr().String(),
+		secret: cfg.ProxySecret,
 		// No overall Timeout: a completion may stream past any fixed budget.
 		client: &http.Client{
 			Transport: &http.Transport{MaxIdleConns: 4, IdleConnTimeout: 90 * time.Second},
@@ -62,7 +66,43 @@ func New(cfg proxy.Config) (*host, error) {
 	}, nil
 }
 
+// authorized fails closed when a secret is configured. GET /healthz stays open
+// for uptime probes and OPTIONS stays open for CORS preflight; both answer
+// without touching the body, an upstream credential, or a provider.
+func (s *host) authorized(event *events.LambdaFunctionURLRequest) bool {
+	if s.secret == "" {
+		return true
+	}
+	method := event.RequestContext.HTTP.Method
+	if method == "" {
+		method = http.MethodGet
+	}
+	if method == http.MethodOptions || (method == http.MethodGet && event.RawPath == "/healthz") {
+		return true
+	}
+	got := headerValue(event.Headers, "x-proxy-secret")
+	return subtle.ConstantTimeCompare([]byte(got), []byte(s.secret)) == 1
+}
+
+func headerValue(headers map[string]string, name string) string {
+	if value, ok := headers[name]; ok {
+		return value
+	}
+	for key, value := range headers {
+		if strings.EqualFold(key, name) {
+			return value
+		}
+	}
+	return ""
+}
+
 func (s *host) Handle(ctx context.Context, event *events.LambdaFunctionURLRequest) (*events.LambdaFunctionURLStreamingResponse, error) {
+	// Trust boundary before any body decode or upstream client work: the
+	// Function URL is public, so only the server-side proxy carrying the shared
+	// secret may reach /api/chat or /api/mcp.
+	if !s.authorized(event) {
+		return reply(http.StatusUnauthorized, `{"error":"unauthorized"}`), nil
+	}
 	payload := []byte(event.Body)
 	if event.IsBase64Encoded {
 		decoded, err := base64.StdEncoding.DecodeString(event.Body)

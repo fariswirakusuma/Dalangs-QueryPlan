@@ -70,5 +70,5 @@ export default defineConfig({
 	// The wasm bridge lives in a module worker so the Go shim can be loaded with
 	// a dynamic import instead of importScripts.
 	worker: { format: 'es' },
-	test: { include: ['src/**/*.test.ts'], environment: 'node' }
+	test: { include: ['src/**/*.test.ts', 'api/**/*.test.js'], environment: 'node' }
 });
