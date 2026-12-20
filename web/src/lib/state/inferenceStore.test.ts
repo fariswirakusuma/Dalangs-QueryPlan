@@ -151,6 +151,44 @@ describe('origin-scoped persistence', () => {
 		expect(restored.settings.byokKey).toBe('');
 	});
 
+	it('migrates the retired Lambda Function URL to the same-origin proxy', () => {
+		const storage = new MemoryStorage();
+		storage.setItem(
+			'dalangs.queryplan.inference.v1',
+			JSON.stringify({
+				mode: 'router',
+				routerEndpoint: 'https://vxsfsetdnyydoavbqqqg3ltgy40rmzlb.lambda-url.ap-southeast-3.on.aws/api/chat',
+				agents: {
+					plan_detector: {
+						mode: 'router',
+						endpoint: 'https://vxsfsetdnyydoavbqqqg3ltgy40rmzlb.lambda-url.ap-southeast-3.on.aws/api/chat',
+						model: ''
+					}
+				}
+			})
+		);
+		vi.stubGlobal('localStorage', storage);
+		const store = new InferenceStore();
+		store.restore();
+		expect(store.settings.routerEndpoint).toBe('/api/chat');
+		expect(store.settings.agents.plan_detector.endpoint).toBe('');
+	});
+
+	it('keeps a non-Lambda custom router endpoint', () => {
+		const storage = new MemoryStorage();
+		storage.setItem(
+			'dalangs.queryplan.inference.v1',
+			JSON.stringify({
+				mode: 'router',
+				routerEndpoint: 'https://router.example/api/chat'
+			})
+		);
+		vi.stubGlobal('localStorage', storage);
+		const store = new InferenceStore();
+		store.restore();
+		expect(store.settings.routerEndpoint).toBe('https://router.example/api/chat');
+	});
+
 	it('ignores a corrupt stored profile instead of failing boot', () => {
 		const storage = new MemoryStorage();
 		storage.setItem('dalangs.queryplan.inference.v1', '{not json');
