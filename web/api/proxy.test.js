@@ -20,7 +20,7 @@ function mockRes() {
 }
 
 function request(path, headers = {}, body = '{}', method = 'POST') {
-	return { method, query: { path: [path] }, headers, body };
+	return { method, url: `/api/${path}`, headers, body };
 }
 
 function stubUpstream(text = 'data: {"choices":[]}\n\ndata: [DONE]\n\n') {
