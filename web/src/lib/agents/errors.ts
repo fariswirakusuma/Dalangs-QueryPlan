@@ -42,6 +42,22 @@ export function isAbort(error: unknown): boolean {
 	return typeof error === 'string' && /cancelled by the visitor/i.test(error);
 }
 
+function proxyErrorCode(detail: string): string {
+	try {
+		const parsed: unknown = JSON.parse(detail);
+		if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+			const code = (parsed as { error?: unknown }).error;
+			if (typeof code === 'string') return code;
+		}
+	} catch {
+		// Plain-text upstream errors are classified by the fallback below.
+	}
+	if (detail.includes('no_inference_credential')) return 'no_inference_credential';
+	if (detail.includes('proxy_not_configured')) return 'proxy_not_configured';
+	if (detail.includes('unauthorized')) return 'unauthorized';
+	return '';
+}
+
 export function toRunError(error: unknown): RunError {
 	if (isAbort(error)) {
 		return {
@@ -64,8 +80,29 @@ export function toRunError(error: unknown): RunError {
 
 	if (error instanceof InferenceError) {
 		const detail = error.message.trim();
+		const code = proxyErrorCode(detail);
 
-		if (error.status === 503 || detail.includes('no_inference_credential')) {
+		if (code === 'proxy_not_configured') {
+			return {
+				kind: 'runtime',
+				title: 'Inference proxy not configured',
+				detail: 'The edge proxy has no PROXY_UPSTREAM or PROXY_SECRET configured, so /api/chat cannot reach the Lambda proxy.',
+				hint: 'Set PROXY_UPSTREAM and PROXY_SECRET in Vercel, or compute the plan locally.',
+				canComputeLocally: true
+			};
+		}
+
+		if (code === 'unauthorized' || error.status === 401) {
+			return {
+				kind: 'runtime',
+				title: 'Proxy secret rejected',
+				detail: 'The Lambda Function URL rejected X-Proxy-Secret (HTTP 401).',
+				hint: 'Make sure PROXY_SECRET matches the Lambda PROXY_SECRET, or compute the plan locally.',
+				canComputeLocally: true
+			};
+		}
+
+		if (error.status === 503 || code === 'no_inference_credential') {
 			return {
 				kind: 'no-credential',
 				title: 'No inference credential',

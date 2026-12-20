@@ -9,6 +9,7 @@
 
 import { parseUntrustedJson } from '#lib/agents/json-safety';
 import { validateMcpUrl } from '#lib/agents/peerUrl';
+import { fetchLimited } from '#lib/agents/remoteFetch';
 
 export interface Pkce {
 	verifier: string;
@@ -86,16 +87,17 @@ function validateOAuthUrl(raw: unknown, label: string): string {
 }
 
 async function getJson(url: string, fetchImpl: FetchImpl): Promise<{ status: number; ok: boolean; data: unknown }> {
-	const response = await fetchImpl(url, {
-		method: 'GET',
-		headers: { Accept: 'application/json' },
-		credentials: 'omit'
-	});
+	const { response, text } = await fetchLimited(
+		url,
+		{
+			method: 'GET',
+			headers: { Accept: 'application/json' },
+			credentials: 'omit'
+		},
+		fetchImpl
+	);
 	let data: unknown = null;
-	if (response.ok) {
-		const text = await response.text();
-		if (text.trim() !== '') data = parseUntrustedJson(text);
-	}
+	if (response.ok && text.trim() !== '') data = parseUntrustedJson(text);
 	return { status: response.status, ok: response.ok, data };
 }
 
@@ -202,22 +204,25 @@ export async function registerClient(
 		);
 	}
 	const impl = fetchWith(fetchImpl);
-	const response = await impl(meta.registrationEndpoint, {
-		method: 'POST',
-		headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-		credentials: 'omit',
-		body: JSON.stringify({
-			client_name: 'Dalangs QueryPlan',
-			redirect_uris: [redirectUri],
-			grant_types: ['authorization_code', 'refresh_token'],
-			response_types: ['code'],
-			token_endpoint_auth_method: 'none'
-		})
-	});
+	const { response, text } = await fetchLimited(
+		meta.registrationEndpoint,
+		{
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+			credentials: 'omit',
+			body: JSON.stringify({
+				client_name: 'Dalangs QueryPlan',
+				redirect_uris: [redirectUri],
+				grant_types: ['authorization_code', 'refresh_token'],
+				response_types: ['code'],
+				token_endpoint_auth_method: 'none'
+			})
+		},
+		impl
+	);
 	if (!response.ok) {
 		throw new Error(`OAuth client registration failed (HTTP ${response.status})`);
 	}
-	const text = await response.text();
 	let data: unknown;
 	try {
 		data = parseUntrustedJson(text);
@@ -279,16 +284,19 @@ async function postToken(
 	params: Record<string, string>,
 	fetchImpl: FetchImpl
 ): Promise<McpOAuthTokens> {
-	const response = await fetchImpl(endpoint, {
-		method: 'POST',
-		headers: {
-			'Content-Type': 'application/x-www-form-urlencoded',
-			Accept: 'application/json'
+	const { response, text } = await fetchLimited(
+		endpoint,
+		{
+			method: 'POST',
+			headers: {
+				'Content-Type': 'application/x-www-form-urlencoded',
+				Accept: 'application/json'
+			},
+			credentials: 'omit',
+			body: new URLSearchParams(params).toString()
 		},
-		credentials: 'omit',
-		body: new URLSearchParams(params).toString()
-	});
-	const text = await response.text();
+		fetchImpl
+	);
 	let data: unknown = null;
 	if (text.trim() !== '') {
 		try {

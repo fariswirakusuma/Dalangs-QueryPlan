@@ -8,6 +8,7 @@
 import type { MetricsSink } from '#lib/types/telemetry';
 import { isAbort } from './errors';
 import { parseUntrustedJson } from './json-safety';
+import { fetchLimited, RemoteTimeoutError } from './remoteFetch';
 import type { PeerResult } from './peerUrl';
 
 export interface PeerTransportOptions {
@@ -32,21 +33,23 @@ export class PeerTransport {
 	async fetchJson(
 		url: string
 	): Promise<{ data: unknown } | { result: PeerResult } | { redirect: string }> {
-		const controller = new AbortController();
-		const timer = setTimeout(() => controller.abort(), this.#timeoutMs);
 		try {
 			let current = url;
 			for (let hop = 0; hop < 4; hop++) {
-				const response = await fetch(current, {
-					method: 'GET',
-					headers: { Accept: 'application/json' },
-					credentials: 'omit',
-					// A redirect to another origin is a new destination. Same-origin
-					// redirects are followed here; a cross-origin target is returned
-					// to PeerClient, which asks consent before any contact.
-					redirect: 'manual',
-					signal: controller.signal
-				});
+				const { response, text } = await fetchLimited(
+					current,
+					{
+						method: 'GET',
+						headers: { Accept: 'application/json' },
+						credentials: 'omit',
+						// A redirect to another origin is a new destination. Same-origin
+						// redirects are followed here; a cross-origin target is returned
+						// to PeerClient, which asks consent before any contact.
+						redirect: 'manual'
+					},
+					fetch,
+					this.#timeoutMs
+				);
 				if (response.type === 'opaqueredirect') {
 					this.#metrics.record('operation_outcome_status', 'refused');
 					return {
@@ -84,7 +87,7 @@ export class PeerTransport {
 						}
 					};
 				}
-				const data: unknown = parseUntrustedJson(await response.text());
+				const data: unknown = parseUntrustedJson(text);
 				return { data };
 			}
 			this.#metrics.record('operation_outcome_status', 'refused');
@@ -92,7 +95,7 @@ export class PeerTransport {
 				result: { outcome: 'refused', source: 'peer', detail: 'too many same-origin redirects' }
 			};
 		} catch (error) {
-			if (controller.signal.aborted || isAbort(error)) {
+			if (error instanceof RemoteTimeoutError || isAbort(error)) {
 				this.#metrics.record('operation_outcome_status', 'unknown_outcome');
 				return {
 					result: {
@@ -110,8 +113,6 @@ export class PeerTransport {
 					detail: error instanceof Error ? error.message : String(error)
 				}
 			};
-		} finally {
-			clearTimeout(timer);
 		}
 	}
 
@@ -123,13 +124,18 @@ export class PeerTransport {
 	 */
 	async readDemo(url: string): Promise<PeerResult> {
 		try {
-			const response = await fetch(url, { headers: { Accept: 'application/json' } });
+			const { response, text } = await fetchLimited(
+				url,
+				{ headers: { Accept: 'application/json' }, credentials: 'omit' },
+				fetch,
+				this.#timeoutMs
+			);
 			if (!response.ok) return { outcome: 'unreachable', source: 'demo_fallback', detail: `${response.status}` };
 			const body = parseUntrustedJson<{
 				network?: { id?: string };
 				sly_data?: { accepts?: string[] };
 				policy?: unknown;
-			}>(await response.text());
+			}>(text);
 			return {
 				outcome: 'answered',
 				source: 'demo_fallback',

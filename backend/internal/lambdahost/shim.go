@@ -45,6 +45,12 @@ type host struct {
 // that replays Function URL requests onto it. The socket is what makes the
 // response streaming honest: fasthttp needs a real connection to flush to.
 func New(cfg proxy.Config) (*host, error) {
+	// The Function URL is public (AuthType: NONE). Never let a Lambda deploy
+	// boot without the server-side proxy secret: local cmd/server keeps the
+	// empty-secret development path, Lambda does not.
+	if cfg.ProxySecret == "" {
+		return nil, fmt.Errorf("PROXY_SECRET is required on Lambda")
+	}
 	app := proxy.New(cfg)
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {

@@ -17,7 +17,10 @@ import (
 	"github.com/fariswirakusuma/Dalangs-QueryPlan-Agentic/internal/proxy"
 )
 
-const testOrigin = "http://localhost:3030"
+const (
+	testOrigin      = "http://localhost:3030"
+	testProxySecret = "0123456789abcdef0123456789abcdef"
+)
 
 func shimConfig(upstreamURL string) proxy.Config {
 	return proxy.Config{
@@ -27,7 +30,17 @@ func shimConfig(upstreamURL string) proxy.Config {
 		AllowedOrigins: []string{testOrigin},
 		MaxBodyBytes:   1 << 20,
 		Port:           8080,
+		ProxySecret:    testProxySecret,
 	}
+}
+
+func withSecret(headers map[string]string) map[string]string {
+	out := make(map[string]string, len(headers)+1)
+	for key, value := range headers {
+		out[key] = value
+	}
+	out["x-proxy-secret"] = testProxySecret
+	return out
 }
 
 func newTestShim(t *testing.T, upstreamURL string) *host {
@@ -117,10 +130,10 @@ func TestPlatformHeadersAreDropped(t *testing.T) {
 // Function URL too: a missing entry here would 404 a route the proxy serves.
 func TestMCPReachesFixtureThroughShim(t *testing.T) {
 	s := newTestShim(t, "http://127.0.0.1:1/v1/chat/completions")
-	resp, err := s.Handle(context.Background(), urlEvent(http.MethodPost, "/api/mcp", map[string]string{
+	resp, err := s.Handle(context.Background(), urlEvent(http.MethodPost, "/api/mcp", withSecret(map[string]string{
 		"origin":       testOrigin,
 		"content-type": "application/json",
-	}, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"introspect_catalog"}}`))
+	}), `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"introspect_catalog"}}`))
 	if err != nil {
 		t.Fatalf("handle: %v", err)
 	}
@@ -136,7 +149,7 @@ func TestMCPReachesFixtureThroughShim(t *testing.T) {
 	}
 
 	// The shim still allowlists the method as well as the path.
-	resp, err = s.Handle(context.Background(), urlEvent(http.MethodGet, "/api/mcp", map[string]string{"origin": testOrigin}, ""))
+	resp, err = s.Handle(context.Background(), urlEvent(http.MethodGet, "/api/mcp", withSecret(map[string]string{"origin": testOrigin}), ""))
 	if err != nil {
 		t.Fatalf("handle: %v", err)
 	}
@@ -157,10 +170,10 @@ func TestOriginHeaderIsForwardedToTheProxy(t *testing.T) {
 	}
 
 	s := newTestShim(t, "http://127.0.0.1:1/v1/chat/completions")
-	resp, err := s.Handle(context.Background(), urlEvent(http.MethodPost, "/api/mcp", map[string]string{
+	resp, err := s.Handle(context.Background(), urlEvent(http.MethodPost, "/api/mcp", withSecret(map[string]string{
 		"origin":       testOrigin,
 		"content-type": "application/json",
-	}, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))
+	}), `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))
 	if err != nil {
 		t.Fatalf("handle: %v", err)
 	}
@@ -169,9 +182,9 @@ func TestOriginHeaderIsForwardedToTheProxy(t *testing.T) {
 	}
 
 	// And the shim never invents one: the guard still fails closed without it.
-	resp, err = s.Handle(context.Background(), urlEvent(http.MethodPost, "/api/mcp", map[string]string{
+	resp, err = s.Handle(context.Background(), urlEvent(http.MethodPost, "/api/mcp", withSecret(map[string]string{
 		"content-type": "application/json",
-	}, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))
+	}), `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))
 	if err != nil {
 		t.Fatalf("handle: %v", err)
 	}
@@ -237,10 +250,10 @@ func TestChatStreamsFramesBeforeUpstreamFinishes(t *testing.T) {
 	t.Cleanup(upstream.Close)
 
 	s := newTestShim(t, upstream.URL)
-	resp, err := s.Handle(context.Background(), urlEvent(http.MethodPost, "/api/chat", map[string]string{
+	resp, err := s.Handle(context.Background(), urlEvent(http.MethodPost, "/api/chat", withSecret(map[string]string{
 		"origin":       testOrigin,
 		"content-type": "application/json",
-	}, `{"messages":[{"role":"user","content":"plan this"}]}`))
+	}), `{"messages":[{"role":"user","content":"plan this"}]}`))
 	if err != nil {
 		t.Fatalf("handle: %v", err)
 	}
@@ -282,6 +295,22 @@ func TestChatStreamsFramesBeforeUpstreamFinishes(t *testing.T) {
 // A warm container serves every visitor, so the rate limiter must key on the
 // Function URL source IP, not on the loopback peer. A spoofed x-forwarded-for
 // header must lose to the event's sourceIp.
+// A Lambda deployment must never boot with the secret gate disabled.
+func TestLambdaRejectsEmptyProxySecret(t *testing.T) {
+	cfg := shimConfig("http://127.0.0.1:1/v1/chat/completions")
+	cfg.ProxySecret = ""
+	s, err := New(cfg)
+	if err == nil {
+		if s != nil {
+			_ = s.shutdown()
+		}
+		t.Fatal("New accepted an empty PROXY_SECRET; Lambda must fail closed")
+	}
+	if !strings.Contains(err.Error(), "PROXY_SECRET") {
+		t.Fatalf("error %q does not name PROXY_SECRET", err)
+	}
+}
+
 // The public Function URL must reject a request without the server-side proxy's
 // shared secret before decoding or parsing the body. Malformed JSON proves the
 // rejection happens ahead of body handling.

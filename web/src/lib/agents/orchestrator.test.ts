@@ -190,6 +190,23 @@ describe('deterministic agent loop', () => {
 		expect(runtime.running).toBe(false);
 		expect(metrics.values.get('operation_outcome_status')).toBe('cancelled');
 	});
+
+	it('keeps the run lock while a cancelled run is still unwinding', async () => {
+		const actions: ActionClient = {
+			call: (_method, _params, signal) =>
+				new Promise((_resolve, reject) => {
+					signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')));
+				})
+		};
+		const { runtime } = harness({ actions });
+		const first = runtime.run(input);
+		runtime.cancel();
+
+		expect(runtime.running).toBe(true);
+		await expect(runtime.run(input)).rejects.toThrow(/already in progress/);
+		await expect(first).rejects.toThrow(/aborted/);
+		expect(runtime.running).toBe(false);
+	});
 });
 
 describe('per-agent endpoint slots', () => {

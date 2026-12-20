@@ -48,12 +48,11 @@ Parameters:
   ProxySecret:
     Type: String
     NoEcho: true
-    Default: ""
     Description: >
-      Shared secret the server-side edge proxy sends as X-Proxy-Secret. When
-      set, /api/chat and /api/mcp without it are rejected 401 before the body
-      is decoded. Empty disables the check for local development only;
-      production must set it.
+      Required shared secret the server-side Vercel proxy sends as
+      X-Proxy-Secret. The Lambda host refuses to boot without it; requests to
+      /api/chat and /api/mcp without it are rejected 401 before body decoding.
+      Local cmd/server may still leave PROXY_SECRET empty for development.
   RateLimitRpm:
     Type: Number
     Default: 30
@@ -131,5 +130,5 @@ Resources:
 
 Outputs:
   ProxyUrl:
-    Description: Function URL the SvelteKit app uses as its /api/chat router.
+    Description: Raw Lambda Function URL; set as PROXY_UPSTREAM in Vercel after rotation.
     Value: !GetAtt ProxyFunctionUrl.FunctionUrl
