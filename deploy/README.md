@@ -102,6 +102,6 @@ curl -s -o /dev/null -w '%{http_code}\n' -X POST \
   -d '{}' https://<rotated-function-url>/api/chat        # expect 401 without secret
 curl -s -o /dev/null -w '%{http_code}\n' -X POST \
   -H 'Origin: <frontend origin>' -H 'Content-Type: application/json' \
-  -d '{}' https://<frontend origin>/api/chat             # expect 400/503, not proxy_not_configured
+  -d '{}' https://<frontend origin>/api/chat             # expect 400 invalid_body, not proxy_not_configured
 curl -sI https://<frontend origin>/agent-manifest.json | grep -i access-control-allow-origin
 ```
