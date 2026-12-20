@@ -205,7 +205,10 @@ export class PlaygroundSession {
 	#assistantController: AbortController | null = null;
 	#credentials = new SlyCredentialStore();
 	#oauth = new McpOAuthStore();
-	#mcp = new MetadataMcpClient({ tokenFor: (endpoint) => this.#mcpTokenFor(endpoint) });
+	#mcp = new MetadataMcpClient({
+		tokenFor: (endpoint) => this.#mcpTokenFor(endpoint),
+		requiresPayloadHash: (endpoint) => this.#isDefaultProxyMcp(endpoint)
+	});
 	#mcpCalls = 0;
 	#destructiveBlocked = 0;
 	/** Counter values when the current run started, so a quiet run reports 0. */
@@ -1405,6 +1408,20 @@ export class PlaygroundSession {
 			return entry.tokens.accessToken;
 		}
 		return this.#credentials.get(endpoint);
+	}
+
+	/**
+	 * Only the default proxy's `/api/mcp` sits behind CloudFront OAC POST
+	 * signing; absolute third-party MCP endpoints must not get the header.
+	 */
+	#isDefaultProxyMcp(endpoint: string): boolean {
+		try {
+			const origin = typeof location === 'undefined' ? undefined : location.origin;
+			const expected = resolveDeclaredServer('/api/mcp', this.inference.defaultRouterEndpoint, origin);
+			return validateMcpUrl(endpoint) === validateMcpUrl(expected);
+		} catch {
+			return false;
+		}
 	}
 
 	async #refreshOAuth(endpoint: string): Promise<void> {
