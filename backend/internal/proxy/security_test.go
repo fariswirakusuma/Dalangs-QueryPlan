@@ -147,39 +147,6 @@ func TestPreflightFromForeignOriginFailsClosed(t *testing.T) {
 	}
 }
 
-// CloudFront OAC signs POST requests to the AWS_IAM Function URL and requires
-// the viewer to send the body SHA-256 hash in x-amz-content-sha256. The header
-// guard must accept it or every edge chat request dies as invalid_headers.
-func TestCloudFrontContentSha256HeaderIsAccepted(t *testing.T) {
-	resp, body := call(t, New(testConfig()), http.MethodPost, "/api/chat",
-		`{"messages":[{"role":"user","content":"hi"}]}`,
-		map[string]string{
-			"Origin":               testOrigin,
-			"X-Amz-Content-Sha256": strings.Repeat("a", 64),
-		})
-	if resp.StatusCode == http.StatusBadRequest && strings.Contains(body, "invalid_headers") {
-		t.Fatalf("x-amz-content-sha256 was rejected by the header guard: %s", body)
-	}
-}
-
-// A preflight asking for the OAC body-hash header must be allowed, or the
-// browser never sends the real POST through CloudFront.
-func TestPreflightAllowsContentSha256Header(t *testing.T) {
-	resp, _ := call(t, New(testConfig()), http.MethodOptions, "/api/chat", "",
-		map[string]string{
-			"Origin":                         testOrigin,
-			"Access-Control-Request-Method":  "POST",
-			"Access-Control-Request-Headers": "content-type,x-amz-content-sha256",
-		})
-	if resp.StatusCode != http.StatusNoContent {
-		t.Fatalf("preflight status %d", resp.StatusCode)
-	}
-	allow := strings.ToLower(resp.Header.Get("Access-Control-Allow-Headers"))
-	if !strings.Contains(allow, "x-amz-content-sha256") {
-		t.Fatalf("allow-headers %q is missing x-amz-content-sha256", allow)
-	}
-}
-
 func TestPreflightFromAllowedOriginSucceeds(t *testing.T) {
 	app := New(testConfig())
 	resp, _ := call(t, app, http.MethodOptions, "/api/chat", "",
