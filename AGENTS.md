@@ -77,9 +77,12 @@ Judges evaluate **technical conformance to the Worldwide Agentic Web MVP (Profil
    - Always present delegation as an option in the plan, even for a small change: state which role owns it and why. If two roles overlap, split the task by file ownership instead of merging them.
    - If no role matches, use the closest role and record the reason in the task summary/commit or PR.
    - Subagents must follow this file too, stay inside their owned paths, and report only what they actually verified.
-3. **Direct Work on `main` During Active Dev (Until Tag `v1.0.0`):**
-   - During early development, commits may go to `main` as long as the repository stays free of secrets/credentials and irrelevant build artifacts.
-   - Never embed absolute local filesystem paths from a developer machine into published configuration files or agent network definitions.
+3. **No Direct Work on `main` — Pull Request and Merge Gate Only:**
+   - Never commit or push directly to `main`, and never use `gh pr merge --admin` or any bypass while a required check is pending or failing.
+   - Every task goes through a PR. Merge only when all required checks are green: `merge-gate` (which requires `verify`, `containers`, `k6-smoke`, and `dependency-scan`), plus the repository's CodeQL high/critical code-scanning rule.
+   - The branch must be up to date with `main`; stale branches must update and rerun the gate before merge.
+   - Never embed absolute local filesystem paths from a developer machine into published configuration files or agent network definitions, and never commit secrets/credentials.
+   - If any gate fails, stop and fix the cause; do not lower a threshold, disable a test, or widen a security allowlist to make CI green without explicit agreement.
 4. **Mandatory Verification Before Completing Any Task:**
    - After creating or modifying code, the coding agent must run the verification gate (`./scripts/verify.sh`):
      - `go test ./...` (including cost model tests and conformance validation for `agent-manifest.json` and `dalangs_network.json`).
@@ -91,6 +94,22 @@ Judges evaluate **technical conformance to the Worldwide Agentic Web MVP (Profil
      - Inference end-to-end (`VERIFY_E2E=1`, always in CI): with the proxy pointed at
        `scripts/mock_sse.cjs`, a model turn requests `run_cost_model`, the worker runs
        it, and the returned JSON must pass the orchestrator output schema.
+     - Cancellation end-to-end (CI `containers` job): `Stop Run` mid-stream reports
+       `cancelled` and never retries.
+     - Performance/concurrency gate (CI `k6-smoke`): `./scripts/k6_smoke.sh` runs the
+       capped proxy against the mock SSE upstream. Required budgets: `/healthz`
+       20 VUs for 20 s with 0% errors and p95 < 100 ms; `/api/chat` SSE 3 VUs for
+       20 s with 0% errors and p95 < 1000 ms; rate-limit probe returns 429 on the
+       third request with `RATE_LIMIT_RPM=2`.
+     - Security gate (CI `dependency-scan` + CodeQL): `govulncheck ./...` and
+       `npm audit --audit-level=high` must report no high/critical issues, and CodeQL
+       high/critical alerts must be clear.
+     - Production smoke (`./scripts/prod_smoke.sh`, CI `production-deployment` on
+       `main`): `/healthz` reports `upstream: configured`, invalid `POST /api/chat`
+       returns 400 (never 503 `proxy_not_configured`), and public manifests keep CORS.
+   - A PR is not mergeable when web functionality, security, performance, concurrency,
+     or the production smoke is failing. Never merge on the assumption that a later
+     deploy will fix it.
 5. **Preserve Contract Consistency:**
    - Do not arbitrarily rename JSON schema fields, `sly_data` rules, or consent dialog behaviors without updating the spec validator and corresponding tests.
 
@@ -175,3 +194,5 @@ Three layers, three different failure modes. Do not add mutexes the architecture
 - **Browser runtime (`web/`):** JavaScript is single-threaded, but async ordering still races. Every worker request carries a monotonic `id` and the main thread drops any response older than the latest id; every run has one `AbortController` cancelled before a new turn starts; the Run control is disabled while `isRunning` is true.
 
 `VERIFY_RACE=1 ./scripts/verify.sh` runs the Go tests with the race detector. CI always sets it; locally it is opt-in because it needs cgo.
+
+The `k6-smoke` CI job runs `./scripts/k6_smoke.sh` against the capped proxy container and must stay green before merge. It covers both concurrent `/healthz` traffic and concurrent `/api/chat` SSE streams, plus the per-IP 429 limit. A concurrency or latency regression is a merge blocker, not a suggestion; fix the cause instead of raising a budget or disabling the gate.

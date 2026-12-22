@@ -50,3 +50,7 @@ web/build/
 # Playwright E2E artifacts
 web/test-results/
 web/playwright-report/
+
+# k6 local reports
+k6-summary.md
+k6-summary.json
