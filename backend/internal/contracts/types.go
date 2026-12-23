@@ -29,11 +29,19 @@ var credentialWords = []string{"key", "secret", "password", "credential", "apike
 
 var manifestKeys = []string{"manifest_version", "network", "execution", "peers"}
 
+type manifestNetwork struct {
+	Name              string `json:"name"`
+	FrontAgent        string `json:"front_agent"`
+	NetworkDefinition string `json:"network_definition"`
+}
+
 type manifest struct {
 	Network struct {
+		Name              string `json:"name"`
 		FrontAgent        string `json:"front_agent"`
 		NetworkDefinition string `json:"network_definition"`
 	} `json:"network"`
+	Networks  []manifestNetwork `json:"networks"`
 	Execution struct {
 		Limits           map[string]int `json:"limits"`
 		LocalSiteActions []struct {
@@ -47,9 +55,10 @@ type manifest struct {
 			CredentialStorage string `json:"credential_storage"`
 		} `json:"byok"`
 		ModelPolicy struct {
-			ToolCalling      bool     `json:"tool_calling"`
-			MinContextTokens int      `json:"min_context_tokens"`
-			SupportedModels  []string `json:"supported_models"`
+			ToolCalling       bool     `json:"tool_calling"`
+			MinContextTokens  int      `json:"min_context_tokens"`
+			SupportedModels   []string `json:"supported_models"`
+			ToolCallingModels []string `json:"tool_calling_models"`
 		} `json:"model_policy"`
 	} `json:"inference"`
 	Cors struct {

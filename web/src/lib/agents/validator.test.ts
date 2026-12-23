@@ -12,6 +12,7 @@ import {
 } from './validator';
 import type { NetworkDefinition } from '#lib/types/agent';
 import network from '../../../static/dalangs_network.json';
+import migrationNetwork from '../../../static/migration_auditor.network.json';
 import manifest from '../../../static/agent-manifest.json';
 
 function published(): NetworkDefinition {
@@ -23,8 +24,9 @@ function clone(): NetworkDefinition {
 }
 
 describe('validateNetwork', () => {
-	it('accepts the published network', () => {
+	it('accepts the published networks', () => {
 		expect(validateNetwork(published())).toEqual([]);
+		expect(validateNetwork(structuredClone(migrationNetwork) as unknown as NetworkDefinition)).toEqual([]);
 	});
 
 	it('rejects a front_agent that is not declared', () => {

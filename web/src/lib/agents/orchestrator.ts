@@ -501,11 +501,10 @@ export class AgentRuntime {
 				// locally instead, and the reason is reported verbatim.
 				stepError = describeInferenceFailure(error);
 				ctx.inferenceError ??= stepError;
-				// One transport failure is enough: every later agent would hit
-				// the same wall, so they run locally immediately instead. The
-				// agent name keeps a delegated failure from being reported as
-				// the parent agent's own error.
-				if (error instanceof InferenceError) ctx.modelUnavailable ??= `${agent.name}: ${stepError}`;
+				// One model failure (transport, max_turns, schema mismatch or a
+				// repeated tool loop) is enough: every later agent would hit the
+				// same wall with the same model, so they run locally immediately.
+				ctx.modelUnavailable ??= `${agent.name}: ${stepError}`;
 				mode = 'deterministic';
 				output = await this.#deterministicAgent(ctx, agent);
 			}
@@ -610,6 +609,9 @@ export class AgentRuntime {
 			{ role: 'system', content: systemPrompt(agent) },
 			{ role: 'user', content }
 		];
+		let lastToolSignature = '';
+		let repeatedToolCalls = 0;
+		let invalidTextTurns = 0;
 
 		for (let turn = 0; turn < budget; turn++) {
 			// A previous agent already proved the provider is down: do not spend
@@ -649,6 +651,10 @@ export class AgentRuntime {
 				// numbers, single item for an array) before the schema check.
 				const output = parsed === null ? null : normalizeAgentOutput(agent.output_schema, parsed);
 				if (output !== null) return output;
+				invalidTextTurns++;
+				if (invalidTextTurns >= 2) {
+					throw new Error(`${agent.name} returned no schema-valid output after ${invalidTextTurns} turns`);
+				}
 				// An empty assistant turn is rejected by the proxy schema
 				// ("content is empty"), so it is never forwarded: only a real
 				// answer is, followed by the corrective prompt.
@@ -660,6 +666,19 @@ export class AgentRuntime {
 				continue;
 			}
 
+			invalidTextTurns = 0;
+			const signature = result.toolCalls
+				.map((call) => `${call.function.name}:${call.function.arguments}`)
+				.join('|');
+			if (signature === lastToolSignature) {
+				repeatedToolCalls++;
+				if (repeatedToolCalls >= 2) {
+					throw new Error(`${agent.name} repeated the same tool call without progress`);
+				}
+			} else {
+				lastToolSignature = signature;
+				repeatedToolCalls = 1;
+			}
 			messages.push({ role: 'assistant', content: result.text, tool_calls: result.toolCalls });
 			for (const call of result.toolCalls) {
 				const payload = await this.#executeTool(ctx, agent, call);

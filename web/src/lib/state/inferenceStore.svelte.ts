@@ -14,6 +14,8 @@ import {
 	type InferenceMode,
 	type InferenceSettings
 } from '#lib/agents/inference';
+import { isToolCallingModelVerified } from '#lib/agents/modelPolicy';
+import type { ModelPolicy } from '#lib/types/agent';
 
 export type InferenceTarget = InferenceMode | 'none';
 
@@ -164,6 +166,37 @@ export class InferenceStore {
 		} catch {
 			// A corrupt entry must not break boot; the defaults stay in place.
 		}
+	}
+
+	/**
+	 * Resets router models that are no longer verified for the full tool-calling
+	 * loop (for example an old `:free` pick from before capability policy).
+	 * BYOK models are untouched: any visitor endpoint is allowed with a warning.
+	 */
+	migrateModelPolicy(policy: ModelPolicy | null): void {
+		const verified = policy?.tool_calling_models;
+		if (!Array.isArray(verified) || verified.length === 0) return;
+		const routerModel =
+			this.settings.routerModel.trim() !== '' && !isToolCallingModelVerified(policy, this.settings.routerModel)
+				? ''
+				: this.settings.routerModel;
+		let agentsChanged = false;
+		const agents: InferenceSettings['agents'] = {};
+		for (const [name, slot] of Object.entries(this.settings.agents)) {
+			if (
+				slot.mode === 'router' &&
+				slot.model.trim() !== '' &&
+				!isToolCallingModelVerified(policy, slot.model)
+			) {
+				agents[name] = { ...slot, model: '' };
+				agentsChanged = true;
+			} else {
+				agents[name] = slot;
+			}
+		}
+		if (routerModel === this.settings.routerModel && !agentsChanged) return;
+		this.settings = { ...this.settings, routerModel, agents };
+		this.persist();
 	}
 
 	/** Writes the profile to origin-scoped localStorage, never the key. */

@@ -13,6 +13,7 @@
 		routerDefault,
 		defaultRouterEndpoint,
 		agents,
+		toolCallingModels = [],
 		unavailable = {},
 		onClearUnavailable,
 		onModelsLoaded,
@@ -25,6 +26,8 @@
 		/** Kept in memory so "Use default" can restore it; never rendered. */
 		defaultRouterEndpoint: string;
 		agents: string[];
+		/** Manifest allowlist of models verified for the full tool-calling loop. */
+		toolCallingModels?: string[];
 		unavailable?: Record<string, string>;
 		onClearUnavailable?: () => void;
 		onModelsLoaded?: (models: FreeModelOption[]) => void;
@@ -102,13 +105,15 @@
 	async function loadModels() {
 		loading = true;
 		try {
-			const list = await fetchFreeModels();
+			const list = await fetchFreeModels(undefined, toolCallingModels);
 			models = list.length > 0 ? list : FREE_FALLBACK;
 			catalogNote =
-				list.length > 0 ? `${list.length} free models from the catalog` : 'catalog listed no free models';
+				list.length > 0
+					? `${list.length} free model(s) — verified for tool calling or fallback`
+					: 'catalog listed no verified free models; using the built-in fallback';
 		} catch (error) {
 			models = FREE_FALLBACK;
-			catalogNote = `${error instanceof Error ? error.message : String(error)} — built-in list`;
+			catalogNote = `${error instanceof Error ? error.message : String(error)} — built-in fallback`;
 		} finally {
 			loading = false;
 			onModelsLoaded?.(models);
@@ -256,9 +261,11 @@
 							<option value="">proxy default</option>
 							{#each options as model (model.id)}
 								<option value={model.id} disabled={Boolean(unavailable[model.id])}>
-									{model.name} — {formatContext(model.contextLength)}{unavailable[model.id]
-										? ' · unavailable'
-										: ''}
+									{model.name} — {formatContext(model.contextLength)}{model.fallback
+										? ' · free fallback router'
+										: model.verified
+											? ' · verified tool calling'
+											: ''}{unavailable[model.id] ? ' · unavailable' : ''}
 								</option>
 							{/each}
 						</select>
@@ -275,6 +282,7 @@
 					<p class="hint">
 						<span class="mono">{catalogNote}</span>. Only <code>:free</code> ids are listed and the proxy
 						refuses anything else with <code>400 free_tier_only</code>, so a paid model cannot be spent.
+						Unverified free models are hidden from the full agent loop; use BYOK for another model.
 						The list lives in this tab's memory only.
 					</p>
 				</div>
@@ -301,7 +309,9 @@
 				</div>
 				<p class="hint">
 					BYOK spends your own key over HTTPS directly from this tab, so any model id your provider accepts
-					is allowed here — the proxy's free-tier gate does not apply. The key must belong to the provider
+					is allowed here — the proxy's free-tier gate does not apply. <b>Tool calling is unverified</b>
+					for models outside the site's verified list: the runtime stops a broken tool loop and falls back
+					to deterministic results instead of pretending it succeeded. The key must belong to the provider
 					above; the endpoint and model stay editable for any OpenAI-compatible service. A blank key makes
 					no model call: the header shows <code>deterministic (no credential)</code> and the run stays
 					local.

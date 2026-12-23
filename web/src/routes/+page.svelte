@@ -5,6 +5,7 @@
 	import ConsentModal from '#lib/components/ConsentModal.svelte';
 	import ExportBundleButton from '#lib/components/ExportBundleButton.svelte';
 	import McpDialog from '#lib/components/McpDialog.svelte';
+	import MigrationAuditorPanel from '#lib/components/MigrationAuditorPanel.svelte';
 	import OptimizationTab from '#lib/components/OptimizationTab.svelte';
 	import OverviewTab from '#lib/components/OverviewTab.svelte';
 	import SettingsDialog from '#lib/components/SettingsDialog.svelte';
@@ -16,7 +17,7 @@
 	// PlaygroundSession, which talks to the wasm bridge and the agent runtime.
 	const session = new PlaygroundSession();
 
-	type Tab = 'overview' | 'optimization' | 'telemetry';
+	type Tab = 'overview' | 'optimization' | 'migration' | 'telemetry';
 	let tab = $state<Tab>('overview');
 	let settingsOpen = $state(false);
 	let mcpOpen = $state(false);
@@ -37,6 +38,7 @@
 	const tabs: { id: Tab; label: string }[] = [
 		{ id: 'overview', label: 'Overview' },
 		{ id: 'optimization', label: 'Query & Batch Workbench' },
+		{ id: 'migration', label: 'Migration Safety' },
 		{ id: 'telemetry', label: 'Telemetry' }
 	];
 
@@ -53,10 +55,10 @@
 </script>
 
 <svelte:head>
-	<title>Dalangs QueryPlan — browser SQL plan optimizer</title>
+	<title>Dalangs QueryPlan — SQL reliability workbench</title>
 	<meta
 		name="description"
-		content="Deterministic Go WebAssembly SQL execution plan cost model inside a browser multi-agent runtime."
+		content="Deterministic Go WebAssembly SQL plan, migration safety, and schema reliability workbench inside a browser multi-agent runtime."
 	/>
 </svelte:head>
 
@@ -109,6 +111,10 @@
 			hidden={tab !== 'optimization'}
 		>
 			<OptimizationTab {session} onOpenSettings={() => (settingsOpen = true)} />
+		</div>
+
+		<div id="panel-migration" role="tabpanel" aria-labelledby="tab-migration" hidden={tab !== 'migration'}>
+			<MigrationAuditorPanel {session} />
 		</div>
 
 		<div id="panel-telemetry" role="tabpanel" aria-labelledby="tab-telemetry" hidden={tab !== 'telemetry'}>
@@ -186,6 +192,7 @@
 		routerDefault={session.inference.routerIsDefault}
 		defaultRouterEndpoint={session.inference.defaultRouterEndpoint}
 		agents={[...session.agentNames, 'sql_assistant']}
+		toolCallingModels={session.toolCallingModels}
 		unavailable={session.failedModels}
 		onClearUnavailable={() => session.clearFailedModels()}
 		onModelsLoaded={(models) => session.inference.rememberModels(models)}

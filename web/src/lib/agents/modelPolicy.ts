@@ -39,6 +39,24 @@ function matchesAny(patterns: string[], model: string): boolean {
 	});
 }
 
+export function matchesModelPattern(patterns: string[], model: string): boolean {
+	return matchesAny(patterns, model);
+}
+
+/**
+ * The site may declare a tested set for the full tool-calling loop. An empty
+ * model means "site default", and policies without the list keep the legacy
+ * supported_models-only behavior. BYOK is intentionally not restricted here:
+ * spec lets visitors use any compatible endpoint, with a UI warning instead.
+ */
+export function isToolCallingModelVerified(policy: ModelPolicy | null | undefined, model: string): boolean {
+	const trimmed = (model ?? '').trim();
+	if (trimmed === '') return true;
+	const verified = policy?.tool_calling_models;
+	if (!Array.isArray(verified) || verified.length === 0) return true;
+	return matchesAny(verified, trimmed);
+}
+
 export function preflightModel(policy: ModelPolicy | null, slots: ModelSlot[]): string | null {
 	if (!policy) return 'the manifest publishes no inference.model_policy';
 	if (policy.tool_calling !== true) {
@@ -58,8 +76,13 @@ export function preflightModel(policy: ModelPolicy | null, slots: ModelSlot[]): 
 			if (!anyByok) {
 				return `BYOK model ${model || '(unset)'} is not permitted; add "*byok*" to inference.model_policy.supported_models`;
 			}
-		} else if (model !== '' && !matchesAny(policy.supported_models, model)) {
-			return `model ${model} is not listed in inference.model_policy.supported_models`;
+		} else {
+			if (model !== '' && !matchesAny(policy.supported_models, model)) {
+				return `model ${model} is not listed in inference.model_policy.supported_models`;
+			}
+			if (!isToolCallingModelVerified(policy, model)) {
+				return `model ${model || '(proxy default)'} is not listed in inference.model_policy.tool_calling_models; choose a verified free model, use BYOK, or compute locally`;
+			}
 		}
 
 		if (typeof slot.contextTokens === 'number' && slot.contextTokens > 0) {
