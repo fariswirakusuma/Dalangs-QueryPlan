@@ -86,11 +86,11 @@
 			min-height: 44px;
 		}
 	}
-	/* Phones: a three-column segmented bar, each label on its own cell. */
+	/* Phones: one cell per workspace tab. */
 	@media (max-width: 640px) {
 		.tabs {
 			display: grid;
-			grid-template-columns: repeat(3, minmax(0, 1fr));
+			grid-template-columns: repeat(2, minmax(0, 1fr));
 			overflow: visible;
 			white-space: normal;
 		}

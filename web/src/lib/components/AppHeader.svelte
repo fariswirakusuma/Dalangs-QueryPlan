@@ -23,7 +23,7 @@
 			<span class="text-base font-semibold tracking-tight text-[#F8FAFC]">Dalangs QueryPlan</span>
 			<span
 				class="header-subtitle hidden lg:inline-block text-xs font-mono text-[#94A3B8] border-l border-[#334155] pl-3"
-				>SQL execution plan optimizer</span
+				>SQL reliability workbench</span
 			>
 		</div>
 		<div class="flex items-center gap-3">

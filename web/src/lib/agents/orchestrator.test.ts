@@ -232,16 +232,12 @@ describe('per-agent endpoint slots', () => {
 			}
 		});
 
-		// The stub never returns JSON, so the loop runs out of turns and the step
-		// degrades to the local path — every call it made used its own slot.
+		// The stub never returns JSON, so the loop stops after two invalid turns
+		// and circuit-breaks the model for the remaining agents; every call it
+		// made used its own slot.
 		const result = await runtime.run(input);
-		expect(urls[0]).toBe('/slot-orchestrator');
-		// Per-agent budgets from the network JSON, not the global ceiling of 8:
-		// the front agent gets 4 turns, then each leaf gets its own 2. Before the
-		// per-agent cap every one of them could burn 8.
-		expect(urls.slice(0, 4)).toEqual(Array(4).fill('/slot-orchestrator'));
-		expect(urls.slice(4)).toEqual(Array(4).fill('/default'));
-		expect(result.fallbackReason).toContain('max_turns (4)');
+		expect(urls).toEqual(['/slot-orchestrator', '/slot-orchestrator']);
+		expect(result.fallbackReason).toContain('no schema-valid output');
 		// A degraded step is reported as fallback, never as done: the graph must
 		// show amber, not a green check.
 		expect(statuses).toContain('fallback');
@@ -268,7 +264,7 @@ describe('per-agent endpoint slots', () => {
 
 		const result = await runtime.run(input);
 		expect(urls[0]).toBe('/default');
-		expect(result.fallbackReason).toContain('max_turns');
+		expect(result.fallbackReason).toContain('no schema-valid output');
 	});
 });
 
@@ -887,6 +883,21 @@ describe('catalog authority and inference fallback', () => {
 		expect(result.fallbackReason).toContain('streamed no SSE chunks');
 	});
 
+	it('stops a repeated tool-call loop after one repeat instead of burning max_turns', async () => {
+		const fetchMock = vi.fn(async () =>
+			new Response(toolCallTurn({ sql: hostInput.query }) + 'data: [DONE]\n\n', {
+				status: 200,
+				headers: { 'Content-Type': 'text/event-stream' }
+			})
+		);
+		vi.stubGlobal('fetch', fetchMock);
+		const { runtime } = harness({ inference: { mode: 'router', endpoint: '/api/chat' } });
+		const result = await runtime.run(hostInput);
+		expect(fetchMock).toHaveBeenCalledTimes(2);
+		expect(result.fallbackReason).toContain('repeated the same tool call without progress');
+		expect(result.trace.every((step) => step.mode === 'deterministic')).toBe(true);
+	});
+
 	it('records the streaming metrics of real SSE chunks', async () => {
 		stubFetch([toolCallTurn({ sql: hostInput.query }), finalTurn]);
 
@@ -914,9 +925,12 @@ describe('catalog authority and inference fallback', () => {
 		expect(result.metrics.invocations).toBe(3);
 		expect(metrics.values.get('total_agent_invocations')).toBe(3);
 
+		const detector = result.trace.find((step) => step.agent === 'plan_detector');
 		const projector = result.trace.find((step) => step.agent === 'index_projector');
+		expect(detector?.mode).toBe('deterministic');
+		expect(detector?.error).toContain('output rejected by its schema');
 		expect(projector?.mode).toBe('deterministic');
-		expect(projector?.error).toContain('output rejected by its schema');
+		expect(projector?.error).toBeUndefined();
 		expect(result.fallbackReason).toContain('output rejected by its schema');
 	});
 

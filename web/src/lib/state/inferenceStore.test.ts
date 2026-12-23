@@ -174,6 +174,28 @@ describe('origin-scoped persistence', () => {
 		expect(store.settings.agents.plan_detector.endpoint).toBe('');
 	});
 
+	it('migrates router models outside the verified tool-calling list', () => {
+		vi.stubGlobal('localStorage', new MemoryStorage());
+		const store = new InferenceStore();
+		store.settings.routerModel = 'nvidia/nemotron-3.5-super-vl:free';
+		store.settings.agents = {
+			plan_detector: {
+				mode: 'router',
+				endpoint: '',
+				model: 'nvidia/nemotron-3.5-super-vl:free',
+				key: ''
+			}
+		};
+		store.migrateModelPolicy({
+			tool_calling: true,
+			min_context_tokens: 8000,
+			supported_models: ['*:free'],
+			tool_calling_models: ['openrouter/free']
+		});
+		expect(store.settings.routerModel).toBe('');
+		expect(store.settings.agents.plan_detector.model).toBe('');
+	});
+
 	it('keeps a non-Lambda custom router endpoint', () => {
 		const storage = new MemoryStorage();
 		storage.setItem(

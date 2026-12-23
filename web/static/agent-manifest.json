@@ -14,6 +14,26 @@
     "name": "dalangs_queryplan",
     "hocon": "/dalangs_network.json"
   },
+  "networks": [
+    {
+      "name": "dalangs_queryplan",
+      "display_name": "Query Plan Optimizer",
+      "description": "Optimize SQL execution plans with deterministic Wasm cost modelling and optional agentic reasoning.",
+      "front_agent": "query_orchestrator",
+      "mode": "query_optimizer",
+      "manifest_url": "/agent-manifest.json",
+      "network_definition": "/dalangs_network.json"
+    },
+    {
+      "name": "migration_auditor",
+      "display_name": "Migration Safety Auditor",
+      "description": "Review SQL migrations for destructive or write statements in plain language without executing them.",
+      "front_agent": "migration_auditor",
+      "mode": "migration_auditor",
+      "manifest_url": "/agent-manifest.json",
+      "network_definition": "/migration_auditor.network.json"
+    }
+  ],
   "execution": {
     "surface": "browser",
     "runtime": "js-agent-runtime",
@@ -33,6 +53,14 @@
     "local_site_actions": [
       {
         "name": "run_cost_model",
+        "type": "local_site_action",
+        "artifact": "/dalangs_cost.wasm",
+        "transport": "web_worker_post_message",
+        "schema": "/schemas/local-site-action.schema.json",
+        "mutates_state": false
+      },
+      {
+        "name": "classify_migration",
         "type": "local_site_action",
         "artifact": "/dalangs_cost.wasm",
         "transport": "web_worker_post_message",
@@ -59,6 +87,12 @@
         "*byok*",
         "*:free",
         "openrouter/*"
+      ],
+      "tool_calling_models": [
+        "gpt-4o-mini",
+        "gpt-4.1-mini",
+        "claude-sonnet-4-5",
+        "openrouter/free"
       ]
     }
   },
@@ -89,6 +123,7 @@
     "documents": [
       "/agent-manifest.json",
       "/dalangs_network.json",
+      "/migration_auditor.network.json",
       "/links.json",
       "/telemetry.json",
       "/presets/ecommerce_scale.json",

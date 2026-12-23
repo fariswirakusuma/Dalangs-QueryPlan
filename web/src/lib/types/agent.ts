@@ -34,13 +34,31 @@ export interface ModelPolicy {
 	tool_calling: boolean;
 	min_context_tokens: number;
 	supported_models: string[];
+	/**
+	 * Exact ids/patterns verified for the full tool-calling loop. BYOK models
+	 * outside this list remain allowed with an unverified warning; router slots
+	 * must pick from this list (or leave the model empty for the default).
+	 */
+	tool_calling_models?: string[];
+}
+
+export interface ManifestNetwork {
+	name: string;
+	display_name: string;
+	description: string;
+	front_agent: string;
+	mode: string;
+	manifest_url: string;
+	network_definition: string;
 }
 
 export interface AgentManifest {
 	manifest_version: string;
 	spec_profile: string;
+	networks?: ManifestNetwork[];
 	network: {
 		id: string;
+		name?: string;
 		display_name: string;
 		description: string;
 		front_agent: string;

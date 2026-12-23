@@ -20,12 +20,19 @@ describe('model capability preflight', () => {
 		expect(preflightModel(policy, [{ mode: 'router', model: 'gpt-4o-mini' }])).toBeNull();
 	});
 
-	it('accepts a declared free-model pattern', () => {
-		expect(preflightModel(policy, [{ mode: 'router', model: 'meta-llama/llama-3.1-8b-instruct:free' }])).toBeNull();
+	it('refuses a free model that is listed but not verified for tool calling', () => {
+		expect(preflightModel(policy, [{ mode: 'router', model: 'meta-llama/llama-3.1-8b-instruct:free' }])).toContain(
+			'tool_calling_models'
+		);
 	});
 
-	it('accepts an openrouter-prefixed id only through a declared pattern', () => {
-		expect(preflightModel(policy, [{ mode: 'router', model: 'openrouter/auto' }])).toBeNull();
+	it('accepts a declared tool-calling model and keeps BYOK unrestricted', () => {
+		const verified = withPolicy({ tool_calling_models: ['openrouter/auto'] });
+		expect(preflightModel(verified, [{ mode: 'router', model: 'openrouter/auto' }])).toBeNull();
+		expect(preflightModel(policy, [{ mode: 'byok', model: 'meta-llama/llama-3.1-8b-instruct:free' }])).toBeNull();
+		expect(preflightModel(policy, [{ mode: 'router', model: 'openrouter/auto' }])).toContain(
+			'tool_calling_models'
+		);
 		expect(preflightModel(withPolicy({ supported_models: ['gpt-4o-mini'] }), [{ mode: 'router', model: 'openrouter/auto' }])).toContain('not listed');
 	});
 

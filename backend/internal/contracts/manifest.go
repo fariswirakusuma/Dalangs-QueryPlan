@@ -32,6 +32,23 @@ func checkManifest(staticDir string) []string {
 	if m.Cors.AllowOrigin != "*" {
 		problems = append(problems, "agent-manifest.json must publish access_control_allow_origin=*")
 	}
+	seenNetworks := map[string]bool{}
+	for _, network := range m.Networks {
+		if network.Name == "" || network.FrontAgent == "" || network.NetworkDefinition == "" {
+			problems = append(problems, "agent-manifest.json networks entries need name, front_agent, and network_definition")
+			continue
+		}
+		if seenNetworks[network.Name] {
+			problems = append(problems, fmt.Sprintf("agent-manifest.json declares network %q twice", network.Name))
+		}
+		seenNetworks[network.Name] = true
+		if !strings.HasPrefix(network.NetworkDefinition, "/") {
+			problems = append(problems, fmt.Sprintf("network %s definition must be an absolute path", network.Name))
+		}
+	}
+	if len(m.Networks) > 0 && m.Network.Name != "" && !seenNetworks[m.Network.Name] {
+		problems = append(problems, fmt.Sprintf("agent-manifest.json default network %q is not listed in networks", m.Network.Name))
+	}
 	return problems
 }
 
@@ -100,7 +117,31 @@ func checkContractSet(staticDir string) []string {
 			"peer ids disagree: manifest %v vs network %v", manifestPeers, networkPeers))
 	}
 
-	for _, required := range []string{doc.Network.NetworkDefinition, "/agent-manifest.json"} {
+	requiredDocuments := []string{doc.Network.NetworkDefinition, "/agent-manifest.json"}
+	for _, entry := range doc.Networks {
+		requiredDocuments = append(requiredDocuments, entry.NetworkDefinition)
+		path := filepath.Join(staticDir, strings.TrimPrefix(entry.NetworkDefinition, "/"))
+		var extra network
+		if err := readJSON(path, &extra); err != nil {
+			problems = append(problems, fmt.Sprintf("network %s definition unreadable: %v", entry.Name, err))
+			continue
+		}
+		if extra.FrontAgent != entry.FrontAgent {
+			problems = append(problems, fmt.Sprintf(
+				"network %s front_agent disagrees: manifest %q vs definition %q", entry.Name, entry.FrontAgent, extra.FrontAgent))
+		}
+		if len(extra.Tools) == 0 || len(extra.Actions) == 0 || extra.SlyData.Policy != "deny_by_default" || len(extra.Resolution.Includes) > 0 {
+			problems = append(problems, fmt.Sprintf(
+				"network %s definition must have tools, actions, resolved includes, and deny_by_default sly_data", entry.Name))
+		}
+		for key, value := range doc.Execution.Limits {
+			if extra.Limits[key] != 0 && extra.Limits[key] != value {
+				problems = append(problems, fmt.Sprintf(
+					"network %s limit %s disagrees: manifest %d vs definition %d", entry.Name, key, value, extra.Limits[key]))
+			}
+		}
+	}
+	for _, required := range requiredDocuments {
 		if required == "" {
 			continue
 		}
@@ -126,6 +167,12 @@ func checkContractSet(staticDir string) []string {
 	}
 	if len(doc.Inference.ModelPolicy.SupportedModels) == 0 {
 		problems = append(problems, "inference.model_policy.supported_models must not be empty")
+	}
+	for _, model := range doc.Inference.ModelPolicy.ToolCallingModels {
+		if strings.Contains(model, "*") {
+			problems = append(problems, fmt.Sprintf(
+				"inference.model_policy.tool_calling_models must list exact verified ids, found wildcard %q", model))
+		}
 	}
 
 	return problems

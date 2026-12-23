@@ -45,6 +45,39 @@ describe('filterFreeModels', () => {
 		expect(filterFreeModels(null)).toEqual([]);
 		expect(filterFreeModels({ data: 'nope' })).toEqual([]);
 	});
+
+	it('filters to verified tool-capable models plus the free fallback router', () => {
+		const catalog = {
+			data: [
+				{
+					id: 'openrouter/free',
+					name: 'Free router',
+					supported_parameters: ['tools'],
+					pricing: { prompt: '0', completion: '0' }
+				},
+				{
+					id: 'verified/model:free',
+					name: 'Verified model',
+					supported_parameters: ['tools'],
+					pricing: { prompt: '0', completion: '0' }
+				},
+				{
+					id: 'no-tools/model:free',
+					name: 'No tools',
+					supported_parameters: [],
+					pricing: { prompt: '0', completion: '0' }
+				}
+			]
+		};
+		const options = filterFreeModels(catalog, ['verified/model:free']);
+		expect(options.map((model) => model.id)).toEqual(['openrouter/free', 'verified/model:free']);
+		const verified = options.find((model) => model.id === 'verified/model:free');
+		expect(verified?.verified).toBe(true);
+		expect(verified?.supportsTools).toBe(true);
+		const fallback = options.find((model) => model.id === 'openrouter/free');
+		expect(fallback?.fallback).toBe(true);
+		expect(fallback?.verified).toBe(false);
+	});
 });
 
 describe('formatContext', () => {

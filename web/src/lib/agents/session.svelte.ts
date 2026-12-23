@@ -79,7 +79,8 @@ import type { FederatedPreset } from '#lib/catalog/presets';
 import { resolveDeclaredServer } from '#lib/mcp/endpoint';
 import { validateMcpUrl } from './peerUrl';
 import { applyLinkOverrides } from './links';
-import { validateAgainst, validateContractSet } from './validator';
+import { summarizeMigration, type MigrationAuditResult } from './migrationAudit';
+import { validateAgainst, validateContractSet, validateNetwork } from './validator';
 
 export type SessionStatus = 'loading' | 'ready' | 'error';
 
@@ -182,6 +183,11 @@ export class PlaygroundSession {
 	/** Where a table added from the tree belongs; unplaced tables use the first scope. */
 	tablePlacements = $state<Record<string, CatalogTarget>>({});
 	batchError = $state<string | null>(null);
+	/** Migration safety workspace: deterministic classifier output for non-DBA readers. */
+	migrationSql = $state('');
+	migrationResult = $state<MigrationAuditResult | null>(null);
+	migrationError = $state('');
+	migrationBusy = $state(false);
 	/** Locked six-stage lifecycle for the latest run. */
 	stages = $state<Record<string, StageState>>({});
 	/** Only non-pending stages, for the existing AgentPipeline pills. */
@@ -331,6 +337,9 @@ export class PlaygroundSession {
 	get failedModels(): Record<string, string> {
 		return this.inference.failedModels;
 	}
+	get toolCallingModels(): string[] {
+		return this.#modelPolicy?.tool_calling_models ?? [];
+	}
 	clearFailedModels(): void {
 		this.inference.clearFailedModels();
 	}
@@ -479,11 +488,27 @@ export class PlaygroundSession {
 
 			const manifest = await getJson<AgentManifest>('/agent-manifest.json');
 			const definition = await getJson<NetworkDefinition>(manifest.network.network_definition);
+			const extraNetworks = await Promise.all(
+				(manifest.networks ?? []).map(async (entry) => ({
+					entry,
+					definition: await getJson<NetworkDefinition>(entry.network_definition)
+				}))
+			);
 
-			// One gate for the whole contract set: the manifest and the network are
-			// refused as a pair if they disagree (front agent, limits, artifact,
-			// peers), before any model call or worker boot.
+			// One gate for the whole contract set: the manifest and every published
+			// network are refused as a pair if they disagree (front agent, limits,
+			// artifact, peers), before any model call or worker boot.
 			const problems = validateContractSet(manifest, definition);
+			for (const { entry, definition: extra } of extraNetworks) {
+				if (extra.front_agent !== entry.front_agent) {
+					problems.push(
+						`network ${entry.name} front_agent disagrees: manifest ${entry.front_agent} vs definition ${extra.front_agent}`
+					);
+				}
+				for (const problem of validateNetwork(extra)) {
+					problems.push(`network ${entry.name}: ${problem}`);
+				}
+			}
 			this.contractChecks = problems;
 			if (problems.length > 0) {
 				this.status = 'error';
@@ -493,6 +518,7 @@ export class PlaygroundSession {
 
 			this.network = applyLinkOverrides(definition);
 			this.#modelPolicy = manifest.inference.model_policy;
+			this.inference.migrateModelPolicy(this.#modelPolicy);
 			const presetUrls = manifest.cors.documents.filter((path) => path.startsWith('/presets/'));
 			this.catalogStore.presets = await Promise.all(presetUrls.map((path) => getJson<Preset>(path)));
 			if (this.catalogStore.presets.length > 0) {
@@ -973,6 +999,31 @@ export class PlaygroundSession {
 		}
 	}
 
+	/** Deterministic migration audit for the non-DBA workspace tab. */
+	async auditMigration(): Promise<void> {
+		if (this.migrationBusy) return;
+		const sql = this.migrationSql.trim();
+		this.migrationError = '';
+		if (sql === '') {
+			this.migrationError = 'Paste a migration script first.';
+			this.migrationResult = null;
+			return;
+		}
+		this.migrationBusy = true;
+		try {
+			const call = await this.#getBridge().call<ScriptSummary>('classifyScript', { sql });
+			if (!call.result) throw new Error('classification returned no result');
+			this.migrationResult = summarizeMigration(call.result);
+			this.#telemetry?.record('operation_outcome_status', 'success');
+		} catch (error) {
+			this.migrationResult = null;
+			this.migrationError = error instanceof Error ? error.message : String(error);
+			this.#telemetry?.record('operation_outcome_status', 'failed');
+		} finally {
+			this.migrationBusy = false;
+		}
+	}
+
 	/**
 	 * The deterministic baseline: one computePlan call (compile, dialect and
 	 * cost in one round trip), then the same query as a one-statement batch. No
@@ -1166,9 +1217,19 @@ export class PlaygroundSession {
 			// A provider that answered with an error is a fallback too, and the
 			// banner must say why instead of implying the model reasoned.
 			this.agenticFallback = !this.hasInference || Boolean(result.fallbackReason);
-			// A rate-limited or missing model must not stay selectable.
-			if (result.fallbackReason && /HTTP (404|429)\b/.test(result.fallbackReason)) {
-				this.inference.markModelFailed(this.inference.settings.routerModel, result.fallbackReason);
+			// A rate-limited, missing or tool-calling-incapable model must not stay
+			// selectable as if it were a full agent-loop model.
+			if (
+				result.fallbackReason &&
+				/HTTP (404|429)\b|exceeded max_turns|rejected by its schema|repeated the same tool call|no schema-valid output|streamed no SSE chunks/i.test(
+					result.fallbackReason
+				)
+			) {
+				const failed =
+					this.inference.settings.routerModel.trim() ||
+					result.trace.find((step) => step.model)?.model ||
+					'';
+				if (failed) this.inference.markModelFailed(failed, result.fallbackReason);
 			}
 		} catch (error) {
 			this.error = toRunError(error);

@@ -99,6 +99,37 @@ export function validateManifest(manifest: unknown): string[] {
 	if (!Array.isArray(doc.cors?.documents)) {
 		problems.push('cors.documents must list the published documents');
 	}
+	if (doc.networks !== undefined) {
+		if (!Array.isArray(doc.networks) || doc.networks.length === 0) {
+			problems.push('networks must be a non-empty array when published');
+		} else {
+			const names = new Set<string>();
+			for (const [index, entry] of doc.networks.entries()) {
+				if (!isObject(entry)) {
+					problems.push(`networks[${index}] must be an object`);
+					continue;
+				}
+				for (const key of ['name', 'display_name', 'description', 'front_agent', 'mode', 'manifest_url', 'network_definition'] as const) {
+					if (typeof entry[key] !== 'string' || entry[key].trim() === '') {
+						problems.push(`networks[${index}].${key} must be a non-empty string`);
+					}
+				}
+				if (typeof entry.name === 'string') {
+					if (names.has(entry.name)) problems.push(`network ${entry.name} is declared twice`);
+					names.add(entry.name);
+				}
+				if (typeof entry.network_definition === 'string' && !entry.network_definition.startsWith('/')) {
+					problems.push(`networks[${index}].network_definition must be an absolute path`);
+				}
+				if (typeof entry.manifest_url === 'string' && !entry.manifest_url.startsWith('/')) {
+					problems.push(`networks[${index}].manifest_url must be an absolute path`);
+				}
+			}
+			if (typeof doc.network?.name === 'string' && doc.network.name !== '' && !names.has(doc.network.name)) {
+				problems.push(`manifest network ${doc.network.name} is not listed in networks`);
+			}
+		}
+	}
 	return problems;
 }
 
@@ -153,7 +184,12 @@ export function validateContractSet(manifest: unknown, network: unknown): string
 
 	// Whatever the app fetches at boot must be on the published CORS list.
 	const documents = doc.cors?.documents ?? [];
-	for (const required of [doc.network?.network_definition, '/agent-manifest.json']) {
+	const requiredDocuments = new Set<string>([
+		...(doc.network?.network_definition ? [doc.network.network_definition] : []),
+		...(doc.networks ?? []).map((entry) => entry.network_definition),
+		'/agent-manifest.json'
+	]);
+	for (const required of requiredDocuments) {
 		if (required && !documents.includes(required)) {
 			problems.push(`cors.documents must publish ${required}`);
 		}
