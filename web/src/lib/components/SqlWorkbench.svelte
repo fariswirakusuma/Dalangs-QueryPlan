@@ -30,6 +30,7 @@
 		onRun,
 		onCancel,
 		onAsk,
+		onAuditMigration = () => {},
 		onOpenSettings,
 		onSaveQuery,
 		onDeleteQuery,
@@ -60,6 +61,7 @@
 		onRun: () => void;
 		onCancel: () => void;
 		onAsk: () => void | Promise<void>;
+		onAuditMigration?: () => void | Promise<void>;
 		onOpenSettings: () => void;
 		onSaveQuery: () => void;
 		onDeleteQuery: (index: number) => void;
@@ -180,6 +182,15 @@
 			</button>
 			<button class="btn-agentic" onclick={onRun} disabled={running}>
 				Run Agentic Reasoning
+			</button>
+			<button
+				class="btn-soft"
+				type="button"
+				onclick={() => void onAuditMigration()}
+				disabled={running || value.trim() === ''}
+				title="Send the active SQL statement to Migration Safety and audit it"
+			>
+				Audit as migration
 			</button>
 			<button class="btn-soft" type="button" onclick={() => queryFile?.click()} disabled={running}>
 				Load query .sql

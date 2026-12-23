@@ -52,6 +52,12 @@
 		tab = 'optimization';
 		await session.computePlan();
 	}
+
+	async function auditActiveAsMigration() {
+		session.migrationSql = session.activeSql.trim();
+		tab = 'migration';
+		await session.auditMigration();
+	}
 </script>
 
 <svelte:head>
@@ -110,11 +116,15 @@
 			aria-labelledby="tab-optimization"
 			hidden={tab !== 'optimization'}
 		>
-			<OptimizationTab {session} onOpenSettings={() => (settingsOpen = true)} />
+			<OptimizationTab
+				{session}
+				onOpenSettings={() => (settingsOpen = true)}
+				onAuditMigration={auditActiveAsMigration}
+			/>
 		</div>
 
 		<div id="panel-migration" role="tabpanel" aria-labelledby="tab-migration" hidden={tab !== 'migration'}>
-			<MigrationAuditorPanel {session} />
+			<MigrationAuditorPanel {session} onOpenWorkbench={() => (tab = 'optimization')} />
 		</div>
 
 		<div id="panel-telemetry" role="tabpanel" aria-labelledby="tab-telemetry" hidden={tab !== 'telemetry'}>

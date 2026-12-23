@@ -79,7 +79,12 @@ import type { FederatedPreset } from '#lib/catalog/presets';
 import { resolveDeclaredServer } from '#lib/mcp/endpoint';
 import { validateMcpUrl } from './peerUrl';
 import { applyLinkOverrides } from './links';
-import { summarizeMigration, type MigrationAuditResult } from './migrationAudit';
+import {
+	migrationAuditJson,
+	migrationAuditMarkdown,
+	summarizeMigration,
+	type MigrationAuditResult
+} from './migrationAudit';
 import { validateAgainst, validateContractSet, validateNetwork } from './validator';
 
 export type SessionStatus = 'loading' | 'ready' | 'error';
@@ -188,6 +193,9 @@ export class PlaygroundSession {
 	migrationResult = $state<MigrationAuditResult | null>(null);
 	migrationError = $state('');
 	migrationBusy = $state(false);
+	migrationImporting = $state(false);
+	migrationActionNote = $state('');
+	migrationActionError = $state('');
 	/** Locked six-stage lifecycle for the latest run. */
 	stages = $state<Record<string, StageState>>({});
 	/** Only non-pending stages, for the existing AgentPipeline pills. */
@@ -1004,6 +1012,8 @@ export class PlaygroundSession {
 		if (this.migrationBusy) return;
 		const sql = this.migrationSql.trim();
 		this.migrationError = '';
+		this.migrationActionNote = '';
+		this.migrationActionError = '';
 		if (sql === '') {
 			this.migrationError = 'Paste a migration script first.';
 			this.migrationResult = null;
@@ -1022,6 +1032,63 @@ export class PlaygroundSession {
 		} finally {
 			this.migrationBusy = false;
 		}
+	}
+
+	/**
+	 * Explicit handoff from Migration Safety to the local ephemeral catalog.
+	 * The Go parser only mounts supported DDL/CTAS; destructive statements stay
+	 * classified warnings and are never executed against a real database.
+	 */
+	async importMigrationSchema(mode: 'merge' | 'replace'): Promise<boolean> {
+		if (this.migrationImporting) return false;
+		if (!this.migrationResult) {
+			this.migrationActionError = 'Run the migration audit first.';
+			return false;
+		}
+		this.migrationImporting = true;
+		this.migrationActionNote = '';
+		this.migrationActionError = '';
+		try {
+			const result = await this.importCatalog(
+				[{ name: 'migration.sql', content: this.migrationSql }],
+				mode
+			);
+			if (result.error) {
+				this.migrationActionError = result.error;
+				return false;
+			}
+			const extra = [
+				result.destructive
+					? 'Destructive statements were classified only and ignored by the catalog parser.'
+					: '',
+				result.ignored ? `${result.ignored} non-DDL statement(s) were ignored.` : ''
+			]
+				.filter(Boolean)
+				.join(' ');
+			this.migrationActionNote =
+				`Imported ${result.tables} table(s) into the local catalog using ${mode}.${extra ? ` ${extra}` : ''} Nothing was executed against a database.`;
+			return true;
+		} catch (error) {
+			this.migrationActionError = error instanceof Error ? error.message : String(error);
+			return false;
+		} finally {
+			this.migrationImporting = false;
+		}
+	}
+
+	/** Standalone audit report; deliberately separate from the plan export bundle. */
+	exportMigrationAudit(format: 'json' | 'markdown'): ExportFile | null {
+		if (!this.migrationResult) return null;
+		const at = new Date().toISOString();
+		return format === 'markdown'
+			? {
+					name: 'migration-audit.md',
+					content: migrationAuditMarkdown(this.migrationResult, at)
+				}
+			: {
+					name: 'migration-audit.json',
+					content: migrationAuditJson(this.migrationResult, at)
+				};
 	}
 
 	/**

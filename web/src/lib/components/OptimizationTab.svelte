@@ -11,7 +11,15 @@
 	import RationalePanel from './RationalePanel.svelte';
 	import SqlEditorPanel from './SqlEditorPanel.svelte';
 
-	let { session, onOpenSettings }: { session: PlaygroundSession; onOpenSettings: () => void } = $props();
+	let {
+		session,
+		onOpenSettings,
+		onAuditMigration
+	}: {
+		session: PlaygroundSession;
+		onOpenSettings: () => void;
+		onAuditMigration: () => void | Promise<void>;
+	} = $props();
 
 	// The pill names the source of the duration: Wasm for the deterministic
 	// path, the agentic loop when any model turn contributed.
@@ -71,6 +79,7 @@
 			onRun={() => session.runAgentic()}
 			onCancel={() => session.cancel()}
 			onAsk={() => session.askPeer()}
+			onAuditMigration={() => void onAuditMigration()}
 			{onOpenSettings}
 			onSaveQuery={() => session.saveQuery()}
 			onDeleteQuery={(index) => session.deleteQuery(index)}

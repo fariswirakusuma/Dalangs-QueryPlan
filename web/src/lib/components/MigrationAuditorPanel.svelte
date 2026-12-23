@@ -2,9 +2,33 @@
 	// Plain-language migration safety workspace. The Go Wasm classifier owns the
 	// verdict; this panel only formats it for readers who are not DBAs.
 	import type { PlaygroundSession } from '#lib/agents/session.svelte';
+	import { downloadFiles } from '#lib/export/bundle';
 	import Panel from './Panel.svelte';
 
-	let { session }: { session: PlaygroundSession } = $props();
+	let {
+		session,
+		onOpenWorkbench
+	}: {
+		session: PlaygroundSession;
+		onOpenWorkbench: () => void;
+	} = $props();
+
+	async function importSchema(mode: 'merge' | 'replace') {
+		if (await session.importMigrationSchema(mode)) onOpenWorkbench();
+	}
+
+	function exportAudit(format: 'json' | 'markdown') {
+		const file = session.exportMigrationAudit(format);
+		if (file) downloadFiles([file]);
+	}
+
+	function clear() {
+		session.migrationSql = '';
+		session.migrationResult = null;
+		session.migrationError = '';
+		session.migrationActionNote = '';
+		session.migrationActionError = '';
+	}
 
 	const riskLabel = $derived(
 		session.migrationResult?.risk === 'destructive'
@@ -43,16 +67,7 @@ DROP TABLE old_orders;"
 				>
 					{session.migrationBusy ? 'Auditing…' : 'Audit migration'}
 				</button>
-				<button
-					type="button"
-					class="ghost"
-					onclick={() => {
-						session.migrationSql = '';
-						session.migrationResult = null;
-						session.migrationError = '';
-					}}
-					disabled={session.migrationBusy}
-				>
+				<button type="button" class="ghost" onclick={clear} disabled={session.migrationBusy}>
 					Clear
 				</button>
 			</div>
@@ -86,6 +101,43 @@ DROP TABLE old_orders;"
 						</li>
 					{/each}
 				</ol>
+				<div class="handoff">
+					<p class="handoff-title">Next steps</p>
+					<div class="handoff-actions">
+						<button
+							type="button"
+							class="primary"
+							onclick={() => void importSchema('merge')}
+							disabled={session.migrationImporting}
+						>
+							{session.migrationImporting ? 'Importing…' : 'Import schema to Workbench (merge)'}
+						</button>
+						<button
+							type="button"
+							class="ghost"
+							onclick={() => void importSchema('replace')}
+							disabled={session.migrationImporting}
+						>
+							Replace catalog
+						</button>
+					</div>
+					<p class="hint">
+						Imports supported DDL/CTAS into the local ephemeral catalog only. Destructive statements are
+						classified, never executed, and ignored by the catalog parser.
+					</p>
+					<div class="handoff-actions">
+						<button type="button" class="ghost" onclick={() => exportAudit('json')}>Export audit JSON</button>
+						<button type="button" class="ghost" onclick={() => exportAudit('markdown')}>
+							Export audit Markdown
+						</button>
+					</div>
+					{#if session.migrationActionNote}
+						<p class="note" role="status">{session.migrationActionNote}</p>
+					{/if}
+					{#if session.migrationActionError}
+						<p class="error" role="alert">{session.migrationActionError}</p>
+					{/if}
+				</div>
 			{:else}
 				<p class="muted">
 					No audit yet. The result appears here in plain language: risk level, statement counts,
@@ -200,5 +252,36 @@ DROP TABLE old_orders;"
 		font-family: var(--mono);
 		font-size: 10px;
 		color: var(--text-muted);
+	}
+	.handoff {
+		margin-top: 0.85rem;
+		padding-top: 0.7rem;
+		border-top: 1px solid var(--border-crisp);
+	}
+	.handoff-title {
+		margin: 0 0 0.45rem;
+		font-family: var(--mono);
+		font-size: 10px;
+		letter-spacing: 0.05em;
+		text-transform: uppercase;
+		color: var(--text-muted);
+	}
+	.handoff-actions {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.4rem;
+		margin-bottom: 0.4rem;
+	}
+	.hint {
+		margin: 0 0 0.5rem;
+		color: var(--text-muted);
+		font-size: 11px;
+		line-height: 1.4;
+	}
+	.note {
+		margin: 0.4rem 0 0;
+		color: var(--text-primary);
+		font-size: 11.5px;
+		line-height: 1.4;
 	}
 </style>
