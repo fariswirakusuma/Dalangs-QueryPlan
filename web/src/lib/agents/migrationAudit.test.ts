@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { summarizeMigration } from './migrationAudit';
+import { migrationAuditJson, migrationAuditMarkdown, summarizeMigration } from './migrationAudit';
 
 describe('migration audit summary', () => {
 	it('classifies a destructive migration and explains it in plain language', () => {
@@ -33,5 +33,22 @@ describe('migration audit summary', () => {
 
 	it('fails closed when the engine returns no statements', () => {
 		expect(() => summarizeMigration(undefined)).toThrow(/no statement classifications/);
+	});
+
+	it('builds a standalone Markdown and JSON audit report', () => {
+		const result = summarizeMigration({
+			statements: [{ statement_index: 0, kind: 'DROP', classification: 'destructive', effect_classification: 'destructive' }],
+			read: 0,
+			write: 0,
+			destructive: 1,
+			ignored: 0
+		});
+		const markdown = migrationAuditMarkdown(result, '2026-12-23T00:00:00.000Z');
+		expect(markdown).toContain('Risk: **DESTRUCTIVE**');
+		expect(markdown).toContain('| 1 | DROP | destructive |');
+		const json = JSON.parse(migrationAuditJson(result, '2026-12-23T00:00:00.000Z'));
+		expect(json.kind).toBe('migration_safety_audit');
+		expect(json.risk).toBe('destructive');
+		expect(json.counts.total).toBe(1);
 	});
 });

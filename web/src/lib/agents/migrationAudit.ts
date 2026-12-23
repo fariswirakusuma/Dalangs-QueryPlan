@@ -83,3 +83,37 @@ export function summarizeMigration(summary: ScriptSummary | undefined): Migratio
 		findings
 	};
 }
+
+export function migrationAuditMarkdown(result: MigrationAuditResult, generatedAt: string): string {
+	return [
+		'# Dalangs QueryPlan · Migration safety audit',
+		'',
+		`Generated: ${generatedAt}`,
+		`Risk: **${result.risk.toUpperCase()}**`,
+		'',
+		result.headline,
+		'',
+		...result.summary.map((line) => `- ${line}`),
+		'',
+		'| # | Statement | Classification | Finding |',
+		'| --- | --- | --- | --- |',
+		...result.findings.map(
+			(finding) =>
+				`| ${finding.index + 1} | ${finding.kind} | ${finding.classification} | ${finding.label}${finding.risk ? ` (${finding.risk})` : ''} |`
+		),
+		''
+	].join('\n');
+}
+
+export function migrationAuditJson(result: MigrationAuditResult, generatedAt: string): string {
+	return JSON.stringify(
+		{
+			profile: 'worldwide-agentic-web-mvp/0.3',
+			kind: 'migration_safety_audit',
+			generated_at: generatedAt,
+			...result
+		},
+		null,
+		2
+	);
+}

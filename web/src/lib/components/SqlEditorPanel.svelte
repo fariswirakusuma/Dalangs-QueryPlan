@@ -32,6 +32,7 @@
 		onRun,
 		onCancel,
 		onAsk,
+		onAuditMigration,
 		onOpenSettings,
 		onSaveQuery,
 		onDeleteQuery,
@@ -62,6 +63,7 @@
 		onRun: () => void;
 		onCancel: () => void;
 		onAsk: () => void;
+		onAuditMigration: () => void;
 		onOpenSettings: () => void;
 		onSaveQuery: () => void;
 		onDeleteQuery: (index: number) => void;
@@ -96,6 +98,7 @@
 		{onRun}
 		{onCancel}
 		{onAsk}
+		{onAuditMigration}
 		{onOpenSettings}
 		{onSaveQuery}
 		{onDeleteQuery}
