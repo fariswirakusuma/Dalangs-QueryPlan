@@ -43,6 +43,43 @@ func TestParseSQL(t *testing.T) {
 	}
 }
 
+func TestParseSQLAlterAddColumn(t *testing.T) {
+	src := `
+CREATE TABLE refund_requests (
+  id BIGINT PRIMARY KEY,
+  order_id BIGINT NOT NULL
+);
+ALTER TABLE refund_requests ADD COLUMN processed_at TIMESTAMPTZ;
+ALTER TABLE refund_requests ADD COLUMN IF NOT EXISTS reason TEXT;
+ALTER TABLE refund_requests ADD COLUMN "note text" VARCHAR(80);
+ALTER TABLE refund_requests ADD COLUMN processed_at TIMESTAMPTZ;
+ALTER TABLE refund_requests DROP COLUMN reason;
+`
+	cat, err := Parse("sql", "", []byte(src))
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	tbl, ok := cat.Table("refund_requests")
+	if !ok {
+		t.Fatalf("table missing: %+v", cat.Tables)
+	}
+	if len(tbl.Columns) != 5 {
+		t.Fatalf("want 5 columns after additive ALTERs, got %d: %+v", len(tbl.Columns), tbl.Columns)
+	}
+	for _, name := range []string{"processed_at", "reason", "note text"} {
+		if _, ok := tbl.Column(name); !ok {
+			t.Fatalf("added column %q missing: %+v", name, tbl.Columns)
+		}
+	}
+	if col, _ := tbl.Column("processed_at"); col.Type != "timestamptz" {
+		t.Fatalf("added column type = %q, want timestamptz", col.Type)
+	}
+	// DROP COLUMN is destructive and must stay unapplied by the schema importer.
+	if _, ok := tbl.Column("reason"); !ok {
+		t.Fatal("DROP COLUMN must not remove a column during schema import")
+	}
+}
+
 func TestParseCSVSized(t *testing.T) {
 	cat, err := Parse("csv", "skip_log", []byte("user_id,reason\n1,a\n2,b\n3,a\n"))
 	if err != nil {
