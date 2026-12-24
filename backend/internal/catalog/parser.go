@@ -33,12 +33,15 @@ var (
 	asAlias      = regexp.MustCompile(`(?is)^(.+)\s+as\s+(` + identPattern + `)\s*$`)
 	castType     = regexp.MustCompile(`(?is)cast\s*\(.+?\s+as\s+([a-z][a-z0-9_ ]*(?:\([0-9, ]+\))?)\s*\)`)
 	createIndex  = regexp.MustCompile(`(?is)^create\s+(unique\s+)?index\s+(?:if\s+not\s+exists\s+)?(` + identPattern + `)\s+on\s+(` + identPattern + `)\s*\(([^)]*)\)`)
-	constraint   = regexp.MustCompile(`(?is)^(primary|unique|constraint|foreign|check|index|key)\b`)
-	primaryKey   = regexp.MustCompile(`(?is)primary\s+key\s*\(([^)]*)\)`)
-	uniqueKey    = regexp.MustCompile(`(?is)unique(?:\s+key\s+` + identPattern + `)?\s*\(([^)]*)\)`)
-	foreignKey   = regexp.MustCompile(`(?is)foreign\s+key\s*\(([^)]*)\)\s+references\s+(` + identPattern + `)\s*(?:\(([^)]*)\))?`)
-	references   = regexp.MustCompile(`(?is)references\s+(` + identPattern + `)\s*(?:\(([^)]*)\))?`)
-	uniqueWord   = regexp.MustCompile(`(?i)\bunique\b`)
+	// Only additive ALTER TABLE is applied by the schema importer. Destructive
+	// ALTER statements stay classified warnings and never mutate this catalog.
+	alterAddColumn = regexp.MustCompile(`(?is)^alter\s+table\s+(?:if\s+exists\s+)?(` + identPattern + `)\s+add\s+(?:column\s+)?(?:if\s+not\s+exists\s+)?(` + identPattern + `)\s+(.+)$`)
+	constraint     = regexp.MustCompile(`(?is)^(primary|unique|constraint|foreign|check|index|key)\b`)
+	primaryKey     = regexp.MustCompile(`(?is)primary\s+key\s*\(([^)]*)\)`)
+	uniqueKey      = regexp.MustCompile(`(?is)unique(?:\s+key\s+` + identPattern + `)?\s*\(([^)]*)\)`)
+	foreignKey     = regexp.MustCompile(`(?is)foreign\s+key\s*\(([^)]*)\)\s+references\s+(` + identPattern + `)\s*(?:\(([^)]*)\))?`)
+	references     = regexp.MustCompile(`(?is)references\s+(` + identPattern + `)\s*(?:\(([^)]*)\))?`)
+	uniqueWord     = regexp.MustCompile(`(?i)\bunique\b`)
 	// rowDirective is a `-- rows: N` comment annotating the next CREATE TABLE.
 	rowDirective = regexp.MustCompile(`(?i)^--\s*rows\s*:\s*([0-9]+)\s*$`)
 )
@@ -204,6 +207,28 @@ func parseSQL(src string) (Catalog, error) {
 				continue
 			}
 			attachIndex(&cat, tableName, idx)
+			continue
+		}
+		if m := alterAddColumn.FindStringSubmatch(stmt); m != nil {
+			recognized = true
+			tableName := lastPart(m[1])
+			colName := leadingIdent(m[2])
+			if colName == "" {
+				continue
+			}
+			for i := range cat.Tables {
+				if cat.Tables[i].Name != tableName {
+					continue
+				}
+				if _, exists := cat.Tables[i].Column(colName); !exists {
+					cat.Tables[i].Columns = append(cat.Tables[i].Columns, Column{
+						Name:     colName,
+						Distinct: DefaultRows / 10,
+						Type:     columnType(strings.TrimSpace(m[2] + " " + m[3])),
+					})
+				}
+				break
+			}
 			continue
 		}
 		if knownStatement[firstSQLWord(stmt)] {

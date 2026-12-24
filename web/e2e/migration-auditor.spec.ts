@@ -38,3 +38,16 @@ test('workbench handoff audits active SQL and imports schema back', async ({ pag
 	);
 	await expect(page.getByText(/imported_demo/).first()).toBeVisible();
 });
+
+test('applies additive ALTER TABLE columns when importing schema to Workbench', async ({ page }) => {
+	await ready(page);
+	await page.getByRole('tab', { name: 'Migration Safety' }).click();
+	await page.locator('#migration-sql').fill(
+		'CREATE TABLE altered_demo (id int);\nALTER TABLE altered_demo ADD COLUMN IF NOT EXISTS label text;'
+	);
+	await page.getByRole('button', { name: 'Audit migration' }).click();
+	await expect(page.getByText('REVIEW', { exact: true })).toBeVisible();
+	await page.getByRole('button', { name: 'Import schema to Workbench (merge)' }).click();
+	await expect(page.getByText(/altered_demo/).first()).toBeVisible();
+	await expect(page.getByText(/altered_demo[\s\S]*2 cols/).first()).toBeVisible();
+});
